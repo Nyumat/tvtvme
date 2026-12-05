@@ -5,6 +5,8 @@ import { buildMovieStructuredData } from "@/lib/seo/structured-data";
 import { generateMediaMetadata } from "@/utils/media-metadata-helpers";
 import { Metadata } from "next";
 
+export const instant = false;
+
 type Props = {
   params: Promise<{ id: string }>;
 };

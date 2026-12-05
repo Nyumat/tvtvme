@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { CAPTION_PROCESSOR_VERSION } from "@/lib/scrape/caption-processing";
 import type { Level } from "hls.js";
 
 import {
   isRecoverableScrapeHlsStall,
   pickHighestHlsLevelIndex,
+  pickStartupHlsLevelIndex,
 } from "@/lib/scrape/hls-quality";
 import {
   CACHE_CONTROL_PLAY_MANIFEST,
   CACHE_CONTROL_PLAY_MEDIA,
   buildScrapePlayUrl,
   cacheControlForProxiedPlayAsset,
+  closeOpenVodPlaylist,
+  dropHlsTilesVariants,
   contentTypeForProxiedAsset,
   decodeScrapePlaybackToken,
   extractScrapePlaybackRefreshFromPlayUrl,
@@ -32,7 +36,8 @@ import {
   SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
   SCRAPE_PLAY_PROBE_TIMEOUT_MS,
 } from "@/lib/scrape/playback-probe";
-import { isVidKingPlaybackRefresh } from "@/lib/scrape/playback-refresh";
+import { isVidsrcPlaybackRefresh } from "@/lib/scrape/playback-refresh";
+import { scrapeUpstreamHeaders } from "@/lib/scrape/upstream-headers";
 import {
   buildScrapePlayerKey,
   buildScrapePlayerSrc,
@@ -48,6 +53,18 @@ describe("scrape hls playback helpers", () => {
     ] as unknown as Level[];
 
     expect(pickHighestHlsLevelIndex(levels)).toBe(1);
+    expect(pickStartupHlsLevelIndex(levels)).toBe(2);
+  });
+
+  it("skips a tiles playlist advertised as 1080p", () => {
+    const levels = [
+      { height: 720, url: "https://cdn.example/video_720p.m3u8" },
+      { height: 1080, url: "https://cdn.example/tiles.m3u8" },
+      { height: 480, url: "https://cdn.example/video_480p.m3u8" },
+    ] as unknown as Level[];
+
+    expect(pickHighestHlsLevelIndex(levels)).toBe(0);
+    expect(pickStartupHlsLevelIndex(levels)).toBe(2);
   });
 
   it("treats non-fatal buffer stalls as recoverable", () => {
@@ -68,42 +85,43 @@ describe("scrape hls playback helpers", () => {
     ).toBe(false);
   });
 
-  it("preserves VidKing refresh metadata on quality fallbacks", () => {
+  it("preserves VidSrc refresh metadata on quality fallbacks", () => {
     const streamUrl = "https://shadowlemon.site/r2/cdn2/token/720p/index.m3u8";
     const alternateUrl =
       "https://shadowlemon.site/r2/cdn2/token/480p/index.m3u8";
     const playUrl = buildScrapePlayUrl({
       url: streamUrl,
-      referer: "https://www.vidking.net",
+      referer: "https://vidsrc.net/",
       refresh: {
-        providerId: "vidking",
-        mediaType: "movie",
-        tmdbId: 395992,
-        seedFetchedAt: 1_783_277_545_589,
+        providerId: "vidsrc",
+        tokenHost: "vidsrc.net",
+        masterTemplate: "https://vidsrc.net/embed/{id}",
+        playerOrigin: "https://vidsrc.net",
+        playerReferer: "https://vidsrc.net/",
       },
     });
 
     const refresh = extractScrapePlaybackRefreshFromPlayUrl(playUrl);
-    expect(refresh?.providerId).toBe("vidking");
-    expect(isVidKingPlaybackRefresh(refresh)).toBe(true);
-    if (isVidKingPlaybackRefresh(refresh)) {
-      expect(refresh.tmdbId).toBe(395992);
+    expect(refresh?.providerId).toBe("vidsrc");
+    expect(isVidsrcPlaybackRefresh(refresh)).toBe(true);
+    if (isVidsrcPlaybackRefresh(refresh)) {
+      expect(refresh.tokenHost).toBe("vidsrc.net");
     }
 
     const [primary, fallback] = buildScrapeQualityPlayUrls(
       playUrl,
       [{ label: "480p", url: alternateUrl }],
-      "https://www.vidking.net",
+      "https://vidsrc.net/",
     );
 
     expect(primary).toBe(playUrl);
     expect(
       extractScrapePlaybackRefreshFromPlayUrl(fallback ?? "")?.providerId,
-    ).toBe("vidking");
+    ).toBe("vidsrc");
   });
 
   it("exposes scrape qualities as Vidstack player sources", () => {
-    const referer = "https://www.vidking.net";
+    const referer = "https://vidsrc.net/";
     const playUrl = buildScrapePlayUrl({
       url: "https://shadowlemon.site/r2/cdn2/token/1080p/index.m3u8",
       referer,
@@ -197,6 +215,54 @@ describe("scrape hls playback helpers", () => {
     ).toBe(false);
   });
 
+  it("requests an identity body for ranged playback", () => {
+    const ranged = scrapeUpstreamHeaders(
+      "https://cdn.example/video.mp4",
+      "https://bingr.one/",
+      "bytes=4000000-",
+    );
+    expect(ranged.Range).toBe("bytes=4000000-");
+    expect(ranged["Accept-Encoding"]).toBe("identity");
+    expect(
+      scrapeUpstreamHeaders(
+        "https://cdn.example/master.m3u8",
+        "https://bingr.one/",
+      )["Accept-Encoding"],
+    ).toBeUndefined();
+  });
+
+  it("drops a tiles variant before the player can lock it as 1080p", () => {
+    const master = [
+      "#EXTM3U",
+      '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO="aac"',
+      "tiles.m3u8",
+      '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,AUDIO="aac"',
+      "video_720p.m3u8",
+    ].join("\n");
+    const dropped = dropHlsTilesVariants(master);
+    expect(dropped).not.toContain("tiles.m3u8");
+    expect(dropped).toContain("video_720p.m3u8");
+    expect(dropped).not.toContain("RESOLUTION=1920x1080");
+  });
+
+  it("closes a finite media playlist so a mid-title seek is not live", () => {
+    const open = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg.ts\n";
+    expect(closeOpenVodPlaylist(open)).toContain("#EXT-X-ENDLIST");
+    expect(
+      closeOpenVodPlaylist(
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n",
+      ),
+    ).not.toContain("#EXT-X-ENDLIST");
+    expect(
+      closeOpenVodPlaylist(
+        "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:6,\nseg.ts\n",
+      ),
+    ).not.toContain("#EXT-X-ENDLIST");
+    expect(
+      closeOpenVodPlaylist("#EXTM3U\n#EXTINF:6,\nseg.ts\n#EXT-X-ENDLIST\n"),
+    ).toBe("#EXTM3U\n#EXTINF:6,\nseg.ts\n#EXT-X-ENDLIST\n");
+  });
+
   it("rewrites HLS audio, key, and map URI attributes through the proxy", () => {
     const manifestUrl = "https://cdn.example/show/master.m3u8";
     const rewritten = rewriteManifestPlaylist(
@@ -224,35 +290,6 @@ describe("scrape hls playback helpers", () => {
     ]);
   });
 
-  it("rewrites rotated VidKing segment and key hosts to the playlist origin", () => {
-    const manifestUrl =
-      "https://working.example/r2/cdn2/token/1080p/index.m3u8";
-    const rewritten = rewriteManifestPlaylist(
-      [
-        '#EXT-X-KEY:METHOD=AES-128,URI="https://stale.example/r2/cdn2/token/1080p/key.bin"',
-        "https://stale.example/r2/cdn2/token/1080p/segment.jpg",
-      ].join("\n"),
-      manifestUrl,
-      "https://www.vidking.net/",
-      {
-        providerId: "vidking",
-        mediaType: "movie",
-        tmdbId: 27205,
-        seedFetchedAt: Date.now(),
-      },
-    );
-
-    const upstreamUrls = rewritten
-      .match(/\/api\/scrape\/play\/[^\s"']+/g)
-      ?.map((url) => extractScrapePlaybackTokenFromPlayUrl(url))
-      .map((token) => (token ? decodeScrapePlaybackToken(token)?.url : null));
-
-    expect(upstreamUrls).toEqual([
-      "https://working.example/r2/cdn2/token/1080p/key.bin",
-      "https://working.example/r2/cdn2/token/1080p/segment.jpg",
-    ]);
-  });
-
   it("serves disguised pict segments as MPEG-TS", () => {
     expect(
       contentTypeForProxiedAsset(
@@ -269,7 +306,14 @@ describe("scrape hls playback helpers", () => {
     expect(normalizeSubtitleUrl(wtt)).toBe(
       "https://sub.1x2.space/subtitle/tv/125988/1/1/Slovak - Slovak.vtt",
     );
-    expect(buildScrapePlayUrl({ url: wtt })).toMatch(/\/captions\.vtt$/);
+    const captionUrl = new URL(
+      buildScrapePlayUrl({ url: wtt }),
+      "https://app.example",
+    );
+    expect(captionUrl.pathname).toMatch(/\/captions\.vtt$/);
+    expect(captionUrl.searchParams.get("caption-version")).toBe(
+      CAPTION_PROCESSOR_VERSION,
+    );
     expect(isProxiedPlayCaption(wtt)).toBe(true);
     expect(isProxiedPlayCaption(wtt, "captions.vtt")).toBe(true);
     expect(contentTypeForProxiedAsset(wtt, null)).toBe("text/vtt");

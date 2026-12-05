@@ -5,7 +5,7 @@ import {
   rankDirectMovieStreamsForPlayback,
 } from "@calluspirates/shared";
 import { rewriteStreamsResponse } from "@/lib/direct/client-streams";
-import type { DirectStream } from "@nyumatflix/playback";
+import type { DirectStream } from "@tvtvme/playback";
 
 describe("direct movie stream rank", () => {
   it("prefers browser-playable direct mp4 over extended remux", () => {
@@ -36,6 +36,33 @@ describe("direct movie stream rank", () => {
     const ranked = rankDirectMovieStreamsForPlayback(streams);
     expect(ranked[0]?.playback).toBe("direct");
     expect(pickBestDirectMovieStream(streams)?.hash).toBe("b");
+  });
+
+  it("prefers h264 aac over a smaller hevc opus encode", () => {
+    const streams: DirectStream[] = [
+      {
+        name: "Show.S01E01.1080p.WEB-DL.HEVC.Opus.mkv",
+        resolution: "1080p",
+        fileName: "Show.S01E01.1080p.WEB-DL.HEVC.Opus.mkv",
+        playback: "extended",
+        cached: true,
+        hash: "hevc",
+        url: "/api/media?u=hevc",
+        size: 1_500_000_000,
+      },
+      {
+        name: "Show.S01E01.1080p.WEB-DL.x264.AAC.mkv",
+        resolution: "1080p",
+        fileName: "Show.S01E01.1080p.WEB-DL.x264.AAC.mkv",
+        playback: "extended",
+        cached: true,
+        hash: "h264",
+        url: "/api/media?u=h264",
+        size: 4_000_000_000,
+      },
+    ];
+
+    expect(pickBestDirectMovieStream(streams)?.hash).toBe("h264");
   });
 
   it("prefers lighter extended encode before heavy remux among cached streams", () => {
@@ -144,5 +171,42 @@ describe("direct movie stream rank", () => {
     });
 
     expect(response.streams.map((stream) => stream.hash)).toEqual(["2d"]);
+  });
+
+  it("does not play a scene sample ahead of the feature", () => {
+    const streams: DirectStream[] = [
+      {
+        name: "Fantasia.2000.2000.1080p.BluRay.DDP.7.1.x264-TRB",
+        resolution: "1080p",
+        fileName:
+          "Fantasia.2000.2000.1080p.BluRay.DDP.7.1.x264-TRB/Sample/sample.mp4",
+        playback: "direct",
+        browserPlayable: true,
+        cached: true,
+        hash: "sample",
+        url: "/api/media?u=sample",
+        size: 10_060_856_984,
+      },
+      {
+        name: "Fantasia.2000.2000.1080p.BluRay.DDP.7.1.x264-j3rico.mkv",
+        resolution: "1080p",
+        fileName: "Fantasia.2000.2000.1080p.BluRay.DDP.7.1.x264-j3rico.mkv",
+        playback: "extended",
+        cached: true,
+        hash: "feature",
+        url: "/api/media?u=feature",
+        size: 10_053_069_301,
+      },
+    ];
+
+    expect(
+      rankDirectMovieStreamsForPlayback(streams).map((stream) => stream.hash),
+    ).toEqual(["feature"]);
+    expect(pickBestDirectMovieStream(streams)?.hash).toBe("feature");
+    expect(
+      rewriteStreamsResponse("https://calluspirates.com", {
+        streams,
+      }).streams.map((stream) => stream.hash),
+    ).toEqual(["feature"]);
   });
 });

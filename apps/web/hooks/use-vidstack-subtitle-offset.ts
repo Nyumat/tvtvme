@@ -25,6 +25,7 @@ import {
 } from "@/lib/playback/subtitle-offset-storage";
 
 type CueTrack = {
+  id?: string;
   kind?: string;
   mode?: string;
   label?: string | null;
@@ -54,6 +55,7 @@ const trackKeyFor = (track: CueTrack | null): string => {
   }
 
   return (
+    track.id?.trim() ||
     track.label?.trim() ||
     track.language?.trim() ||
     track.lang?.trim() ||

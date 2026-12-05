@@ -1,8 +1,16 @@
 "use client";
 
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { useSearchResults } from "@/hooks/useSearchResults";
 import { getStableCardKey } from "@/lib/cards/selectors";
 import type { CanonicalMediaCard } from "@/lib/domain/typings";
+import { cn } from "@/lib/utils";
+import { ChevronDown, SlidersHorizontal } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useInView } from "react-intersection-observer";
 import { SearchDialogResultsLayout } from "./search-dialog-layout";
@@ -53,6 +61,7 @@ export default function SearchResults({
     items,
     currentPage,
     totalPages,
+    totalResults,
     isLoading,
     isFetching,
     error,
@@ -78,6 +87,12 @@ export default function SearchResults({
   }, [query]);
 
   useEffect(() => {
+    // A query edit fetches with no rows for a frame. Wiping here swaps the
+    // grid for the card skeleton, which then slides in.
+    if (currentPage === 1 && items.length === 0 && (isLoading || isFetching)) {
+      return;
+    }
+
     if (currentPage === 1) {
       setAccumulatedItems(items);
       return;
@@ -90,7 +105,7 @@ export default function SearchResults({
       );
       return [...previousItems, ...nextItems];
     });
-  }, [items, currentPage]);
+  }, [items, currentPage, isLoading, isFetching]);
 
   const filteredItems = useMemo(() => {
     const genreFiltered = filterItemsByGenre(
@@ -113,15 +128,69 @@ export default function SearchResults({
     }
   }, [currentPage, isFetching, loadMoreInView, loadMoreResults, totalPages]);
 
+  const hasGenreSelection = selectedGenreIds.length > 0;
   const genreFilterPanel =
-    !genresLoading && genreOptions.length > 0 ? (
-      <SearchGenreChips
-        options={genreOptions}
-        selectedIds={selectedGenreIds}
-        onChange={setSelectedGenreIds}
-        layout="scroll"
-        showHeader={false}
-      />
+    !genresLoading && genreOptions.length > 0 && contentFilter !== "person" ? (
+      <Popover modal={false}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              "group inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium backdrop-blur-sm transition-all duration-150",
+              "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/20",
+              hasGenreSelection
+                ? "border-primary/40 bg-primary/15 text-foreground hover:border-primary/55 hover:bg-primary/20"
+                : "border-white/10 bg-white/[0.04] text-muted-foreground hover:border-white/15 hover:bg-white/[0.07] hover:text-foreground data-[state=open]:border-white/15 data-[state=open]:bg-white/[0.08] data-[state=open]:text-foreground",
+            )}
+          >
+            <SlidersHorizontal
+              className="size-3.5 shrink-0 opacity-75 transition-opacity group-hover:opacity-100"
+              aria-hidden
+            />
+            <span>Genres</span>
+            {hasGenreSelection ? (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/25 px-1 text-[10px] font-semibold tabular-nums text-primary-foreground">
+                {selectedGenreIds.length}
+              </span>
+            ) : null}
+            <ChevronDown
+              className="size-3 shrink-0 opacity-60 transition-transform duration-150 group-data-[state=open]:rotate-180"
+              aria-hidden
+            />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          className={cn(
+            "z-[60] w-[min(85vw,420px)] max-h-[min(60vh,420px)] overflow-y-auto",
+            "rounded-xl border border-white/12 bg-[#09090b]/95 p-4 text-foreground shadow-2xl shadow-black/50 backdrop-blur-xl",
+          )}
+        >
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Filter by genre
+            </span>
+            {hasGenreSelection ? (
+              <button
+                type="button"
+                onClick={() => setSelectedGenreIds([])}
+                className="rounded-md px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-white/8 hover:text-foreground"
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
+          <SearchGenreChips
+            options={genreOptions}
+            selectedIds={selectedGenreIds}
+            onChange={setSelectedGenreIds}
+            layout="wrap"
+            showHeader={false}
+          />
+        </PopoverContent>
+      </Popover>
     ) : null;
 
   const showMediaResults =
@@ -130,17 +199,43 @@ export default function SearchResults({
     contentFilter === "tv";
   const showPeopleResults =
     contentFilter === "all" || contentFilter === "person";
-
-  if (
+  const showInitialSkeleton =
     isLoading &&
     items.length === 0 &&
     accumulatedItems.length === 0 &&
-    query &&
-    query.trim()
-  ) {
+    Boolean(query?.trim());
+
+  const resultsHeader = (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {!hideTitle ? (
+        <h2
+          className="text-base font-medium text-primary-foreground md:text-lg"
+          data-testid="search-results-title"
+        >
+          Matching &quot;{query}&quot;
+          {totalResults > 0 ? (
+            <span className="ml-2 text-sm font-normal tabular-nums text-muted-foreground">
+              {totalResults.toLocaleString()}{" "}
+              {totalResults === 1 ? "result" : "results"}
+            </span>
+          ) : null}
+        </h2>
+      ) : null}
+      <div className="relative z-20 flex flex-wrap items-center gap-3 overflow-visible">
+        <SearchTypeTabs value={contentFilter} onChange={setContentFilter} />
+        {genreFilterPanel}
+      </div>
+    </div>
+  );
+
+  if (showInitialSkeleton) {
     return (
-      <div data-testid="search-results-loading">
-        <SearchResultsSkeleton count={5} variant="row" />
+      <div
+        className="flex min-h-0 w-full flex-1 flex-col gap-3"
+        data-testid="search-results-loading"
+      >
+        {resultsHeader}
+        <SearchResultsSkeleton count={12} variant="card" />
       </div>
     );
   }
@@ -148,7 +243,7 @@ export default function SearchResults({
   if (error) {
     return (
       <div
-        className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-8 text-center text-destructive"
+        className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-8 text-left text-destructive"
         data-testid="search-results-error"
       >
         <p className="text-sm font-medium">Search failed</p>
@@ -160,7 +255,7 @@ export default function SearchResults({
   if (!query || !query.trim()) {
     return (
       <div
-        className="py-10 text-center text-muted-foreground"
+        className="py-10 text-left text-muted-foreground"
         data-testid="search-results-empty-query"
       >
         Please enter a search query.
@@ -177,36 +272,51 @@ export default function SearchResults({
   ) {
     return (
       <div
-        className="py-10 text-center text-muted-foreground"
+        className="w-full py-14 text-center"
         data-testid="search-results-no-results"
       >
-        No results found for &quot;{query.trim()}&quot;.
+        <p className="text-lg font-medium text-foreground">
+          No results for &quot;{query.trim()}&quot;
+        </p>
+        <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
+          Check the spelling, or try a shorter or more general term.
+        </p>
+        <p className="mt-5 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm">
+          <Link
+            href="/trending"
+            onClick={onNavigate}
+            className="text-white/75 underline decoration-white/30 underline-offset-4 transition-colors hover:text-white hover:decoration-white"
+          >
+            Browse trending
+          </Link>
+          <Link
+            href="/movies"
+            onClick={onNavigate}
+            className="text-white/75 underline decoration-white/30 underline-offset-4 transition-colors hover:text-white hover:decoration-white"
+          >
+            Browse movies
+          </Link>
+          <Link
+            href="/anime"
+            onClick={onNavigate}
+            className="text-white/75 underline decoration-white/30 underline-offset-4 transition-colors hover:text-white hover:decoration-white"
+          >
+            Browse anime
+          </Link>
+        </p>
       </div>
     );
   }
 
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col gap-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        {!hideTitle ? (
-          <h2
-            className="text-lg font-medium text-primary-foreground md:text-xl"
-            data-testid="search-results-title"
-          >
-            Results for &quot;{query}&quot;
-          </h2>
-        ) : null}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <SearchTypeTabs value={contentFilter} onChange={setContentFilter} />
-        </div>
-      </div>
+      {resultsHeader}
 
       <SearchDialogResultsLayout
         query={query}
         contentFilter={contentFilter}
         validMediaItems={validMediaItems}
         allGenres={allGenres}
-        genreFilterPanel={genreFilterPanel}
         showMediaResults={showMediaResults}
         showPeopleResults={showPeopleResults}
         isFetching={isFetching}
@@ -214,6 +324,14 @@ export default function SearchResults({
         totalPages={totalPages}
         loadMoreRef={loadMoreRef}
         onNavigate={onNavigate}
+        onClearFilters={
+          hasGenreSelection || contentFilter !== "all"
+            ? () => {
+                setSelectedGenreIds([]);
+                setContentFilter("all");
+              }
+            : undefined
+        }
       />
     </div>
   );

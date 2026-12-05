@@ -10,7 +10,7 @@ const repoRoot = path.resolve(webRoot, "../..");
 
 const result = spawnSync(
   "bunx",
-  ["turbo", "build", "--filter=@nyumatflix/player"],
+  ["turbo", "build", "--filter=@tvtvme/player"],
   { cwd: repoRoot, stdio: "inherit" },
 );
 

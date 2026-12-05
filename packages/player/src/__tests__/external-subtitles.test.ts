@@ -21,7 +21,9 @@ describe("external subtitle track identity", () => {
       label: "English · KickAssAnime",
     };
 
-    expect(getExternalSubtitleId(track)).toBe("https://cdn.example/en-kickass.vtt");
+    expect(getExternalSubtitleId(track)).toBe(
+      "https://cdn.example/en-kickass.vtt",
+    );
   });
 
   it("keeps ids unique for same-language tracks", () => {

@@ -1,6 +1,11 @@
 import "server-only";
 
-import { isWingsApiHostname } from "./vidking-constants";
+import {
+  fetchEffect,
+  readJson,
+  runEffect,
+  runEffectOrNull,
+} from "@/lib/effect";
 
 const VPN_STATUS_PATH = "/v1/vpn/status";
 const VPN_SETTINGS_PATH = "/v1/vpn/settings";
@@ -30,8 +35,8 @@ export const scrapeVpnRotateCountries = (): string[] => {
     .filter(Boolean);
 };
 
-export const scrapeRateLimitRotateHostname = (hostname: string): boolean =>
-  isWingsApiHostname(hostname);
+export const scrapeRateLimitRotateHostname = (_hostname: string): boolean =>
+  false;
 
 export type VpnRotateOptions = {
   countries?: string[];
@@ -90,11 +95,17 @@ const controlFetch = async (
   };
 
   try {
-    return await fetch(`${baseUrl}${path}`, {
-      ...init,
-      headers,
-      signal: init.signal ?? AbortSignal.timeout(60_000),
-    });
+    return await runEffect(
+      fetchEffect({
+        service: "vpn-control",
+        input: `${baseUrl}${path}`,
+        init: {
+          ...init,
+          headers,
+          signal: init.signal ?? AbortSignal.timeout(60_000),
+        },
+      }),
+    );
   } catch {
     return null;
   }
@@ -106,8 +117,10 @@ const readPublicIp = async (): Promise<string | undefined> => {
     return undefined;
   }
 
-  const payload = (await response.json()) as { public_ip?: string };
-  return payload.public_ip;
+  const payload = await runEffectOrNull(
+    readJson<{ public_ip?: string }>("vpn-control", response),
+  );
+  return payload?.public_ip;
 };
 
 const readVpnStatus = async (): Promise<string | undefined> => {
@@ -116,8 +129,10 @@ const readVpnStatus = async (): Promise<string | undefined> => {
     return undefined;
   }
 
-  const payload = (await response.json()) as { status?: string };
-  return payload.status;
+  const payload = await runEffectOrNull(
+    readJson<{ status?: string }>("vpn-control", response),
+  );
+  return payload?.status;
 };
 
 const putVpnStatus = async (

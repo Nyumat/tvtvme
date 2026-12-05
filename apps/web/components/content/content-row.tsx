@@ -2,6 +2,11 @@
 
 import useMedia from "@/hooks/useMedia";
 import { MediaItem } from "@/lib/domain/typings";
+import { CatalogCarouselTileSkeleton } from "@/components/catalog/catalog-card-skeletons";
+import {
+  carouselItemClassName,
+  useCatalogCardStyle,
+} from "@/lib/catalog-card-presentation";
 import dynamic from "next/dynamic";
 import type { RankedContentRowProps } from "./ranked-content-row";
 import type { StandardContentRowProps } from "./standard-content-row";
@@ -19,11 +24,27 @@ export interface ContentRowProps {
   bleed?: boolean;
 }
 
-const LoadingRow = () => (
-  <div className="mb-8">
-    <div className="h-[320px] w-full animate-pulse rounded-md bg-muted/20" />
-  </div>
-);
+/**
+ * While a lazily-imported row loads, reserve a full row's height (header +
+ * card track). Returning `null` collapses the row to zero height, which shifts
+ * every row below it — and breaks scroll restoration when returning from a
+ * detail page to the row a user came from.
+ */
+const LoadingRow = () => {
+  const catalogCardStyle = useCatalogCardStyle();
+  return (
+    <section aria-hidden className="space-y-4">
+      <div className="h-6 w-40 animate-pulse rounded bg-muted/40" />
+      <div className="flex gap-3 overflow-hidden lg:gap-4">
+        {Array.from({ length: 6 }).map((_, index) => (
+          <div key={index} className={carouselItemClassName(catalogCardStyle)}>
+            <CatalogCarouselTileSkeleton style={catalogCardStyle} />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+};
 
 const StandardContentRow = dynamic(
   () => import("./standard-content-row").then((m) => m.StandardContentRow),

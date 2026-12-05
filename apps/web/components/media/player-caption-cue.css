@@ -1,0 +1,21 @@
+/* Bare-text captions. Vidstack's theme otherwise paints a 70% black cue
+   and backdrop-filter: blur(8px). Turn a box back on with --nyumat-cue-bg
+   and --nyumat-cue-backdrop. */
+.nyumat-scrape-player,
+.nyumat-direct-stream-player,
+.nyumat-live-player {
+  --media-cue-bg: transparent;
+  --media-cue-display-bg: transparent;
+  --media-cue-backdrop: none;
+  --nyumat-cue-bg: transparent;
+  --nyumat-cue-backdrop: none;
+}
+
+.nyumat-scrape-player .vds-captions [data-part="cue"],
+.nyumat-direct-stream-player .vds-captions [data-part="cue"],
+.nyumat-live-player .vds-captions [data-part="cue"] {
+  background-color: var(--nyumat-cue-bg, transparent);
+  backdrop-filter: var(--nyumat-cue-backdrop, none);
+  -webkit-backdrop-filter: var(--nyumat-cue-backdrop, none);
+  box-shadow: none;
+}

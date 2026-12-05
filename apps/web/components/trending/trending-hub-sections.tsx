@@ -3,6 +3,7 @@ import {
   filterReleasedMovies,
   filterReleasedTvShows,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import { ContentRow } from "@/components/content/content-row";
 import { IndexFeatureHero } from "@/components/catalog/index-feature-hero";
 import { TrendCarousel } from "@/components/trend/trend-client";
@@ -13,9 +14,9 @@ import {
   buildCatalogHubFeature,
   toMovieHubBackdrop,
 } from "@/lib/server/catalog-hub-feature";
+import type { CatalogHubFeature } from "@/lib/server/catalog-hub-feature";
 import type { Movie, TvShow } from "@/tmdb/models";
 import { tmdb } from "@/tmdb/api";
-import { cache } from "react";
 
 const toMediaItems = async <T extends Movie | TvShow>(
   items: T[],
@@ -25,13 +26,14 @@ const toMediaItems = async <T extends Movie | TvShow>(
     items.map((item) => ({ ...item, media_type: mediaType })),
   )) as unknown as MediaItem[];
 
-const getCachedTrendingMoviesDay = cache(async () => {
+async function getTrendingMoviesDay() {
+  const today = await getCachedTodayIsoDateUtc();
   const { results } = await tmdb.trending.movie({ time: "day", page: "1" });
-  return filterReleasedMovies(results ?? []);
-});
+  return filterReleasedMovies(results ?? [], today);
+}
 
-export const getTrendingHubFeature = cache(async () => {
-  const movies = await getCachedTrendingMoviesDay();
+export async function getTrendingHubFeature(): Promise<CatalogHubFeature | null> {
+  const movies = await getTrendingMoviesDay();
 
   return buildCatalogHubFeature({
     candidates: movies,
@@ -39,22 +41,24 @@ export const getTrendingHubFeature = cache(async () => {
     pick: (items) => items.find((item) => item.backdrop_path) ?? items[0],
     toBackdrop: toMovieHubBackdrop,
   });
-});
+}
 
 export async function getTrendingHubAmbientBackdrop() {
   return (await getTrendingHubFeature())?.backdrop ?? null;
 }
 
-export async function TrendingFeatureHero() {
-  const feature = await getTrendingHubFeature();
+type TrendingFeatureHeroProps = {
+  hubFeature: CatalogHubFeature | null;
+};
 
-  if (!feature?.item) return null;
+export function TrendingFeatureHero({ hubFeature }: TrendingFeatureHeroProps) {
+  if (!hubFeature?.item) return null;
 
   return (
     <IndexFeatureHero
       mediaType="movie"
-      item={feature.item}
-      items={feature.items}
+      item={hubFeature.item}
+      items={hubFeature.items}
       label="Trending now"
       priority
     />
@@ -62,7 +66,7 @@ export async function TrendingFeatureHero() {
 }
 
 export async function TrendingMoviesSection() {
-  const movies = await getCachedTrendingMoviesDay();
+  const movies = await getTrendingMoviesDay();
   if (movies.length === 0) {
     return null;
   }
@@ -81,11 +85,12 @@ export async function TrendingMoviesSection() {
 }
 
 export async function TrendingTvSection() {
+  const today = await getCachedTodayIsoDateUtc();
   const { results: tvShowsRaw } = await tmdb.trending.tv({
     time: "day",
     page: "1",
   });
-  const tvShows = filterReleasedTvShows(tvShowsRaw);
+  const tvShows = filterReleasedTvShows(tvShowsRaw, today);
   if (tvShows.length === 0) {
     return null;
   }

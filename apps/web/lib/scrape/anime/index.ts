@@ -11,6 +11,9 @@ import { scrapeHentaini } from "./providers/hentaini";
 import { scrapeKickassanime } from "./providers/kickassanime";
 import { scrapeJustanime } from "./providers/justanime";
 import { scrapeKyren } from "./providers/kyren";
+import { scrapeWco } from "./providers/wco";
+import { scrapeAnimetvplus } from "./providers/animetvplus";
+import { scrapeAnikino } from "./providers/anikino";
 import {
   ANIME_SCRAPE_PROVIDER_LABELS,
   ANIME_SCRAPE_PROVIDER_ORDER,
@@ -18,15 +21,10 @@ import {
   type AnimeScrapeProviderId,
   type AnimeScrapeResult,
 } from "./types";
-import type { ScrapeSubtitle } from "../types";
-import { attachSubtitlesToQualities, dedupeSubtitles } from "../linked-config";
+import { attachSubtitlesToQualities } from "../linked-config";
 import { stampDonorSubtitles } from "../subtitle-harvest";
-import { attachHlsTrackCapabilities } from "../hls-track-capabilities";
 import { isScrapeAborted } from "../abort";
 import { probeScrapePlaybackPath } from "../playback-probe";
-import { fetchScrapeFallbackSubtitles } from "../subtitles";
-import { resolveAnimeSubtitleTmdbLookup } from "./resolve-subtitle-tmdb-lookup";
-import type { ScrapeMediaInput } from "../types";
 
 const ANIME_SCRAPERS: Record<
   AnimeScrapeProviderId,
@@ -40,48 +38,14 @@ const ANIME_SCRAPERS: Record<
   animeonsen: scrapeAnimeonsen,
   allmanga: scrapeAllmanga,
   animegg: scrapeAnimegg,
+  wco: scrapeWco,
   justanime: scrapeJustanime,
   kyren: scrapeKyren,
+  anikino: scrapeAnikino,
   anikuro: scrapeAnikuro,
   animepahe: scrapeAnimepahe,
   hentaini: scrapeHentaini,
-};
-
-const mergeAnimeCatalogSubtitles = async (
-  input: AnimeScrapeInput,
-  subtitles: ScrapeSubtitle[] | undefined,
-): Promise<ScrapeSubtitle[] | undefined> => {
-  const tmdbLookup: ScrapeMediaInput | null = input.tmdb?.tmdbId
-    ? {
-        mediaType: input.tmdb.mediaType,
-        tmdbId: input.tmdb.tmdbId,
-        seasonNumber: input.tmdb.seasonNumber,
-        episodeNumber: input.tmdb.episodeNumber,
-      }
-    : await resolveAnimeSubtitleTmdbLookup(input);
-
-  if (!tmdbLookup?.tmdbId) {
-    return subtitles;
-  }
-
-  try {
-    const catalogSubtitles = await fetchScrapeFallbackSubtitles(tmdbLookup);
-    if (catalogSubtitles.length === 0) {
-      return subtitles;
-    }
-
-    const existing = subtitles ?? [];
-    const seenLangs = new Set(
-      existing.map((track) => track.lang.trim().toLowerCase()),
-    );
-    const extras = catalogSubtitles.filter(
-      (track) => !seenLangs.has(track.lang.trim().toLowerCase()),
-    );
-
-    return dedupeSubtitles([...existing, ...extras]);
-  } catch {
-    return subtitles;
-  }
+  animetvplus: scrapeAnimetvplus,
 };
 
 export async function scrapeAnimeProvider(
@@ -151,23 +115,15 @@ export async function scrapeAnimeProvider(
     };
   }
 
-  const mergedSubtitles =
-    next.streamKind === "dash"
-      ? next.subtitles
-      : await mergeAnimeCatalogSubtitles(input, next.subtitles);
-  if (mergedSubtitles !== next.subtitles) {
-    next = {
-      ...next,
-      subtitles: mergedSubtitles,
-    };
-  }
-
+  // Catalog subtitles and track discovery are optional. The resolver fetches
+  // catalog tracks after committing this validated source; engines discover
+  // native HLS tracks from the playlist they load for playback.
   const qualities = attachSubtitlesToQualities(next.qualities, next.subtitles);
   if (qualities !== next.qualities) {
     next = { ...next, qualities };
   }
 
-  return attachHlsTrackCapabilities(next);
+  return next;
 }
 
 export async function scrapeAllAnimeProviders(

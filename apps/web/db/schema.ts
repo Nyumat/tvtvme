@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -112,6 +113,12 @@ export const watchlist = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     contentId: integer("contentId").notNull(),
     mediaType: text("mediaType").notNull().$type<"movie" | "tv">(),
+    contentCatalog: text("contentCatalog")
+      .notNull()
+      .default("tmdb")
+      .$type<"tmdb" | "anime">(),
+    anilistId: integer("anilistId"),
+    tmdbId: integer("tmdbId"),
     status: text("status")
       .notNull()
       .default("watching")
@@ -132,6 +139,10 @@ export const watchlist = pgTable(
       "watchlist_status_check",
       sql`${table.status} IN ('watching', 'plan_to_watch', 'on_hold', 'dropped', 'completed')`,
     ),
+    check(
+      "watchlist_content_catalog_check",
+      sql`${table.contentCatalog} IN ('tmdb', 'anime')`,
+    ),
   ],
 );
 
@@ -146,6 +157,12 @@ export const playbackProgress = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     contentId: integer("contentId").notNull(),
     mediaType: text("mediaType").notNull().$type<"movie" | "tv">(),
+    contentCatalog: text("contentCatalog")
+      .notNull()
+      .default("tmdb")
+      .$type<"tmdb" | "anime">(),
+    anilistId: integer("anilistId"),
+    tmdbId: integer("tmdbId"),
     seasonNumber: integer("seasonNumber").notNull().default(0),
     episodeNumber: integer("episodeNumber").notNull().default(0),
     watchedSeconds: real("watchedSeconds").notNull().default(0),
@@ -167,6 +184,10 @@ export const playbackProgress = pgTable(
     check(
       "playback_progress_media_type_check",
       sql`${table.mediaType} IN ('movie', 'tv')`,
+    ),
+    check(
+      "playback_progress_content_catalog_check",
+      sql`${table.contentCatalog} IN ('tmdb', 'anime')`,
     ),
   ],
 );
@@ -198,3 +219,62 @@ export const userSettings = pgTable("user_settings", {
   subtitleAppearance: jsonb("subtitleAppearance"),
   updatedAt: timestamp("updatedAt", { mode: "date" }).notNull().defaultNow(),
 });
+
+export const featureRequests = pgTable(
+  "feature_request",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    title: text("title").notNull(),
+    body: text("body"),
+    authorUserId: text("authorUserId").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    authorName: text("authorName"),
+    authorEmail: text("authorEmail"),
+    authorImage: text("authorImage"),
+    voterKey: text("voterKey").notNull(),
+    ipHash: text("ipHash"),
+    voteCount: integer("voteCount").notNull().default(1),
+    createdAt: timestamp("createdAt", { mode: "date" }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("feature_request_title_lower_idx").on(
+      sql`lower(${table.title})`,
+    ),
+    index("feature_request_top_idx").on(table.voteCount, table.createdAt),
+    index("feature_request_new_idx").on(table.createdAt),
+    index("feature_request_voter_created_idx").on(
+      table.voterKey,
+      table.createdAt,
+    ),
+    index("feature_request_ip_created_idx").on(table.ipHash, table.createdAt),
+    index("feature_request_author_idx").on(table.authorUserId),
+    check(
+      "feature_request_title_len",
+      sql`char_length(${table.title}) between 4 and 80`,
+    ),
+    check(
+      "feature_request_body_len",
+      sql`${table.body} is null or char_length(${table.body}) <= 400`,
+    ),
+  ],
+);
+
+export const featureVotes = pgTable(
+  "feature_vote",
+  {
+    requestId: text("requestId")
+      .notNull()
+      .references(() => featureRequests.id, { onDelete: "cascade" }),
+    voterKey: text("voterKey").notNull(),
+    direction: integer("direction").notNull().default(1),
+    createdAt: timestamp("createdAt", { mode: "date" }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.requestId, table.voterKey] }),
+    index("feature_vote_voter_created_idx").on(table.voterKey, table.createdAt),
+    check("feature_vote_direction_check", sql`${table.direction} in (1, -1)`),
+  ],
+);

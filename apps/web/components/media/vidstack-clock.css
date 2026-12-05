@@ -1,0 +1,24 @@
+/*
+  Time and TimeSlider subscribe to currentTime only while
+  element.checkVisibility({ checkOpacity, checkVisibilityCSS }) passes.
+  Vidstack runs that check once, on connect. The default controls rule
+  uses opacity: 0 and visibility: hidden until [data-visible], so the
+  check fails and the clock and seek bar stay at 0:00 after a resume.
+
+  Hidden controls stay in the visible CSS state and are clipped out.
+  A later fade to opacity 0 cannot revive the dropped subscription.
+*/
+
+[data-media-player][data-view-type="video"] .vds-controls:not([data-visible]) {
+  opacity: 1;
+  visibility: visible;
+  clip-path: inset(100%);
+  pointer-events: none;
+  interactivity: inert;
+}
+
+[data-media-player][data-view-type="video"]
+  .vds-controls:not([data-visible])
+  .vds-controls-group {
+  pointer-events: none;
+}

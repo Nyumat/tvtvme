@@ -3,23 +3,23 @@
  * Builds each entry point separately to avoid shared chunks
  */
 
-import { build } from 'vite';
-import { resolve } from 'path';
-import dts from 'vite-plugin-dts';
-import terser from '@rollup/plugin-terser';
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
+import { build } from "vite";
+import { resolve } from "path";
+import dts from "vite-plugin-dts";
+import terser from "@rollup/plugin-terser";
+import { fileURLToPath } from "url";
+import { dirname } from "path";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const rootDir = resolve(__dirname, '..');
+const rootDir = resolve(__dirname, "..");
 
 const entries = [
-  { name: 'demuxer', path: 'src/demuxer.ts' },
-  { name: 'player', path: 'src/player.ts' },
-  { name: 'element', path: 'src/element.ts' },
-  { name: 'compat', path: 'src/compat.ts' },
-  { name: 'index', path: 'src/index.ts' },
+  { name: "demuxer", path: "src/demuxer.ts" },
+  { name: "player", path: "src/player.ts" },
+  { name: "element", path: "src/element.ts" },
+  { name: "compat", path: "src/compat.ts" },
+  { name: "index", path: "src/index.ts" },
 ];
 
 // Rewrites every console.log/info/warn/error/debug call site to
@@ -31,12 +31,12 @@ const entries = [
 // Lives as a Rollup plugin (renderChunk) so it sees the merged bundle
 // after tree-shaking but before minification.
 const movilogRewritePlugin = () => ({
-  name: 'movilog-rewrite',
+  name: "movilog-rewrite",
   renderChunk(code) {
     if (!/\bconsole\.(log|info|warn|error|debug)\s*\(/.test(code)) return null;
     const out = code.replace(
       /\bconsole\.(log|info|warn|error|debug)(\s*)\(/g,
-      'globalThis.__movilog?.$1$2(',
+      "globalThis.__movilog?.$1$2(",
     );
     return { code: out, map: null };
   },
@@ -68,18 +68,18 @@ const terserConfig = {
     keep_classnames: true,
     keep_fnames: false,
     reserved: [
-      'Movi',
-      'Module',
-      'FS',
-      'HEAP',
-      'HEAPU8',
-      'HEAP32',
-      'HEAPF64',
-      'createMoviModule',
-      'startsWith',
-      'endsWith',
-      'locateFile',
-      'wasmBinary',
+      "Movi",
+      "Module",
+      "FS",
+      "HEAP",
+      "HEAPU8",
+      "HEAP32",
+      "HEAPF64",
+      "createMoviModule",
+      "startsWith",
+      "endsWith",
+      "locateFile",
+      "wasmBinary",
     ],
   },
   format: {
@@ -90,18 +90,18 @@ const terserConfig = {
 };
 
 async function buildEntry(entry, format) {
-  const formatExt = format === 'es' ? 'js' : format;
+  const formatExt = format === "es" ? "js" : format;
   console.log(`Building ${entry.name}.${formatExt}...`);
 
   await build({
     configFile: false,
     plugins: [
       // Only generate types once for ES format
-      ...(format === 'es'
+      ...(format === "es"
         ? [
             dts({
               insertTypesEntry: true,
-              entryRoot: 'src',
+              entryRoot: "src",
               include: [entry.path],
             }),
           ]
@@ -116,10 +116,10 @@ async function buildEntry(entry, format) {
       // that was never installed under its new name → undefined at
       // runtime. All WebCodecs-supporting browsers ship class fields,
       // so dropping the helper costs nothing.
-      target: 'es2022',
+      target: "es2022",
       lib: {
         entry: resolve(rootDir, entry.path),
-        name: 'Movi',
+        name: "Movi",
         formats: [format],
         fileName: () => `${entry.name}.${formatExt}`,
       },
@@ -131,16 +131,17 @@ async function buildEntry(entry, format) {
         // still pipe to the extension/output channel) but skips the
         // dead-code / inline / mangle passes that we suspect change
         // Asyncify timing in production.
-        plugins: process.env.MOVI_NO_HARDEN === "1"
-          ? [movilogRewritePlugin()]
-          : [movilogRewritePlugin(), terser(terserConfig)],
+        plugins:
+          process.env.MOVI_NO_HARDEN === "1"
+            ? [movilogRewritePlugin()]
+            : [movilogRewritePlugin(), terser(terserConfig)],
         output: {
           globals: {},
           assetFileNames: (assetInfo) => {
-            if (assetInfo.name?.endsWith('.wasm')) {
-              return 'wasm/[name][extname]';
+            if (assetInfo.name?.endsWith(".wasm")) {
+              return "wasm/[name][extname]";
             }
-            return '[name][extname]';
+            return "[name][extname]";
           },
         },
       },
@@ -148,28 +149,28 @@ async function buildEntry(entry, format) {
       minify: false,
       emptyOutDir: false,
       chunkSizeWarningLimit: 10000,
-      outDir: resolve(rootDir, 'dist'),
+      outDir: resolve(rootDir, "dist"),
     },
   });
 }
 
 async function buildAll() {
-  console.log('Building standalone modular bundles...\n');
+  console.log("Building standalone modular bundles...\n");
 
   for (const entry of entries) {
     // Build ES format
-    await buildEntry(entry, 'es');
+    await buildEntry(entry, "es");
 
     // Build CJS format
-    await buildEntry(entry, 'cjs');
+    await buildEntry(entry, "cjs");
 
     console.log(`✓ ${entry.name} built\n`);
   }
 
-  console.log('✓ All standalone bundles built successfully!');
+  console.log("✓ All standalone bundles built successfully!");
 }
 
 buildAll().catch((err) => {
-  console.error('Build failed:', err);
+  console.error("Build failed:", err);
   process.exit(1);
 });

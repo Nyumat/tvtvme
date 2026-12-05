@@ -7,8 +7,7 @@ import { redirect } from "next/navigation";
 export async function generateMetadata(): Promise<Metadata> {
   return buildCatalogMetadata({
     title: pages.trending.movie.title,
-    description:
-      "See what movies are trending today and this week on NyumatFlix.",
+    description: "See what movies are trending today and this week on tvtvme.",
     path: pages.trending.movie.link,
   });
 }

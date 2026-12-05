@@ -45,7 +45,12 @@ export interface MoviWasmModule {
   _movi_get_chapter_count: (ctx: number) => number;
   _movi_get_chapter_start: (ctx: number, index: number) => number;
   _movi_get_chapter_end: (ctx: number, index: number) => number;
-  _movi_get_chapter_title: (ctx: number, index: number, buffer: number, bufferSize: number) => number;
+  _movi_get_chapter_title: (
+    ctx: number,
+    index: number,
+    buffer: number,
+    bufferSize: number,
+  ) => number;
   _movi_get_stream_info: (
     ctx: number,
     streamIndex: number,
@@ -84,7 +89,12 @@ export interface MoviWasmModule {
   ) => number;
 
   // Decoding
-  _movi_enable_decoder: (ctx: number, stream_index: number, extradata: number, extradata_size: number) => number;
+  _movi_enable_decoder: (
+    ctx: number,
+    stream_index: number,
+    extradata: number,
+    extradata_size: number,
+  ) => number;
   _movi_send_packet: (
     ctx: number,
     stream_index: number,
@@ -140,7 +150,10 @@ export interface MoviWasmModule {
   _movi_stretch_new: (channels: number, sampleRate: number) => number;
   _movi_stretch_delete: (handle: number) => void;
   _movi_stretch_reset: (handle: number) => void;
-  _movi_stretch_set_transpose_semitones: (handle: number, semitones: number) => void;
+  _movi_stretch_set_transpose_semitones: (
+    handle: number,
+    semitones: number,
+  ) => void;
   _movi_stretch_input_latency: (handle: number) => number;
   _movi_stretch_output_latency: (handle: number) => number;
   _movi_stretch_process: (

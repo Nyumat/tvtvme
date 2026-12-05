@@ -1,3 +1,5 @@
+import { fetchEffect, readJson, runEffectOrNull } from "@/lib/effect";
+
 const DEFAULT_FLARESOLVERR_URL = "http://localhost:8191/v1";
 const DEFAULT_REQUEST_TIMEOUT_MS = 95_000;
 const SESSION_TTL_MS = 5 * 60_000;
@@ -42,27 +44,30 @@ const flareSolverrRequest = async (
   body: Record<string, unknown>,
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<FlareSolverrResponse | null> => {
-  try {
-    const response = await fetch(flareSolverrEndpoint(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      cache: "no-store",
-      signal: AbortSignal.timeout(requestTimeoutMs),
-    });
+  const response = await runEffectOrNull(
+    fetchEffect({
+      service: "flaresolverr",
+      input: flareSolverrEndpoint(),
+      timeoutMs: requestTimeoutMs,
+      init: {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        cache: "no-store",
+      },
+    }),
+  );
+  if (!response) return null;
 
-    const payload = (await response
-      .json()
-      .catch(() => null)) as FlareSolverrResponse | null;
+  const payload = await runEffectOrNull(
+    readJson<FlareSolverrResponse | null>("flaresolverr", response),
+  );
 
-    if (!response.ok) {
-      return payload ?? { status: "error", message: `HTTP ${response.status}` };
-    }
-
-    return payload;
-  } catch {
-    return null;
+  if (!response.ok) {
+    return payload ?? { status: "error", message: `HTTP ${response.status}` };
   }
+
+  return payload;
 };
 
 export async function flareSolverrCreateSession(): Promise<string | null> {

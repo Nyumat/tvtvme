@@ -1,6 +1,12 @@
 import { create } from "zustand";
 
-const SESSION_KEY = "nyumatflix:play-intent:v1";
+import {
+  readStorageItem,
+  removeStorageItem,
+  writeStorageItem,
+} from "@/lib/storage/legacy-key";
+
+const SESSION_KEY = "tvtvme:play-intent:v1";
 
 export type PlayIntentTarget =
   | { kind: "movie"; href: string }
@@ -17,7 +23,7 @@ const readSessionIntent = (): PlayIntentTarget | null => {
     return null;
   }
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
+    const raw = readStorageItem(sessionStorage, SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PlayIntentTarget | null;
     if (!parsed || typeof parsed.href !== "string") return null;
@@ -34,10 +40,10 @@ const writeSessionIntent = (target: PlayIntentTarget | null) => {
   }
   try {
     if (!target) {
-      sessionStorage.removeItem(SESSION_KEY);
+      removeStorageItem(sessionStorage, SESSION_KEY);
       return;
     }
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(target));
+    writeStorageItem(sessionStorage, SESSION_KEY, JSON.stringify(target));
   } catch {
     // sessionStorage unavailable (private mode quota) — memory store still works.
   }

@@ -1,4 +1,5 @@
 import { isVixsrcHostname } from "./vixsrc-shared";
+import { isMoviesapiEgressHostname } from "./providers/moviesapi-shared";
 
 /** Origins that 403 from datacenter IPs — use gluetun immediately when configured. */
 export const scrapePreferProxyHostname = (hostname: string): boolean => {
@@ -7,6 +8,10 @@ export const scrapePreferProxyHostname = (hostname: string): boolean => {
   }
 
   if (isVixsrcHostname(hostname)) {
+    return true;
+  }
+
+  if (isMoviesapiEgressHostname(hostname)) {
     return true;
   }
 
@@ -23,6 +28,10 @@ export const scrapePreferProxyHostname = (hostname: string): boolean => {
     hostname === "www.viduki.net" ||
     hostname === "cap.hexa.su" ||
     hostname === "theemoviedb.hexa.su" ||
-    hostname === "hexa.su"
+    hostname === "hexa.su" ||
+    hostname === "bingr.one" ||
+    hostname === "www.bingr.one" ||
+    hostname === "api.bingr.one" ||
+    hostname === "api.bingr.st"
   );
 };

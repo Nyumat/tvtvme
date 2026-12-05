@@ -1,5 +1,9 @@
 import "server-only";
 
+import {
+  isHiddenCatalogRecord,
+  omitHiddenCatalogListings,
+} from "@/lib/catalog/hidden-catalog-listing";
 import type { EpisodeInfo } from "@/lib/domain/episodes";
 import type { WatchlistItem } from "@/lib/domain/watchlist";
 import { getCachedMovieDetail } from "@/lib/media-detail-cache";
@@ -12,12 +16,14 @@ import {
   buildUpNextHref,
   collectUpNextCandidates,
   selectWatchingShowsForEpisodeCheck,
+  upNextEpisodeQuery,
   type UpNextCandidate,
 } from "@/lib/personalization/up-next";
 import {
   serializeEpisodeInfo,
   type PersonalizedHomeResponseWire,
   type PersonalizedUpNextItemWire,
+  type PersonalizedHomeSection,
 } from "@/lib/personalization/personalized-home-types";
 import {
   collectRecentlyWatchedStubs,
@@ -28,6 +34,7 @@ import {
 } from "@/lib/playback/recently-watched";
 import { dismissalsFromWatchlist } from "@/lib/playback/continue-watching-dismiss";
 import { listUserPlaybackProgress } from "@/lib/server/playback-progress";
+import type { ListedPlaybackProgress } from "@/lib/playback/progress-storage";
 import { enrichRecentlyWatchedStub } from "@/lib/playback/enrich-recently-watched";
 import {
   makeEpisodeCheckCacheKey,
@@ -35,12 +42,13 @@ import {
 } from "@/lib/server/episode-check-cache";
 import { getCoalescingMemoryCache } from "@/lib/cache/coalescing-memory-cache";
 import { runInChunks } from "@/lib/server/chunked-parallel";
-import { enrichLocalizedCatalogBackdrops } from "@/lib/server/enrich-catalog-backdrops";
 import {
   createServerRecentlyWatchedEnrichmentFetchers,
   createTvDetailFetcher,
   type TvDetailFetcher,
 } from "@/lib/server/enrich-recently-watched-server";
+import { contentRefFromWatchlistItem } from "@/lib/content/content-catalog";
+import { resolveTmdbTvRecommendationsId } from "@/lib/server/resolve-watchlist-tv-tmdb-id";
 import { isAnime } from "@/utils/anilist-helpers";
 import type { MediaItem } from "@/lib/domain/typings";
 import type { MovieWithMediaType, TvShowWithMediaType } from "@/tmdb/models";
@@ -75,7 +83,7 @@ const enrichUpNextCandidate = async (
 
   const detail = fetched.detail;
   const title = detail.name;
-  if (!title) {
+  if (!title || isHiddenCatalogRecord(detail, title)) {
     return null;
   }
 
@@ -88,17 +96,23 @@ const enrichUpNextCandidate = async (
       : fetched.catalog === "anime"
         ? candidate.contentId
         : null;
+  // Resolve the target episode once so the visible S# · E# label and the
+  // playback href can never disagree (they have different fallback rules).
+  const nextEpisode = upNextEpisodeQuery(
+    candidate.episodeInfo.nextUnwatchedEpisode,
+    candidate.watchlistItem.lastWatchedSeason,
+    candidate.watchlistItem.lastWatchedEpisode,
+  );
+  const nextEpisodeCoords = {
+    seasonNumber: nextEpisode.season,
+    episodeNumber: nextEpisode.episode,
+  };
+
   const stub = {
     mediaType: "tv" as const,
     contentId: candidate.contentId,
-    seasonNumber:
-      candidate.episodeInfo.nextUnwatchedEpisode?.seasonNumber ??
-      candidate.watchlistItem.lastWatchedSeason ??
-      undefined,
-    episodeNumber:
-      candidate.episodeInfo.nextUnwatchedEpisode?.episodeNumber ??
-      candidate.watchlistItem.lastWatchedEpisode ??
-      undefined,
+    seasonNumber: nextEpisodeCoords.seasonNumber,
+    episodeNumber: nextEpisodeCoords.episodeNumber,
     progressRatio: null,
     updatedAt: candidate.watchlistItem.lastWatchedAt
       ? new Date(candidate.watchlistItem.lastWatchedAt).getTime()
@@ -117,18 +131,8 @@ const enrichUpNextCandidate = async (
 
   const upNextHref =
     isAnimeItem && verifiedAnilistId
-      ? buildAnimeUpNextHref(
-          verifiedAnilistId,
-          candidate.episodeInfo.nextUnwatchedEpisode,
-          candidate.watchlistItem.lastWatchedSeason,
-          candidate.watchlistItem.lastWatchedEpisode,
-        )
-      : buildUpNextHref(
-          candidate.contentId,
-          candidate.episodeInfo.nextUnwatchedEpisode,
-          candidate.watchlistItem.lastWatchedSeason,
-          candidate.watchlistItem.lastWatchedEpisode,
-        );
+      ? buildAnimeUpNextHref(verifiedAnilistId, nextEpisodeCoords)
+      : buildUpNextHref(candidate.contentId, nextEpisodeCoords);
 
   return {
     ...item,
@@ -144,20 +148,19 @@ const tryBecauseYouWatchedStub = async (
   fetchTv: TvDetailFetcher,
 ): Promise<BecauseYouWatchedSeed | null> => {
   if (stub.mediaType === "movie") {
-    const detail = await getCachedMovieDetail(String(stub.contentId), {
-      append: "shell",
-    });
+    const [detail, page] = await Promise.all([
+      stub.title
+        ? Promise.resolve(null)
+        : getCachedMovieDetail(String(stub.contentId), { append: "shell" }),
+      tmdb.movie.recommendations({ id: String(stub.contentId), page: "1" }),
+    ]);
     const seedTitle = readMovieTitle(detail, stub.title);
-    if (!seedTitle) {
+    if (!seedTitle || isHiddenCatalogRecord(detail, seedTitle)) {
       return null;
     }
 
-    const page = await tmdb.movie.recommendations({
-      id: String(stub.contentId),
-      page: "1",
-    });
     const items = takeUniqueByIdInOrder(
-      (page.results ?? []).map(
+      omitHiddenCatalogListings(page.results ?? []).map(
         (movie) =>
           ({
             ...movie,
@@ -176,22 +179,35 @@ const tryBecauseYouWatchedStub = async (
       contentId: stub.contentId,
       seedTitle,
       mediaType: "movie",
-      items: await enrichLocalizedCatalogBackdrops(items),
+      items,
     };
   }
 
-  const fetched = await fetchTv(stub.contentId);
-  const seedTitle = fetched?.detail.name ?? stub.title;
-  if (!seedTitle) {
+  const recommendationsTmdbId = await resolveTmdbTvRecommendationsId({
+    mediaType: "tv",
+    contentId: stub.contentId,
+    contentCatalog: stub.contentCatalog ?? null,
+    anilistId: stub.anilistId ?? null,
+    tmdbId: stub.tmdbId ?? null,
+  });
+  if (recommendationsTmdbId == null) {
     return null;
   }
 
-  const page = await tmdb.tv.recommendations({
-    id: String(stub.contentId),
-    page: "1",
-  });
+  const [page, fetched] = await Promise.all([
+    tmdb.tv.recommendations({
+      id: String(recommendationsTmdbId),
+      page: "1",
+    }),
+    stub.title ? Promise.resolve(null) : fetchTv(stub.contentId),
+  ]);
+  const seedTitle = stub.title ?? fetched?.detail.name;
+  if (!seedTitle || isHiddenCatalogRecord(fetched?.detail, seedTitle)) {
+    return null;
+  }
+
   const items = takeUniqueByIdInOrder(
-    (page.results ?? []).map(
+    omitHiddenCatalogListings(page.results ?? []).map(
       (show) =>
         ({
           ...show,
@@ -210,7 +226,7 @@ const tryBecauseYouWatchedStub = async (
     contentId: stub.contentId,
     seedTitle,
     mediaType: "tv",
-    items: await enrichLocalizedCatalogBackdrops(items),
+    items,
   };
 };
 
@@ -221,7 +237,8 @@ const fetchBecauseYouWatchedRow = async (
 ): Promise<BecauseYouWatchedResult | null> => {
   const seedResults = await runInChunks(
     stubs.slice(0, BECAUSE_YOU_WATCHED_SEED_LIMIT),
-    (stub) => tryBecauseYouWatchedStub(stub, excludeIds, fetchTv),
+    (stub) =>
+      tryBecauseYouWatchedStub(stub, excludeIds, fetchTv).catch(() => null),
     BECAUSE_YOU_WATCHED_SEED_FETCH_CHUNK_SIZE,
   );
 
@@ -239,7 +256,8 @@ const fetchBecauseYouWatchedRow = async (
   };
 };
 
-const PERSONALIZED_HOME_CACHE_TTL_MS = 30_000;
+/** Server-side section cache, keyed by account, watchlist and playback state. */
+export const PERSONALIZED_HOME_CACHE_TTL_MS = 3 * 60_000;
 
 const personalizedHomeCache = getCoalescingMemoryCache(
   "personalized-home-response",
@@ -257,36 +275,12 @@ const watchlistFingerprint = (watchlistItems: WatchlistItem[]): string =>
     )
     .join(",");
 
-export const buildPersonalizedHomeResponse = async (
+const buildUpNextItems = async (
   watchlistItems: WatchlistItem[],
-  userId?: string,
-): Promise<PersonalizedHomeResponseWire> => {
-  const fetchTv = createTvDetailFetcher();
-  const enrichmentFetchers =
-    createServerRecentlyWatchedEnrichmentFetchers(fetchTv);
-
-  const playback = userId != null ? await listUserPlaybackProgress(userId) : [];
-
-  const stubs = collectRecentlyWatchedStubs({
-    playback,
-    watchlist: watchlistItems,
-    dismissals: dismissalsFromWatchlist(watchlistItems),
-    limit: RECENTLY_WATCHED_LIMIT,
-  });
+  fetchTv: TvDetailFetcher,
+): Promise<PersonalizedUpNextItemWire[]> => {
   const tvWatching = selectWatchingShowsForEpisodeCheck(watchlistItems);
-
-  const recentlyWatchedPromise = Promise.all(
-    stubs.map((stub) => enrichRecentlyWatchedStub(stub, enrichmentFetchers)),
-  );
-  const becauseYouWatchedPromise =
-    stubs.length > 0
-      ? fetchBecauseYouWatchedRow(
-          stubs,
-          new Set(stubs.map((stub) => stub.contentId)),
-          fetchTv,
-        )
-      : Promise.resolve(null);
-  const episodeEntriesPromise = runInChunks(tvWatching, async (item) => {
+  const episodeEntries = await runInChunks(tvWatching, async (item) => {
     const cacheKey = makeEpisodeCheckCacheKey(
       "personalized",
       item.contentId,
@@ -295,7 +289,7 @@ export const buildPersonalizedHomeResponse = async (
       item.status,
     );
     const episodeInfo = await resolveEpisodeCheckForShow(
-      item.contentId,
+      contentRefFromWatchlistItem(item),
       item.lastWatchedSeason,
       item.lastWatchedEpisode,
       cacheKey,
@@ -303,33 +297,69 @@ export const buildPersonalizedHomeResponse = async (
     return episodeInfo ? { contentId: item.contentId, episodeInfo } : null;
   });
 
-  const [recentlyWatchedResults, becauseYouWatched, episodeEntries] =
-    await Promise.all([
-      recentlyWatchedPromise,
-      becauseYouWatchedPromise,
-      episodeEntriesPromise,
-    ]);
-
   const episodeData: Record<number, EpisodeInfo> = {};
   for (const entry of episodeEntries) {
-    if (entry) {
-      episodeData[entry.contentId] = entry.episodeInfo;
-    }
+    if (entry) episodeData[entry.contentId] = entry.episodeInfo;
   }
-
-  const upNextResults = await Promise.all(
-    collectUpNextCandidates(watchlistItems, episodeData).map((candidate) =>
-      enrichUpNextCandidate(candidate, fetchTv),
-    ),
+  const results = await runInChunks(
+    collectUpNextCandidates(watchlistItems, episodeData),
+    (candidate) => enrichUpNextCandidate(candidate, fetchTv),
+    4,
   );
+  return results.filter(
+    (item): item is PersonalizedUpNextItemWire => item !== null,
+  );
+};
 
+export const buildPersonalizedHomeResponse = async (
+  watchlistItems: WatchlistItem[],
+  userId?: string,
+  section?: PersonalizedHomeSection,
+  prefetchedPlayback?: ListedPlaybackProgress[],
+): Promise<PersonalizedHomeResponseWire> => {
+  const fetchTv = createTvDetailFetcher();
+  const enrichmentFetchers =
+    createServerRecentlyWatchedEnrichmentFetchers(fetchTv);
+  const playback =
+    section === "upNext"
+      ? []
+      : (prefetchedPlayback ??
+        (userId != null ? await listUserPlaybackProgress(userId) : []));
+  const stubs = collectRecentlyWatchedStubs({
+    playback,
+    watchlist: watchlistItems,
+    dismissals: dismissalsFromWatchlist(watchlistItems),
+    limit: RECENTLY_WATCHED_LIMIT,
+  });
+
+  // Each section can be requested independently; Up Next enrichment starts
+  // immediately after its own episode checks, independent of recommendations.
+  const [recentlyWatchedResults, upNext, becauseYouWatched] = await Promise.all(
+    [
+      !section || section === "recentlyWatched"
+        ? runInChunks(
+            stubs,
+            (stub) => enrichRecentlyWatchedStub(stub, enrichmentFetchers),
+            4,
+          )
+        : Promise.resolve([]),
+      !section || section === "upNext"
+        ? buildUpNextItems(watchlistItems, fetchTv)
+        : Promise.resolve([]),
+      (!section || section === "becauseYouWatched") && stubs.length > 0
+        ? fetchBecauseYouWatchedRow(
+            stubs,
+            new Set(stubs.map((stub) => stub.contentId)),
+            fetchTv,
+          )
+        : Promise.resolve(null),
+    ],
+  );
   return {
     recentlyWatched: recentlyWatchedResults.filter(
       (item): item is RecentlyWatchedItem => item !== null,
     ),
-    upNext: upNextResults.filter(
-      (item): item is PersonalizedUpNextItemWire => item !== null,
-    ),
+    upNext,
     becauseYouWatched,
   };
 };
@@ -337,8 +367,25 @@ export const buildPersonalizedHomeResponse = async (
 export const buildCachedPersonalizedHomeResponse = async (
   userId: string,
   watchlistItems: WatchlistItem[],
-): Promise<PersonalizedHomeResponseWire> =>
-  personalizedHomeCache.load(
-    `${userId}:${watchlistFingerprint(watchlistItems)}`,
-    () => buildPersonalizedHomeResponse(watchlistItems, userId),
+  section?: PersonalizedHomeSection,
+): Promise<PersonalizedHomeResponseWire> => {
+  // Playback writes do not necessarily change the watchlist. Include the ledger
+  // fingerprint so a refetch after progress changes cannot return a stale row.
+  const playback =
+    section === "upNext" ? [] : await listUserPlaybackProgress(userId);
+  const playbackFingerprint = playback.map((entry) => [
+    entry.storageKey,
+    entry.updatedAt,
+    entry.watched,
+    entry.duration,
+  ]);
+  const key = JSON.stringify([
+    userId,
+    section ?? "all",
+    watchlistFingerprint(watchlistItems),
+    playbackFingerprint,
+  ]);
+  return personalizedHomeCache.load(key, () =>
+    buildPersonalizedHomeResponse(watchlistItems, userId, section, playback),
   );
+};

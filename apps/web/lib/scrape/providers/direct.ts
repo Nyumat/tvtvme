@@ -4,16 +4,24 @@ import {
   type DirectSseStream,
 } from "@/lib/direct/scrape-sse";
 import {
+  isBonusDirectStream,
   isStereoscopicDirectStream,
   rankDirectStreams,
 } from "@calluspirates/shared";
-import { orderDirectStreamsForScrape } from "@nyumatflix/playback";
+import {
+  hasDirectPlaybackHeight,
+  isForeignOnlyReleaseName,
+  looksLikeHeavyBrowserFile,
+  orderDirectStreamsForScrape,
+  releaseSpokenLanguageCode,
+} from "@tvtvme/playback";
+import { spokenLanguageCode } from "../spoken-audio";
 import {
   getCalluspiratesApiUrl,
   isDirectScrapeProviderConfigured,
 } from "../calluspirates-config";
 import { fetchCalluspirates } from "../calluspirates-fetch";
-import type { DirectPlaybackMode } from "@nyumatflix/playback";
+import type { DirectPlaybackMode } from "@tvtvme/playback";
 import { toClientDirectPlaybackUrl } from "../direct-proxy";
 import type { ScrapeMediaInput, ScrapeQuality, ScrapeResult } from "../types";
 
@@ -83,14 +91,24 @@ type DirectScrapeCandidate = {
 export const pickDirectStreamForScrape = <T extends DirectScrapeCandidate>(
   streams: readonly T[],
   preferMultiTrack: boolean,
+  preferEnglish = false,
 ): T | null => {
   const ranked = orderDirectStreamsForScrape(
     rankDirectStreams([...streams]),
     preferMultiTrack,
+    preferEnglish,
   );
 
   return ranked.find((stream) => stream.url.trim().length > 0) ?? null;
 };
+
+/** Filename language wins. An unlabeled file keeps the title's original language. */
+export const directSpokenAudioLang = (
+  stream: { name: string; fileName?: string },
+  originalAudioLang?: string,
+): string | null =>
+  releaseSpokenLanguageCode(`${stream.fileName ?? ""} ${stream.name}`) ??
+  spokenLanguageCode(originalAudioLang);
 
 const mapQualities = (
   apiBase: string,
@@ -182,8 +200,36 @@ export function inferDirectStreamKind(
 
 const DIRECT_SCRAPE_UPSTREAM_TIMEOUT_MS = 300_000;
 
-const hasAnyPlayableStream = (streams: readonly DirectSseStream[]): boolean =>
-  streams.some((stream) => stream.url.trim().length > 0);
+const remuxName = /remux|complete\.bluray/i;
+
+/** A remux-only batch is not enough to start. Wait for an encode, or for done. */
+export const isDirectScrapeStartableStream = (stream: {
+  name: string;
+  url: string;
+  fileName?: string;
+}): boolean =>
+  stream.url.trim().length > 0 &&
+  !remuxName.test(`${stream.fileName ?? ""} ${stream.name}`);
+
+/** Light non-foreign encode with a real height. UHD HDR/HEVC must not end discovery. */
+export const isPreferredDirectScrapeStart = (stream: {
+  name: string;
+  url: string;
+  fileName?: string;
+  resolution?: string;
+}): boolean =>
+  isDirectScrapeStartableStream(stream) &&
+  !isForeignOnlyReleaseName(`${stream.fileName ?? ""} ${stream.name}`) &&
+  !looksLikeHeavyBrowserFile(stream) &&
+  hasDirectPlaybackHeight(stream);
+
+const hasStartableDirectStream = (
+  streams: readonly DirectSseStream[],
+): boolean => streams.some(isDirectScrapeStartableStream);
+
+const hasPreferredDirectScrapeStart = (
+  streams: readonly DirectSseStream[],
+): boolean => streams.some(isPreferredDirectScrapeStart);
 
 async function fetchDirectStreamsForScrape(
   apiBase: string,
@@ -209,7 +255,9 @@ async function fetchDirectStreamsForScrape(
   const payload = await collectStreamsFromDirectSse(
     response,
     signal ?? AbortSignal.timeout(DIRECT_SCRAPE_UPSTREAM_TIMEOUT_MS),
-    hasAnyPlayableStream,
+    input.preferMultiTrack === true
+      ? hasStartableDirectStream
+      : hasPreferredDirectScrapeStart,
   );
   return payload.streams.map(toCalluspiratesStream);
 }
@@ -259,10 +307,18 @@ export async function scrapeDirect(
     );
     if (discoveredStreams?.length) {
       const streams = discoveredStreams.filter(
-        (stream) => !isStereoscopicDirectStream(stream),
+        (stream) =>
+          !isStereoscopicDirectStream(stream) && !isBonusDirectStream(stream),
       );
       const preferMultiTrack = input.preferMultiTrack === true;
-      const best = pickDirectStreamForScrape(streams, preferMultiTrack);
+      const preferEnglish =
+        spokenLanguageCode(input.preferredAudioLang) === "en" &&
+        !preferMultiTrack;
+      const best = pickDirectStreamForScrape(
+        streams,
+        preferMultiTrack,
+        preferEnglish,
+      );
       if (best) {
         const session = await mintCalluspiratesClientSession();
         const accessToken = session?.token;
@@ -280,6 +336,7 @@ export async function scrapeDirect(
           transcodeUrl,
           accessToken,
         );
+        const spoken = directSpokenAudioLang(best, input.originalAudioLang);
 
         return {
           ok: true,
@@ -288,6 +345,9 @@ export async function scrapeDirect(
           streamUrl: mediaUrl,
           referer,
           qualities,
+          ...(spoken
+            ? { defaultAudioLang: spoken, audioLanguages: [spoken] }
+            : {}),
           directPlayback: best.playback ?? "direct",
           directFallbackUrl: fallbackUrl,
           directStreamName: best.name,

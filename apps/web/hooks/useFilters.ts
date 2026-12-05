@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { pages } from "@/config/pages";
+import { navigateReplaceWithTransition } from "@/lib/view-transitions/navigate";
 import { parseMovieView, parseTvView } from "@/lib/catalog-query";
 import {
   countCatalogFilterBadge,
@@ -73,7 +74,7 @@ export const useFilters = (
       next.set("sort_by", sortBy);
     }
 
-    router.replace(`${catalogBase}?${next.toString()}`);
+    navigateReplaceWithTransition(router, `${catalogBase}?${next.toString()}`);
   };
 
   const setFilter = (partial: Record<string, string>) => {
@@ -114,7 +115,10 @@ export const useFilters = (
           const tt = record.trending_time;
           if (tt === "week") cleared.set("trending_time", "week");
         }
-        router.replace(`${catalogBase}?${cleared.toString()}`);
+        navigateReplaceWithTransition(
+          router,
+          `${catalogBase}?${cleared.toString()}`,
+        );
         return;
       }
     }
@@ -133,7 +137,10 @@ export const useFilters = (
       cleared.set("mode", "results");
     }
 
-    router.replace(`${catalogBase}?${cleared.toString()}`);
+    navigateReplaceWithTransition(
+      router,
+      `${catalogBase}?${cleared.toString()}`,
+    );
   };
 
   const saveFilters = (options?: { sortBy?: string }) => {

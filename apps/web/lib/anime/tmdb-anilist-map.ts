@@ -4,6 +4,8 @@ export type MappingSegment = {
   startEpisode: number;
   endEpisode: number;
   anilistMediaId: number;
+  /** SPECIAL/OVA entry mapped into a regular TMDB season. */
+  isSpecial?: boolean;
 };
 
 /**
@@ -59,6 +61,87 @@ export const buildEpisodesFromMappingSegments = (
   }
 
   return episodes;
+};
+
+/**
+ * TMDB season episodes stop before one-off specials (Attack on Titan Final
+ * Chapters are season-0 entries, mapped as episodes past the season list).
+ * The cour ceiling must not delete those segments.
+ */
+export const buildEpisodesFromMappingSegmentsPreservingSpecials = (
+  segments: readonly MappingSegment[],
+  options?: {
+    posterPath?: string | null;
+    runtime?: number | null;
+    maxEpisodeNumber?: number | null;
+  },
+): Episode[] => {
+  const regular: MappingSegment[] = [];
+  const specials: MappingSegment[] = [];
+  for (const segment of segments) {
+    if (segment.isSpecial) {
+      specials.push(segment);
+    } else {
+      regular.push(segment);
+    }
+  }
+
+  const regularEpisodes = buildEpisodesFromMappingSegments(regular, options);
+  if (specials.length === 0) return regularEpisodes;
+
+  return [
+    ...regularEpisodes,
+    ...buildEpisodesFromMappingSegments(specials, {
+      posterPath: options?.posterPath,
+      runtime: null,
+    }),
+  ];
+};
+
+export const courSelectSpecialIndex = (
+  segments: readonly MappingSegment[],
+  index: number,
+): number | null => {
+  const segment = segments[index];
+  if (!segment?.isSpecial) {
+    return null;
+  }
+
+  let specialIndex = 0;
+  for (let cursor = 0; cursor < index; cursor += 1) {
+    if (segments[cursor]?.isSpecial) {
+      specialIndex += 1;
+    }
+  }
+  return specialIndex;
+};
+
+/** Episodes that belong to the cour/special currently selected in the part menu. */
+export const episodesForSelectedCour = (
+  episodes: readonly Episode[],
+  segments: readonly MappingSegment[],
+  selectedIndex: number,
+): Episode[] => {
+  if (segments.length === 0) return [...episodes];
+  const segment = segments[selectedIndex];
+  if (!segment) return [...episodes];
+
+  const filtered = episodes.filter(
+    (episode) =>
+      episode.episode_number >= segment.startEpisode &&
+      episode.episode_number <= segment.endEpisode,
+  );
+  if (filtered.length > 0) return filtered;
+
+  let maxLoaded = 0;
+  for (const episode of episodes) {
+    if (episode.episode_number > maxLoaded) maxLoaded = episode.episode_number;
+  }
+  // A part whose range starts past the loaded list is a missing special, not
+  // an invitation to show every earlier episode.
+  if (segment.startEpisode > maxLoaded) return [];
+  if (selectedIndex === segments.length - 1) return [];
+  return [...episodes];
 };
 
 export const buildUnknownEpisodeCountSegment = (input: {
@@ -230,6 +313,7 @@ export const resolveAnimeEpisodeCoords = (input: {
 export type EpisodeListPresentation = {
   splitCour: boolean;
   showTmdbSeasonSelect: boolean;
+  showAnilistSeasonSelect: boolean;
   showCourSelect: boolean;
   courSelectReplacesSeasons: boolean;
 };
@@ -237,13 +321,30 @@ export type EpisodeListPresentation = {
 export const episodeListPresentation = (input: {
   tmdbSeasonCount: number;
   segmentCount: number;
+  isAnilistRoute?: boolean;
+  anilistFranchiseSeasonCount?: number;
+  anilistSegmentsInDisplaySeason?: number;
 }): EpisodeListPresentation => {
+  if (input.isAnilistRoute) {
+    const franchiseCount = input.anilistFranchiseSeasonCount ?? 1;
+    const segmentsInSeason =
+      input.anilistSegmentsInDisplaySeason ?? input.segmentCount;
+    return {
+      splitCour: segmentsInSeason > 1,
+      showTmdbSeasonSelect: false,
+      showAnilistSeasonSelect: franchiseCount > 1,
+      showCourSelect: input.segmentCount > 1 && segmentsInSeason > 1,
+      courSelectReplacesSeasons: false,
+    };
+  }
+
   const splitCour = input.segmentCount > 1;
   const courSelectReplacesSeasons = splitCour && input.tmdbSeasonCount <= 1;
 
   return {
     splitCour,
     showTmdbSeasonSelect: !courSelectReplacesSeasons,
+    showAnilistSeasonSelect: false,
     showCourSelect: splitCour,
     courSelectReplacesSeasons,
   };
@@ -252,8 +353,12 @@ export const episodeListPresentation = (input: {
 export const formatCourSelectLabel = (
   segment: MappingSegment,
   index: number,
-  options: { besideTmdbSeasons: boolean },
+  options: { besideTmdbSeasons: boolean; specialIndex?: number },
 ): string => {
+  if (typeof options.specialIndex === "number") {
+    return `Special ${options.specialIndex + 1}`;
+  }
+
   if (!options.besideTmdbSeasons) {
     return `Season ${index + 1}`;
   }

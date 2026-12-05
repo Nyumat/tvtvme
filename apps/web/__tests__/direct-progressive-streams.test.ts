@@ -92,7 +92,7 @@ describe("direct playback url rewrite", () => {
     expect(merged).toHaveLength(2);
   });
 
-  it("keeps stream discovery on the nyumatflix origin", () => {
+  it("keeps stream discovery on relative app paths", () => {
     expect(directDiscoveryEventPath({ mediaType: "movie", tmdbId: 550 })).toBe(
       "/api/direct/movie/550/streams/stream",
     );

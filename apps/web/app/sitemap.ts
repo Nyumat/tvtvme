@@ -55,6 +55,11 @@ const staticRoutes: MetadataRoute.Sitemap = [
     priority: 0.8,
   },
   {
+    url: `${SITE_URL}/feedback`,
+    changeFrequency: "daily",
+    priority: 0.4,
+  },
+  {
     url: `${SITE_URL}/privacy`,
     changeFrequency: "monthly",
     priority: 0.3,

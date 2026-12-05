@@ -43,10 +43,7 @@ const Title: React.FC<ComponentProps<"h2">> = ({ className, ...props }) => {
 const Excerpt: React.FC<ComponentProps<"p">> = ({ className, ...props }) => {
   return (
     <p
-      className={cn(
-        "line-clamp-3 text-xs text-muted-foreground md:text-base",
-        className,
-      )}
+      className={cn("line-clamp-3 text-xs text-muted-foreground", className)}
       {...props}
     />
   );

@@ -3,6 +3,7 @@ import {
   AnilistUnavailableError,
   fetchAniListGraphql,
   getAniListRetryDelayMs,
+  isAniListCircuitOpen,
   isAniListNotFound,
   isAniListRateLimited,
   isAnilistUnavailableError,
@@ -265,6 +266,28 @@ describe("fetchAniListGraphql", () => {
 
     expect(payload.data?.Media?.id).toBe(21);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens a circuit after an outage and skips further requests", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}, { status: 503 }));
+
+    await expect(
+      fetchAniListGraphql(
+        { query: "query { Media { id } }", variables: { id: 1 } },
+        { sleep: async () => undefined, maxAttempts: 1, maxRetryWaitMs: 0 },
+      ),
+    ).rejects.toBeInstanceOf(AnilistUnavailableError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(isAniListCircuitOpen()).toBe(true);
+
+    fetchMock.mockClear();
+    await expect(
+      fetchAniListGraphql(
+        { query: "query { Media { id } }", variables: { id: 2 } },
+        { sleep: async () => undefined, maxAttempts: 1, maxRetryWaitMs: 0 },
+      ),
+    ).rejects.toBeInstanceOf(AnilistUnavailableError);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("coalesces in-flight requests for the same query", async () => {

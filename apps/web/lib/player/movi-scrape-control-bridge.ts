@@ -64,7 +64,20 @@ export const attachMoviScrapeControlBridge = (
     revealMoviScrapeControls(player);
   };
 
+  let moveFrame = 0;
+  const onPointerMove = () => {
+    if (moveFrame !== 0) return;
+    moveFrame = requestAnimationFrame(() => {
+      moveFrame = 0;
+      onPointerActivity();
+    });
+  };
+
   const onPointerLeave = () => {
+    if (moveFrame !== 0) {
+      cancelAnimationFrame(moveFrame);
+      moveFrame = 0;
+    }
     const player = getPlayer();
     if (!player) {
       return;
@@ -74,12 +87,13 @@ export const attachMoviScrapeControlBridge = (
   };
 
   container.addEventListener("pointerenter", onPointerActivity);
-  container.addEventListener("pointermove", onPointerActivity);
+  container.addEventListener("pointermove", onPointerMove);
   container.addEventListener("pointerleave", onPointerLeave);
 
   return () => {
+    if (moveFrame !== 0) cancelAnimationFrame(moveFrame);
     container.removeEventListener("pointerenter", onPointerActivity);
-    container.removeEventListener("pointermove", onPointerActivity);
+    container.removeEventListener("pointermove", onPointerMove);
     container.removeEventListener("pointerleave", onPointerLeave);
   };
 };

@@ -1,9 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+} from "react";
+
+import type { LivePlaybackHandle } from "@/components/live/live-tv-player";
 
 import { LiveTvShell } from "@/components/live/live-tv-shell";
 import { useAdaptiveLiveHls } from "@/hooks/use-adaptive-live-hls";
+import { buildLiveHlsConfig } from "@/lib/live/adaptive-hls";
 import { buildLiveChannelShareUrl } from "@/lib/live/channel-slugs";
 import type { LiveChannel, LiveChannelsResponse } from "@/lib/live/types";
 import { loadMoviCompat } from "@/lib/player/load-player";
@@ -26,15 +35,12 @@ type MoviLivePlayerProps = {
   channels: LiveChannel[];
   channelCount?: number;
   loadingMoreChannels?: boolean;
-  onCategoryChange: (categoryId: string) => void;
   onRefresh: () => void;
-  onQueryChange: (query: string) => void;
   onSelectChannel: (channel: LiveChannel) => void;
+  playbackRef: RefObject<LivePlaybackHandle | null>;
   playUrl: string | null;
   poster?: string | null;
-  query: string;
   refreshing: boolean;
-  selectedCategory: string;
   selectedChannel: LiveChannel | null;
   selectedChannelId: string | null;
 };
@@ -44,13 +50,17 @@ function MoviLiveStream({
   poster,
   title,
   playerKey,
+  hlsConfig,
   onPlaying,
+  streamRef,
 }: {
   playUrl: string;
   poster?: string | null;
   title?: string;
   playerKey: string;
+  hlsConfig: ReturnType<typeof buildLiveHlsConfig>;
   onPlaying: () => void;
+  streamRef: RefObject<MoviPlayerElement | null>;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<MoviPlayerElement | null>(null);
@@ -77,6 +87,7 @@ function MoviLiveStream({
 
         const el = document.createElement("movi-player") as MoviPlayerElement;
         playerRef.current = el;
+        streamRef.current = el;
         el.setAttribute("presentation", "native");
         el.setAttribute("data-movi-harness", "live");
         el.className = "nyumat-movi-live-player h-full w-full";
@@ -85,6 +96,7 @@ function MoviLiveStream({
         if (Object.keys(headers).length > 0) {
           el.headers = headers;
         }
+        el.hlsConfig = hlsConfig;
 
         applyMoviSource(el, playUrl, poster, title);
         el.addEventListener("playing", () => {
@@ -104,13 +116,16 @@ function MoviLiveStream({
 
     return () => {
       cancelled = true;
+      if (streamRef.current === playerRef.current) {
+        streamRef.current = null;
+      }
       disposeMoviPlayer(playerRef.current);
       if (playerRef.current) {
         resetMoviProgressObservation(playerRef.current);
       }
       playerRef.current = null;
     };
-  }, [playUrl, playerKey, poster, title]);
+  }, [hlsConfig, playUrl, playerKey, poster, streamRef, title]);
 
   return <div ref={containerRef} className="h-full w-full" />;
 }
@@ -120,19 +135,32 @@ export function MoviLivePlayer({
   channels,
   channelCount,
   loadingMoreChannels = false,
-  onCategoryChange,
   onRefresh,
-  onQueryChange,
   onSelectChannel,
+  playbackRef,
   playUrl,
   poster,
-  query,
   refreshing,
-  selectedCategory,
   selectedChannel,
   selectedChannelId,
 }: MoviLivePlayerProps) {
-  const { playerKey, onPlaying } = useAdaptiveLiveHls(playUrl);
+  const { hlsConfig, playerKey, onPlaying } = useAdaptiveLiveHls(playUrl);
+  const streamRef = useRef<MoviPlayerElement | null>(null);
+
+  useLayoutEffect(() => {
+    playbackRef.current = {
+      play: () => {
+        const play = streamRef.current?.play;
+        if (typeof play === "function") {
+          void play.call(streamRef.current).catch(() => undefined);
+        }
+      },
+    };
+
+    return () => {
+      playbackRef.current = null;
+    };
+  }, [playbackRef, playUrl, playerKey]);
 
   const handlePlaying = useCallback(() => {
     onPlaying();
@@ -148,13 +176,9 @@ export function MoviLivePlayer({
       channels={channels}
       channelCount={channelCount}
       loadingMoreChannels={loadingMoreChannels}
-      onCategoryChange={onCategoryChange}
       onRefresh={onRefresh}
-      onQueryChange={onQueryChange}
       onSelectChannel={onSelectChannel}
-      query={query}
       refreshing={refreshing}
-      selectedCategory={selectedCategory}
       selectedChannel={selectedChannel}
       selectedChannelId={selectedChannelId}
       shareUrl={shareUrl}
@@ -162,21 +186,16 @@ export function MoviLivePlayer({
         playUrl ? (
           <MoviLiveStream
             key={playerKey}
+            streamRef={streamRef}
             playUrl={playUrl}
             poster={poster}
             title={selectedChannel?.name}
             playerKey={playerKey}
+            hlsConfig={hlsConfig}
             onPlaying={handlePlaying}
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-black text-muted-foreground">
-            <p className="text-sm font-medium text-foreground/80">
-              Select a channel
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Pick a channel from the guide to start watching
-            </p>
-          </div>
+          <div className="h-full w-full bg-black" />
         )
       }
     />

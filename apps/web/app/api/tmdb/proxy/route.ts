@@ -1,3 +1,7 @@
+import {
+  sanitizeCatalogPayload,
+  type CatalogPayloadKind,
+} from "@/lib/catalog/hidden-catalog-listing";
 import { rejectUnlessCapAllowed } from "@/lib/api/cap-route-guard";
 import { getCoalescingMemoryCache } from "@/lib/cache/coalescing-memory-cache";
 import { catalogCacheHeaders } from "@/lib/http-cache";
@@ -202,6 +206,55 @@ const buildTmdbUrl = (query: TmdbProxyQuery): string | null => {
   return requests[query.requestID] ?? null;
 };
 
+const PROXY_LISTING_KIND: Record<TmdbProxyRequestId, CatalogPayloadKind> = {
+  latestMovie: "media-results",
+  latestTv: "media-results",
+  popularMovie: "media-results",
+  popularTv: "media-results",
+  topRatedMovie: "media-results",
+  topRatedTv: "media-results",
+  filterMovie: "media-results",
+  filterTv: "media-results",
+  onTheAirTv: "media-results",
+  trending: "media-results",
+  trendingMovie: "media-results",
+  trendingTv: "media-results",
+  trendingMovieDay: "media-results",
+  trendingTvDay: "media-results",
+  searchMulti: "media-results",
+  searchKeyword: "none",
+  searchMovie: "media-results",
+  searchTv: "media-results",
+  movieData: "none",
+  tvData: "none",
+  personData: "none",
+  movieVideos: "none",
+  tvVideos: "none",
+  movieImages: "none",
+  tvImages: "none",
+  personImages: "none",
+  movieCasts: "none",
+  tvCasts: "none",
+  movieReviews: "none",
+  tvReviews: "none",
+  movieRelated: "media-results",
+  tvRelated: "media-results",
+  tvEpisodes: "none",
+  tvEpisodeDetail: "none",
+  movieSimilar: "media-results",
+  tvSimilar: "media-results",
+  personMovie: "credits",
+  personTv: "credits",
+  genresMovie: "none",
+  genresTv: "none",
+  countries: "none",
+  languages: "none",
+  collection: "collection-parts",
+  searchCollection: "none",
+  withKeywordsTv: "media-results",
+  withKeywordsMovie: "media-results",
+};
+
 const fetchTmdbJson = async (url: string): Promise<unknown> => {
   const apiKey = process.env.TMDB_API_KEY;
   if (!apiKey) {
@@ -246,13 +299,19 @@ export async function GET(request: NextRequest) {
     tmdbUrl,
   });
 
+  const listingKind = PROXY_LISTING_KIND[query.requestID];
   const cached = proxyCache.get(cacheKey);
   if (cached !== undefined) {
-    return NextResponse.json(cached, { headers: catalogCacheHeaders() });
+    return NextResponse.json(sanitizeCatalogPayload(cached, listingKind), {
+      headers: catalogCacheHeaders(),
+    });
   }
 
   try {
-    const result = await fetchTmdbJson(tmdbUrl);
+    const result = sanitizeCatalogPayload(
+      await fetchTmdbJson(tmdbUrl),
+      listingKind,
+    );
     proxyCache.set(cacheKey, result);
     return NextResponse.json(result, { headers: catalogCacheHeaders() });
   } catch (error) {

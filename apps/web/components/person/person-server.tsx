@@ -7,12 +7,11 @@ import {
   type PeopleDepartmentValue,
   type PeopleGenderFilter,
 } from "@/lib/person-popular";
-import { enrichPeopleWithDeathday } from "@/lib/server/person-enrichment";
+import { toPersonSearchResult } from "@/lib/search/to-person-search-result";
 
 import { IndexHeader } from "@/components/catalog/index-header";
 import { IndexPage } from "@/components/catalog/index-page";
-import { ListPagination } from "@/components/shared/list-pagination";
-import { PersonCard } from "./person-card";
+import { PeopleCatalogBoard } from "./people-catalog-board";
 
 interface PersonListProps {
   list: PersonListType;
@@ -48,21 +47,18 @@ export const PersonList: React.FC<PersonListProps> = async ({
     return notFound();
   }
 
-  const peopleWithDeathday = await enrichPeopleWithDeathday(people);
-
   return (
     <IndexPage
       header={
         <IndexHeader title={title ?? "People"} description={description} />
       }
     >
-      <div className="grid-list people-grid">
-        {peopleWithDeathday.map((person) => (
-          <PersonCard key={person.id} {...person} />
-        ))}
-      </div>
-
-      <ListPagination currentPage={currentPage} totalPages={totalPages} />
+      <PeopleCatalogBoard
+        key={[page, department ?? "all", genderFilter ?? "all"].join(":")}
+        people={people.map(toPersonSearchResult)}
+        currentPage={currentPage}
+        totalPages={totalPages}
+      />
     </IndexPage>
   );
 };

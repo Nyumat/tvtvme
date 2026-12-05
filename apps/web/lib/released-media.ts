@@ -1,5 +1,6 @@
 import { hasPosterPath } from "@/lib/media-poster-path";
 
+/** Prefer `getCachedTodayIsoDateUtc()` in server components and RSC data loaders. */
 export const getTodayIsoDateUtc = (): string => {
   const n = new Date();
   const y = n.getUTCFullYear();
@@ -39,20 +40,24 @@ export const isoDateToAniListFuzzyDateInt = (isoDate: string): number =>
 
 export const isReleasedMovieByDate = (
   releaseDate: string | null | undefined,
+  today?: string,
 ): boolean => {
   if (releaseDate == null || String(releaseDate).trim() === "") return false;
   const ymd = String(releaseDate).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
-  return ymd <= getTodayIsoDateUtc();
+  const compareTo = today ?? getTodayIsoDateUtc();
+  return ymd <= compareTo;
 };
 
 export const isPremieredTvByDate = (
   firstAirDate: string | null | undefined,
+  today?: string,
 ): boolean => {
   if (firstAirDate == null || String(firstAirDate).trim() === "") return false;
   const ymd = String(firstAirDate).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
-  return ymd <= getTodayIsoDateUtc();
+  const compareTo = today ?? getTodayIsoDateUtc();
+  return ymd <= compareTo;
 };
 
 export const filterReleasedMovies = <
@@ -62,9 +67,10 @@ export const filterReleasedMovies = <
   },
 >(
   items: T[] | null | undefined,
+  today?: string,
 ): T[] =>
   (items ?? []).filter(
-    (m) => isReleasedMovieByDate(m.release_date) && hasPosterPath(m),
+    (m) => isReleasedMovieByDate(m.release_date, today) && hasPosterPath(m),
   );
 
 export const filterReleasedTvShows = <
@@ -74,9 +80,10 @@ export const filterReleasedTvShows = <
   },
 >(
   items: T[] | null | undefined,
+  today?: string,
 ): T[] =>
   (items ?? []).filter(
-    (s) => isPremieredTvByDate(s.first_air_date) && hasPosterPath(s),
+    (s) => isPremieredTvByDate(s.first_air_date, today) && hasPosterPath(s),
   );
 
 export const clampDiscoverMovieLte = (

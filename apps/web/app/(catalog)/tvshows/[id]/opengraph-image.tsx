@@ -7,9 +7,8 @@ import {
   ogImageContentType,
 } from "@/lib/seo/og-image";
 import { renderCachedOgImage } from "@/lib/seo/og-render";
-import { applyHubDayCacheLife } from "@/lib/server/route-cache-life";
 
-export const alt = "TV show on NyumatFlix";
+export const alt = "TV show on tvtvme";
 export const size = OG_IMAGE_SIZE;
 export const contentType = ogImageContentType;
 
@@ -18,8 +17,8 @@ type Props = {
 };
 
 export default async function Image({ params }: Props) {
-  "use cache";
-  applyHubDayCacheLife();
+  // Responses are not RSC-serializable. Cache PNG data in renderCachedOgImage
+  // and construct the HTTP response outside Next's "use cache" boundary.
 
   const { id } = await params;
 

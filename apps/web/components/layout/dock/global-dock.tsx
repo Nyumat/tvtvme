@@ -1,7 +1,6 @@
 "use client";
 
 import type { ViewMode } from "@/components/content-grid";
-import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 import { createContext, useContext, useState } from "react";
 
@@ -35,15 +34,22 @@ export function useOptionalGlobalDock() {
 }
 
 interface GlobalDockProviderProps {
+  pathname: string;
   children: React.ReactNode;
 }
 
-export function GlobalDockProvider({ children }: GlobalDockProviderProps) {
+export function GlobalDockProvider({
+  pathname,
+  children,
+}: GlobalDockProviderProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [showDock, setShowDock] = useState(false);
-  const pathname = usePathname();
+  const hidesViewModeDock =
+    pathname === "/" ||
+    pathname === "/people" ||
+    pathname.startsWith("/people/");
 
-  const shouldShowDock = showDock && pathname !== "/";
+  const shouldShowDock = showDock && !hidesViewModeDock;
 
   return (
     <GlobalDockContext.Provider

@@ -1,8 +1,11 @@
 /** Direct provider ranking helpers shared with NyumatFlix. */
 
+import { isBonusPlaybackName } from "./titleMatchHelpers.js";
 import {
+  browserCodecRank,
   compareStreamRank,
   isStereoscopicRelease,
+  releaseLanguageBucket,
   streamPickScore,
   type StreamRankInput,
 } from "./streamRank.js";
@@ -13,6 +16,10 @@ export function isStereoscopicDirectStream(
   stream: DirectStreamRankInput,
 ): boolean {
   return isStereoscopicRelease(`${stream.fileName ?? ""} ${stream.name}`);
+}
+
+export function isBonusDirectStream(stream: DirectStreamRankInput): boolean {
+  return isBonusPlaybackName(stream.fileName?.trim() || stream.name);
 }
 
 export function directStreamPickScore(stream: DirectStreamRankInput): number {
@@ -27,7 +34,10 @@ export function rankDirectStreams<T extends DirectStreamRankInput>(
   streams: T[],
 ): T[] {
   return streams
-    .filter((stream) => !isStereoscopicDirectStream(stream))
+    .filter(
+      (stream) =>
+        !isStereoscopicDirectStream(stream) && !isBonusDirectStream(stream),
+    )
     .sort(
       (left, right) =>
         directStreamPickScore(right) - directStreamPickScore(left),
@@ -75,18 +85,22 @@ function streamByteSize(
 }
 
 export function rankDirectMovieStreamsForPlayback<
-  T extends DirectStreamRankInput & {
-    cached?: boolean;
-    size?: number | string;
-  },
+  T extends DirectStreamRankInput & { cached?: boolean; size?: number | string },
 >(streams: T[]): T[] {
   const twoDimensional = streams.filter(
-    (stream) => !isStereoscopicDirectStream(stream),
+    (stream) =>
+      !isStereoscopicDirectStream(stream) && !isBonusDirectStream(stream),
   );
   const cached = twoDimensional.filter((stream) => stream.cached !== false);
   const candidates = cached.length > 0 ? cached : twoDimensional;
 
   return [...candidates].sort((left, right) => {
+    const languageDelta =
+      releaseLanguageBucket(left) - releaseLanguageBucket(right);
+    if (languageDelta !== 0) {
+      return languageDelta;
+    }
+
     const tierDelta = playbackTier(left) - playbackTier(right);
     if (tierDelta !== 0) {
       return tierDelta;
@@ -94,6 +108,12 @@ export function rankDirectMovieStreamsForPlayback<
 
     const leftTier = playbackTier(left);
     if (leftTier >= 2) {
+      const codecDelta =
+        browserCodecRank(`${left.fileName ?? ""} ${left.name}`.toLowerCase()) -
+        browserCodecRank(`${right.fileName ?? ""} ${right.name}`.toLowerCase());
+      if (codecDelta !== 0) {
+        return codecDelta;
+      }
       const sizeDelta = streamByteSize(left) - streamByteSize(right);
       if (sizeDelta !== 0) {
         return sizeDelta;

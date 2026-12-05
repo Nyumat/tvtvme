@@ -1,3 +1,6 @@
+import { IndexPage } from "@/components/catalog/index-page";
+import { IndexFeatureHeroFallback } from "@/components/catalog/index-feature-hero-fallback";
+import { MoviesHubFeatureHero } from "@/components/movies/movies-hub-feature-hero";
 import { prepareCatalogRowItemsForRsc } from "@/lib/server/prepare-catalog-row-items";
 import { CatalogCategoryShowcaseServer } from "@/components/catalog/catalog-category-showcase-server";
 import { CatalogResultsLayout } from "@/components/catalog/catalog-results-layout";
@@ -17,14 +20,15 @@ import { buildCatalogDiscoverUrlMerge } from "@/lib/discover-merge";
 import {
   clampDiscoverMovieLte,
   filterReleasedMovies,
-  getTodayIsoDateUtc,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import { TMDB_WATCH_REGION } from "@/lib/constants";
 import { filterDiscoverParams } from "@/lib/utils";
 import {
   getMoviesCatalogHubFeature,
   type CatalogHubFeature,
 } from "@/lib/server/catalog-hub-feature";
+import { resolveHubIndexPageBackdrops } from "@/lib/server/hub-index-page";
 import { tmdb, type SortByTypeMovie } from "@/tmdb/api";
 import type { MediaItem } from "@/lib/domain/typings";
 import { cache, Suspense } from "react";
@@ -32,8 +36,9 @@ import { cache, Suspense } from "react";
 type SearchParams = Record<string, string>;
 
 const getCachedTrendingMoviesDay = cache(async () => {
+  const today = await getCachedTodayIsoDateUtc();
   const { results } = await tmdb.trending.movie({ time: "day", page: "1" });
-  return filterReleasedMovies(results ?? []);
+  return filterReleasedMovies(results ?? [], today);
 });
 
 export async function getMoviesHubFeature(): Promise<CatalogHubFeature | null> {
@@ -59,7 +64,7 @@ export async function MoviesDiscoverResultsSection({
   indexHref?: string;
   includeChrome?: boolean;
 }) {
-  const today = getTodayIsoDateUtc();
+  const today = await getCachedTodayIsoDateUtc();
   const discoverParams = filterDiscoverParams(sp);
   const catalogUrlMerge = buildCatalogDiscoverUrlMerge(sp, "movie");
   const mergedDiscover = { ...discoverParams, ...catalogUrlMerge };
@@ -84,7 +89,7 @@ export async function MoviesDiscoverResultsSection({
     page: currentPage,
     total_pages: totalPages,
   } = catalogResponse;
-  const movies = filterReleasedMovies(moviesRaw);
+  const movies = filterReleasedMovies(moviesRaw, today);
   const providers = providerResponse.results ?? [];
 
   return (
@@ -100,6 +105,7 @@ export async function MoviesDiscoverResultsSection({
             ...m,
             media_type: "movie" as const,
           })),
+          { keepListDetails: true },
         )
       }
       currentPage={currentPage}
@@ -151,7 +157,7 @@ const getDiscoverMergedParams = (sp: SearchParams) => {
 };
 
 const getCachedPopularMoviesByVote = cache(async (sp: SearchParams) => {
-  const today = getTodayIsoDateUtc();
+  const today = await getCachedTodayIsoDateUtc();
   const mergedDiscover = getDiscoverMergedParams(sp);
   const response = await tmdb.discover.movie({
     watch_region: TMDB_WATCH_REGION,
@@ -163,16 +169,17 @@ const getCachedPopularMoviesByVote = cache(async (sp: SearchParams) => {
       today,
     ),
   });
-  return filterReleasedMovies(response.results ?? []);
+  return filterReleasedMovies(response.results ?? [], today);
 });
 
 const getCachedTopRatedMoviesHub = cache(async () => {
+  const today = await getCachedTodayIsoDateUtc();
   const { results } = await tmdb.movie.list({
     list: "top_rated",
     page: "1",
     region: TMDB_WATCH_REGION,
   });
-  return filterReleasedMovies(results ?? []);
+  return filterReleasedMovies(results ?? [], today);
 });
 
 async function MoviesDiscoverTrendingCarouselSection() {
@@ -270,6 +277,30 @@ async function MoviesDiscoverCategoryShowcase() {
   );
 }
 
+export async function MoviesDiscoverHubPage({
+  searchParams: sp,
+}: {
+  searchParams: SearchParams;
+}) {
+  const hubFeature = await getMoviesCatalogHubFeature();
+  const { backdrop, heroBackdrops } = resolveHubIndexPageBackdrops(
+    hubFeature,
+    "movie",
+  );
+
+  return (
+    <IndexPage
+      background="hub"
+      backdrop={backdrop}
+      heroBackdrops={heroBackdrops}
+    >
+      <MoviesHubFeatureHero hubFeature={hubFeature} />
+
+      <MoviesDiscoverHubSections searchParams={sp} />
+    </IndexPage>
+  );
+}
+
 export function MoviesDiscoverHubSections({
   searchParams: sp,
 }: {
@@ -314,6 +345,7 @@ export async function MoviesListCatalogSection({
   indexHref?: string;
 }) {
   const view = parseMovieView(sp.view);
+  const today = await getCachedTodayIsoDateUtc();
 
   const [catalogResponse, { genres }, providerResponse] = await Promise.all([
     view === "trending"
@@ -336,13 +368,14 @@ export async function MoviesListCatalogSection({
     total_pages: totalPages,
   } = catalogResponse;
 
-  const movies = filterReleasedMovies(moviesRaw);
+  const movies = filterReleasedMovies(moviesRaw, today);
   const providers = providerResponse.results ?? [];
   const movieItems: MediaItem[] = await prepareCatalogRowItemsForRsc(
     movies.map((m) => ({
       ...m,
       media_type: "movie" as const,
     })),
+    { keepListDetails: true },
   );
 
   return (

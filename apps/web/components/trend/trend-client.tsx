@@ -121,7 +121,7 @@ export function RecommendationSeed({
         aria-label={`Recommendation source: ${activeTitle}`}
         className={contentRowSelectTriggerClassName(large)}
       >
-        <SelectValue placeholder={title} />
+        <SelectValue placeholder={title}>{activeTitle}</SelectValue>
       </SelectTrigger>
       <SelectContent
         align="start"

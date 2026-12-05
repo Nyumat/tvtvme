@@ -50,7 +50,8 @@ export function PersonFilmography({
       unifiedGrid={true}
       initialItems={initialFilmography}
       gridType="multi"
-      gridItemsPerRow={4}
+      gridColumns="auto"
+      gridPresentation="catalog"
     />
   );
 }

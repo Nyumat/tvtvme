@@ -1,6 +1,6 @@
 import {
+  buildAnikinoAnimeUrl,
   buildHentainiAnimeUrl,
-  buildVideasyAnimeUrl,
   buildVidnestAnimePaheUrl,
   buildVidnestAnimeUrl,
   buildVidnestContentUrl,
@@ -51,17 +51,6 @@ export const videoServers: VideoServer[] = [
       `https://vsembed.ru/embed/tv?tmdb=${tmdbId}&season=${season}&episode=${episode}`,
   },
   {
-    id: "vidking",
-    name: "VidKing",
-    baseUrl: "https://www.vidking.net",
-    getMovieUrl: (tmdbId) =>
-      `https://www.vidking.net/embed/movie/${tmdbId}?color=9146ff&autoPlay=true`,
-    getTvUrl: (tmdbId) =>
-      `https://www.vidking.net/embed/tv/${tmdbId}/1/1?color=9146ff&autoPlay=true&nextEpisode=true&episodeSelector=true`,
-    getEpisodeUrl: (tmdbId, season, episode) =>
-      `https://www.vidking.net/embed/tv/${tmdbId}/${season}/${episode}?color=9146ff&autoPlay=true&nextEpisode=true&episodeSelector=true`,
-  },
-  {
     id: "vidsrc-mirror",
     name: "VidSrc Mirror",
     baseUrl: "https://vidsrc.wtf",
@@ -69,25 +58,6 @@ export const videoServers: VideoServer[] = [
     getTvUrl: (tmdbId) => buildVidsrcMirrorTvUrl(tmdbId, prefs()),
     getEpisodeUrl: (tmdbId, season, episode) =>
       buildVidsrcMirrorEpisodeUrl(tmdbId, season, episode, prefs()),
-  },
-  {
-    id: "superembed",
-    name: "SuperEmbed",
-    baseUrl: "https://multiembed.mov",
-    getMovieUrl: (tmdbId) =>
-      `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1`,
-    getTvUrl: (tmdbId) => `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1`,
-    getEpisodeUrl: (tmdbId, season, episode) =>
-      `https://multiembed.mov/?video_id=${tmdbId}&tmdb=1&s=${season}&e=${episode}`,
-  },
-  {
-    id: "111movies",
-    name: "111Movies",
-    baseUrl: "https://111movies.com",
-    getMovieUrl: (tmdbId) => `https://111movies.com/movie/${tmdbId}`,
-    getTvUrl: (tmdbId) => `https://111movies.com/tv/${tmdbId}`,
-    getEpisodeUrl: (tmdbId, season, episode) =>
-      `https://111movies.com/tv/${tmdbId}/${season}/${episode}`,
   },
   {
     id: "vidnest",
@@ -122,17 +92,6 @@ export const videoServers: VideoServer[] = [
       `https://vidfast.pro/tv/${tmdbId}/${season}/${episode}?autoPlay=true&nextButton=true&autoNext=true`,
   },
   {
-    id: "videasy",
-    name: "VidEasy",
-    baseUrl: "https://player.videasy.net",
-    getMovieUrl: (tmdbId) => `https://player.videasy.net/movie/${tmdbId}`,
-    getTvUrl: (tmdbId) => `https://player.videasy.net/tv/${tmdbId}/1/1`,
-    getEpisodeUrl: (tmdbId, season, episode) =>
-      `https://player.videasy.net/tv/${tmdbId}/${season}/${episode}`,
-    getAnimeUrl: (anilistId, episode) =>
-      buildVideasyAnimeUrl(anilistId, episode, prefs()),
-  },
-  {
     id: "hentaini",
     name: "Hentaini",
     baseUrl: "https://hentaini.com",
@@ -141,6 +100,17 @@ export const videoServers: VideoServer[] = [
     getEpisodeUrl: () => "",
     getAnimeUrl: (anilistId, episode) =>
       buildHentainiAnimeUrl(anilistId, episode, prefs()),
+  },
+  {
+    id: "anikino",
+    name: "AniKino",
+    baseUrl: "https://anikino.net",
+    getMovieUrl: (tmdbId) => `https://anikino.net/embed/movie/${tmdbId}`,
+    getTvUrl: (tmdbId) => `https://anikino.net/embed/tv/${tmdbId}/1/1`,
+    getEpisodeUrl: (tmdbId, season, episode) =>
+      `https://anikino.net/embed/tv/${tmdbId}/${season}/${episode}`,
+    getAnimeUrl: (anilistId, episode) =>
+      buildAnikinoAnimeUrl(anilistId, episode, prefs()),
   },
   {
     id: "2embed",
@@ -170,15 +140,6 @@ export const videoServers: VideoServer[] = [
       `https://www.vidcore.org/embed/tv/${tmdbId}/${season}/${episode}`,
   },
   {
-    id: "1embed",
-    name: "1Embed",
-    baseUrl: "https://1embed.cc",
-    getMovieUrl: (tmdbId) => `https://1embed.cc/embed/movie/${tmdbId}`,
-    getTvUrl: (tmdbId) => `https://1embed.cc/embed/tv/${tmdbId}/1/1`,
-    getEpisodeUrl: (tmdbId, season, episode) =>
-      `https://1embed.cc/embed/tv/${tmdbId}/${season}/${episode}`,
-  },
-  {
     id: "vidlux",
     name: "VidLux",
     baseUrl: "https://vidlux.xyz",
@@ -186,15 +147,6 @@ export const videoServers: VideoServer[] = [
     getTvUrl: (tmdbId) => `https://vidlux.xyz/embed/tv/${tmdbId}/1/1`,
     getEpisodeUrl: (tmdbId, season, episode) =>
       `https://vidlux.xyz/embed/tv/${tmdbId}/${season}/${episode}`,
-  },
-  {
-    id: "vixsrc",
-    name: "VixSrc",
-    baseUrl: "https://vixsrc.to",
-    getMovieUrl: (tmdbId) => `https://vixsrc.to/movie/${tmdbId}`,
-    getTvUrl: (tmdbId) => `https://vixsrc.to/tv/${tmdbId}/1/1`,
-    getEpisodeUrl: (tmdbId, season, episode) =>
-      `https://vixsrc.to/tv/${tmdbId}/${season}/${episode}`,
   },
 ];
 

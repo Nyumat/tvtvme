@@ -3,11 +3,12 @@ import {
   listLedgerEntries,
   readGuestLastTvEpisode,
   readLedgerEntry,
+  writeGuestLastTvEpisode,
   writeLedgerEntry,
 } from "@/lib/playback/progress-ledger-facade";
 
-export const PLAYBACK_PROGRESS_STORAGE_KEY = "nyumatflix.playback.progress";
-export const LAST_TV_EPISODE_STORAGE_KEY = "nyumatflix.tv.last-episode";
+export const PLAYBACK_PROGRESS_STORAGE_KEY = "tvtvme.playback.progress";
+export const LAST_TV_EPISODE_STORAGE_KEY = "tvtvme.tv.last-episode";
 
 export type PlaybackMediaType = "movie" | "tv";
 
@@ -16,7 +17,9 @@ export type PlaybackProgressKey = {
   contentId: number;
   seasonNumber?: number;
   episodeNumber?: number;
+  contentCatalog?: "tmdb" | "anime" | null;
   anilistId?: number | null;
+  tmdbId?: number | null;
 };
 
 export type PlaybackProgressEntry = {
@@ -44,18 +47,6 @@ export const progressStorageKey = (key: PlaybackProgressKey): string => {
     key.episodeNumber ?? "",
   ];
   return parts.join(":");
-};
-
-const PROGRESS_STORAGE_LOCK = "nyumatflix:playback-progress";
-const LAST_TV_EPISODE_LOCK = "nyumatflix:tv-last-episode";
-
-const runWithOptionalLock = (lockName: string, task: () => void): void => {
-  if (typeof navigator !== "undefined" && navigator.locks?.request) {
-    void navigator.locks.request(lockName, task);
-    return;
-  }
-
-  task();
 };
 
 export const PLAYBACK_REWIND_TOLERANCE_SECONDS = 60;
@@ -97,6 +88,9 @@ export type ParsedProgressStorageKey = {
 export type ListedPlaybackProgress = ParsedProgressStorageKey &
   PlaybackProgressEntry & {
     storageKey: string;
+    contentCatalog?: "tmdb" | "anime" | null;
+    anilistId?: number | null;
+    tmdbId?: number | null;
   };
 
 export const parseProgressStorageKey = (
@@ -179,16 +173,10 @@ export const rememberLastTvEpisode = (
     return;
   }
 
-  runWithOptionalLock(LAST_TV_EPISODE_LOCK, () => {
-    writeLedgerEntry(
-      {
-        mediaType: "tv",
-        contentId,
-        seasonNumber,
-        episodeNumber,
-      },
-      { watched: 0, duration: 0 },
-    );
+  writeGuestLastTvEpisode(contentId, {
+    seasonNumber,
+    episodeNumber,
+    updatedAt,
   });
 };
 
@@ -227,10 +215,10 @@ export const setPlaybackProgress = (
   key: PlaybackProgressKey,
   entry: Omit<PlaybackProgressEntry, "updatedAt">,
 ): void => {
-  runWithOptionalLock(PROGRESS_STORAGE_LOCK, () => {
-    writeLedgerEntry(key, entry);
-    notifyPlaybackProgressChanged();
-  });
+  // Keep device saves synchronous: pagehide/unmount may be the last chance
+  // to persist, and a queued Web Lock callback may never run before unload.
+  writeLedgerEntry(key, entry);
+  notifyPlaybackProgressChanged();
 };
 
 export const resolveResumeTime = (

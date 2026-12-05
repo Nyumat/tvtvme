@@ -1,5 +1,8 @@
 import { probeHlsPlaylistBody } from "./anime/hls-sanity";
-import { countHlsMediaRenditions } from "./hls-media-renditions";
+import {
+  countHlsMediaRenditions,
+  maxHlsVideoHeight,
+} from "./hls-media-renditions";
 
 export type HlsTrackCapabilityFields = {
   streamUrl: string;
@@ -7,6 +10,7 @@ export type HlsTrackCapabilityFields = {
   referer?: string;
   nativeAudioTrackCount?: number;
   nativeSubtitleTrackCount?: number;
+  maxVideoHeight?: number;
 };
 
 const looksLikeHls = (result: HlsTrackCapabilityFields): boolean =>
@@ -19,7 +23,8 @@ export const attachHlsTrackCapabilities = async <
 ): Promise<T> => {
   if (
     result.nativeAudioTrackCount !== undefined &&
-    result.nativeSubtitleTrackCount !== undefined
+    result.nativeSubtitleTrackCount !== undefined &&
+    result.maxVideoHeight !== undefined
   ) {
     return result;
   }
@@ -36,9 +41,17 @@ export const attachHlsTrackCapabilities = async <
     return result;
   }
 
+  const maxVideoHeight = maxHlsVideoHeight(body);
+
   return {
     ...result,
-    nativeAudioTrackCount: countHlsMediaRenditions(body, "AUDIO"),
-    nativeSubtitleTrackCount: countHlsMediaRenditions(body, "SUBTITLES"),
+    nativeAudioTrackCount:
+      result.nativeAudioTrackCount ?? countHlsMediaRenditions(body, "AUDIO"),
+    nativeSubtitleTrackCount:
+      result.nativeSubtitleTrackCount ??
+      countHlsMediaRenditions(body, "SUBTITLES"),
+    maxVideoHeight:
+      result.maxVideoHeight ??
+      (maxVideoHeight > 0 ? maxVideoHeight : undefined),
   };
 };

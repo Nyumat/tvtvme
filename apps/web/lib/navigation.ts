@@ -14,23 +14,10 @@ export function getNavigationItems(liveTvEnabled: boolean): NavItem[] {
   return items;
 }
 
-export function getFooterLinks(liveTvEnabled: boolean) {
-  const base = [
-    { href: "/movies", label: "Movies" },
-    { href: "/tvshows", label: "TV Shows" },
-    { href: "/anime", label: "Anime" },
-  ] as const;
-  if (!liveTvEnabled) {
-    return [
-      ...base,
-      { href: "/search", label: "Search" },
-      { href: "/manifesto", label: "Manifesto" },
-    ] as const;
-  }
+export function getFooterLinks() {
   return [
-    ...base,
-    { href: "/live", label: "Live TV" },
     { href: "/search", label: "Search" },
+    { href: "/feedback", label: "Feedback" },
     { href: "/manifesto", label: "Manifesto" },
   ] as const;
 }

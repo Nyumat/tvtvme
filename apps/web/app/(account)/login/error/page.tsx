@@ -33,7 +33,7 @@ const authErrorCopy: Record<string, AuthErrorCopy> = {
     description:
       "Magic links can only be used once and expire after a short time.",
     detail:
-      "Request a fresh link using the same email address, then open the newest email from NyumatFlix.",
+      "Request a fresh link using the same email address, then open the newest email from tvtvme.",
   },
   AccessDenied: {
     title: "Access denied",
@@ -44,7 +44,7 @@ const authErrorCopy: Record<string, AuthErrorCopy> = {
   MalAccountLinked: {
     title: "This MyAnimeList account is already linked",
     description:
-      "That MyAnimeList profile is connected to a different NyumatFlix account.",
+      "That MyAnimeList profile is connected to a different tvtvme account.",
     detail:
       "Stay on this account, or sign out and use MyAnimeList if you meant to open the other one.",
   },
@@ -152,7 +152,7 @@ const authErrorCopy: Record<string, AuthErrorCopy> = {
   InvalidCallbackUrl: {
     title: "Return link is invalid",
     description: "The sign-in request included a return URL we cannot use.",
-    detail: "Start again from NyumatFlix instead of an old or copied link.",
+    detail: "Start again from tvtvme instead of an old or copied link.",
   },
   InvalidEndpoints: {
     title: "Provider is misconfigured",
@@ -229,7 +229,7 @@ const authErrorCopy: Record<string, AuthErrorCopy> = {
   UntrustedHost: {
     title: "Host is not trusted",
     description: "The sign-in request came through an untrusted host.",
-    detail: "Open NyumatFlix from its normal address and try again.",
+    detail: "Open tvtvme from its normal address and try again.",
   },
   MissingCSRF: {
     title: "Security check expired",
@@ -265,33 +265,33 @@ const authErrorCopy: Record<string, AuthErrorCopy> = {
 };
 
 export const metadata: Metadata = {
-  title: "Sign In Error | NyumatFlix",
-  description: "There was a problem signing in to NyumatFlix.",
-  keywords: ["NyumatFlix", "Sign In Error", "Authentication", "Magic Link"],
+  title: "Sign In Error | tvtvme",
+  description: "There was a problem signing in to tvtvme.",
+  keywords: ["tvtvme", "Sign In Error", "Authentication", "Magic Link"],
   openGraph: {
     type: "website",
     url: `${SITE_URL}/login/error`,
-    title: "Sign In Error | NyumatFlix",
-    description: "There was a problem signing in to NyumatFlix.",
+    title: "Sign In Error | tvtvme",
+    description: "There was a problem signing in to tvtvme.",
     images: [
       {
         url: DEFAULT_OG_IMAGE,
         width: OG_IMAGE_SIZE.width,
         height: OG_IMAGE_SIZE.height,
         type: DEFAULT_OG_IMAGE_TYPE,
-        alt: "Sign In Error | NyumatFlix",
+        alt: "Sign In Error | tvtvme",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
     site: `${SITE_URL}/login/error`,
-    title: "Sign In Error | NyumatFlix",
-    description: "There was a problem signing in to NyumatFlix.",
+    title: "Sign In Error | tvtvme",
+    description: "There was a problem signing in to tvtvme.",
     images: [
       {
         url: DEFAULT_OG_IMAGE,
-        alt: "Sign In Error | NyumatFlix",
+        alt: "Sign In Error | tvtvme",
       },
     ],
   },
@@ -307,8 +307,7 @@ export default async function AuthErrorPage({
 
   return (
     <AuthShell
-      eyebrow="Something interrupted sign in."
-      title="Let us get you a fresh link."
+      title="Let us get you a fresh link"
       description="Your watchlist and progress are still waiting once sign in is complete."
     >
       <Card className="overflow-hidden rounded-2xl border-white/12 bg-zinc-950/72 text-white shadow-[0_24px_80px_rgba(0,0,0,0.55)] backdrop-blur-xl">

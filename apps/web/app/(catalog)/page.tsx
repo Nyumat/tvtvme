@@ -1,4 +1,5 @@
-import { CatalogHubLoading } from "@/components/layout/page-loading/catalog-hub-loading";
+import { CatalogRowFallback } from "@/components/catalog/catalog-suspense-fallbacks";
+import { HomeBecauseYouWatchedSection } from "@/components/home/home-because-you-watched-section";
 import { HomeHubPage } from "@/components/home/home-hub-page";
 import { siteConfig } from "@/config/site";
 import { SITE_URL } from "@/lib/constants";
@@ -11,12 +12,12 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 export const metadata: Metadata = {
-  title: "Home | NyumatFlix",
+  title: "Home | tvtvme",
   description: siteConfig.description,
   openGraph: {
     type: "website",
     url: `${SITE_URL}/`,
-    title: "Home | NyumatFlix",
+    title: "Home | tvtvme",
     description: siteConfig.description,
     images: [
       {
@@ -24,25 +25,30 @@ export const metadata: Metadata = {
         width: OG_IMAGE_SIZE.width,
         height: OG_IMAGE_SIZE.height,
         type: DEFAULT_OG_IMAGE_TYPE,
-        alt: "NyumatFlix",
+        alt: "tvtvme",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
     site: SITE_URL,
-    title: "Home | NyumatFlix",
+    title: "Home | tvtvme",
     description: siteConfig.description,
     images: [DEFAULT_OG_IMAGE],
   },
 };
 
+export const prefetch = "partial" as const;
 export const instant = false;
 
 export default function Home() {
   return (
-    <Suspense fallback={<CatalogHubLoading withPageContainer={false} />}>
-      <HomeHubPage />
-    </Suspense>
+    <HomeHubPage
+      becauseYouWatched={
+        <Suspense fallback={<CatalogRowFallback bleed />}>
+          <HomeBecauseYouWatchedSection />
+        </Suspense>
+      }
+    />
   );
 }

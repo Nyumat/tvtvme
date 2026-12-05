@@ -30,8 +30,6 @@ describe("nextRaceBatch", () => {
     const order = [
       "direct",
       "bingr",
-      "videasy",
-      "vidking",
       "vidsrc",
       "2embed",
       "vidrock",
@@ -44,10 +42,10 @@ describe("nextRaceBatch", () => {
   });
 
   it("races direct with siblings in the same batch", () => {
-    const order = ["direct", "bingr", "videasy", "vidking"] as const;
+    const order = ["direct", "bingr", "vidsrc"] as const;
     const { batch, nextIndex } = nextRaceBatch(order, 0, new Set(), 9);
-    expect(batch).toEqual(["direct", "bingr", "videasy", "vidking"]);
-    expect(nextIndex).toBe(4);
+    expect(batch).toEqual(["direct", "bingr", "vidsrc"]);
+    expect(nextIndex).toBe(3);
   });
 
   it("skips failed providers and advances past them", () => {
@@ -138,12 +136,11 @@ describe("reorderProvidersWithPreferred", () => {
 });
 
 describe("deprioritizeProviders", () => {
-  const order = ["vidking", "vidsrc", "bingr", "vixsrc"] as const;
+  const order = ["vidsrc", "bingr", "vixsrc"] as const;
 
   it("moves failed providers to the end without dropping any", () => {
     const failed = new Set<string>(["vidsrc", "vixsrc"]);
     expect(deprioritizeProviders(order, failed)).toEqual([
-      "vidking",
       "bingr",
       "vidsrc",
       "vixsrc",
@@ -174,15 +171,14 @@ describe("getScrapeAttemptTimeoutMs", () => {
   });
 
   it("gives direct the full sse budget when pinned", () => {
-    expect(getScrapeAttemptTimeoutMs("direct", true)).toBe(300_000);
+    expect(getScrapeAttemptTimeoutMs("direct", true)).toBe(60_000);
   });
 
   it("short-caps slow-fail scrapers", () => {
     expect(getScrapeAttemptTimeoutMs("vidrock")).toBe(8_000);
     expect(getScrapeAttemptTimeoutMs("2embed")).toBe(25_000);
-    expect(getScrapeAttemptTimeoutMs("videasy")).toBe(60_000);
-    expect(getScrapeAttemptTimeoutMs("vidking")).toBe(30_000);
     expect(getScrapeAttemptTimeoutMs("bingr")).toBe(30_000);
+    expect(getScrapeAttemptTimeoutMs("vidlink")).toBe(25_000);
   });
 
   it("keeps the normal scrape budget for anime providers", () => {

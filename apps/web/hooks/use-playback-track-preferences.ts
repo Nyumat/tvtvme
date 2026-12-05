@@ -1,15 +1,25 @@
 "use client";
 
-import type { MediaPlayerInstance } from "@vidstack/react";
+import type {
+  MediaPlayerInstance,
+  TextTrackListModeChangeEvent,
+} from "@vidstack/react";
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 
 import {
+  preferredSubtitleIndex,
+  readClosestEnglishTrackId,
+  subscribeClosestEnglishSubtitle,
+} from "@/lib/playback/subtitle-timeline";
+import {
   isJapaneseAudioPreference,
-  pickTrackIndexByLanguage,
   trackMatchesLanguage,
   type TrackLanguageFields,
 } from "@/lib/playback/track-matching";
-import type { PlaybackProgressKey } from "@/lib/playback/progress-storage";
+import {
+  progressStorageKey,
+  type PlaybackProgressKey,
+} from "@/lib/playback/progress-storage";
 import {
   getTrackPreferences,
   trackPreferenceStorageKey,
@@ -18,6 +28,7 @@ import {
 } from "@/lib/playback/track-preferences-storage";
 
 type PlayerTextTrack = TrackLanguageFields & {
+  id?: string;
   kind?: string;
   mode?: string;
 };
@@ -94,21 +105,6 @@ const toTrackArray = <T>(
   return Array.from(tracks as Iterable<T>);
 };
 
-const readActiveSubtitlePreference = (
-  player: MediaPlayerInstance,
-): SubtitleTrackPreference => {
-  const tracks = toTrackArray<PlayerTextTrack>(player.textTracks).filter(
-    (track) => track.kind === "subtitles" || track.kind === "captions",
-  );
-  const active = tracks.find((track) => track.mode === "showing");
-
-  if (!active) {
-    return "off";
-  }
-
-  return active.language ?? active.label ?? active.lang ?? "unknown";
-};
-
 const readActiveAudioPreference = (
   player: MediaPlayerInstance,
 ): string | null => {
@@ -133,6 +129,7 @@ const readActiveAudioPreference = (
 const applySubtitlePreference = (
   player: MediaPlayerInstance,
   preferred: SubtitleTrackPreference | null | undefined,
+  closestEnglishTrackId?: string | null,
 ) => {
   const tracks = toTrackArray<PlayerTextTrack & { mode?: string }>(
     player.textTracks,
@@ -149,7 +146,11 @@ const applySubtitlePreference = (
     return;
   }
 
-  const index = pickTrackIndexByLanguage(tracks, preferred);
+  const index = preferredSubtitleIndex(
+    tracks,
+    preferred,
+    closestEnglishTrackId,
+  );
   if (index == null) {
     return;
   }
@@ -198,6 +199,12 @@ export function usePlaybackTrackPreferences(
     [progressKey.contentId, progressKey.mediaType],
   );
   const applyingRef = useRef(false);
+  const playbackKey = progressStorageKey(progressKey);
+  const selectedSubtitle = useRef<{
+    playbackKey: string;
+    sourceKey: string;
+    id: string;
+  } | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -215,16 +222,38 @@ export function usePlaybackTrackPreferences(
 
       const applySaved = () => {
         const preferences = getTrackPreferences(scopeKey);
+        const closestEnglishTrackId = readClosestEnglishTrackId(
+          scopeKey,
+          sourceKey,
+        );
 
         applyingRef.current = true;
         try {
-          if (preferences) {
-            applySubtitlePreference(player, preferences.subtitleLang);
+          const selection = selectedSubtitle.current;
+          const exactTrack =
+            selection?.playbackKey === playbackKey
+              ? player.textTracks
+                  .getByKind(["subtitles", "captions"])
+                  .find((track) => track.id === selection.id)
+              : undefined;
+          const awaitingSelectedTrack =
+            selection?.playbackKey === playbackKey &&
+            selection.sourceKey === sourceKey;
+
+          if (exactTrack) {
+            exactTrack.mode = "showing";
+          } else if (!awaitingSelectedTrack && preferences) {
+            applySubtitlePreference(
+              player,
+              preferences.subtitleLang,
+              closestEnglishTrackId,
+            );
           } else if (
-            options?.preferEnglishSubtitles ||
-            isJapaneseAudioPreference(preferredAudioLang)
+            !awaitingSelectedTrack &&
+            (options?.preferEnglishSubtitles ||
+              isJapaneseAudioPreference(preferredAudioLang))
           ) {
-            applySubtitlePreference(player, "english");
+            applySubtitlePreference(player, "english", closestEnglishTrackId);
           }
 
           const tracks = toTrackArray<PlayerAudioTrack>(
@@ -264,13 +293,26 @@ export function usePlaybackTrackPreferences(
         }
       };
 
-      const persistSubtitlePreference = () => {
-        if (applyingRef.current) {
+      const persistSubtitlePreference = (
+        event: TextTrackListModeChangeEvent,
+      ) => {
+        const track = event.detail;
+        // Vidstack also emits mode-change while removing a track. Only a
+        // caption request from the player controls represents a selection.
+        if (
+          applyingRef.current ||
+          (track.kind !== "subtitles" && track.kind !== "captions") ||
+          !event.triggers.hasType("media-text-track-change-request")
+        ) {
           return;
         }
 
+        const showing = track.mode === "showing";
+        selectedSubtitle.current = showing
+          ? { playbackKey, sourceKey, id: track.id }
+          : null;
         updateTrackPreferences(scopeKey, {
-          subtitleLang: readActiveSubtitlePreference(player),
+          subtitleLang: showing ? track.language || track.label : "off",
         });
       };
 
@@ -316,11 +358,13 @@ export function usePlaybackTrackPreferences(
       textTracks.addEventListener("mode-change", persistSubtitlePreference);
       audioTracks?.addEventListener("add", handleAudioTracksAdd);
       audioTracks?.addEventListener("change", persistAudioPreference);
+      const unsubscribeTimeline = subscribeClosestEnglishSubtitle(applySaved);
 
       normalizeAudioTracks();
       applySaved();
 
       cleanup = () => {
+        unsubscribeTimeline();
         textTracks.removeEventListener("add", applySaved);
         textTracks.removeEventListener(
           "mode-change",
@@ -348,6 +392,7 @@ export function usePlaybackTrackPreferences(
     };
   }, [
     options?.preferEnglishSubtitles,
+    playbackKey,
     playerRef,
     preferredAudioLang,
     scopeKey,

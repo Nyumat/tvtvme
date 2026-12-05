@@ -1,5 +1,5 @@
 import { consumeSseFrames } from "@/lib/direct/sse-frames";
-import type { DirectStream, DirectStreamsResponse } from "@nyumatflix/playback";
+import type { DirectStream, DirectStreamsResponse } from "@tvtvme/playback";
 
 export type DirectSseStream = {
   name: string;
@@ -86,15 +86,22 @@ const parseStreams = (value: unknown): DirectSseStream[] | null => {
   return streams;
 };
 
-const mergeByHash = (
+// Addon streams can have an empty hash. Those are distinct sources, not
+// updates to one shared empty-hash entry.
+const streamIdentity = (stream: DirectSseStream): string =>
+  stream.hash.trim() ? `hash:${stream.hash}` : `url:${stream.url}`;
+
+const mergeStreams = (
   existing: DirectSseStream[],
   incoming: DirectSseStream[],
 ): DirectSseStream[] => {
-  const byHash = new Map(existing.map((stream) => [stream.hash, stream]));
+  const byIdentity = new Map(
+    existing.map((stream) => [streamIdentity(stream), stream]),
+  );
   for (const stream of incoming) {
-    byHash.set(stream.hash, stream);
+    byIdentity.set(streamIdentity(stream), stream);
   }
-  return [...byHash.values()];
+  return [...byIdentity.values()];
 };
 
 export const collectStreamsFromDirectSse = async (
@@ -147,7 +154,7 @@ export const collectStreamsFromDirectSse = async (
           if (!streams) {
             continue;
           }
-          accumulated = mergeByHash(accumulated, streams);
+          accumulated = mergeStreams(accumulated, streams);
           if (typeof payload.message === "string") {
             message = payload.message;
           }

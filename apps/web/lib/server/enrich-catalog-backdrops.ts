@@ -8,6 +8,10 @@ import {
 import { pickLocalizedCatalogBackdropPath } from "@/lib/catalog-hub-backdrop";
 import { runInChunks } from "@/lib/server/chunked-parallel";
 import {
+  applyDataCacheTags,
+  applyDataRevalidateCacheLife,
+} from "@/lib/server/route-cache-life";
+import {
   getCachedTmdbResponse,
   tmdbMovieCacheTag,
   tmdbTvCacheTag,
@@ -31,6 +35,9 @@ type EnrichableAnimeHubVisualItem = EnrichableCatalogItem & {
 const ENRICH_CHUNK_SIZE = 8;
 
 const shouldEnrichCatalogBackdrop = (item: EnrichableCatalogItem): boolean => {
+  if (item.localized_backdrop) {
+    return false;
+  }
   if (item.isAniListFallback) {
     return false;
   }
@@ -47,7 +54,7 @@ const resolveCatalogMediaType = (
   item: EnrichableCatalogItem,
 ): "movie" | "tv" => (item.media_type === "tv" ? "tv" : "movie");
 
-const loadTmdbImages = async (
+export const loadTmdbImages = async (
   id: number,
   mediaType: "movie" | "tv",
 ): Promise<GetImagesResponse> =>
@@ -96,8 +103,22 @@ export const enrichLocalizedCatalogBackdrops = async <
   T extends EnrichableCatalogItem,
 >(
   items: T[],
-): Promise<T[]> =>
-  runInChunks(items, enrichCatalogBackdropItem, ENRICH_CHUNK_SIZE);
+): Promise<T[]> => {
+  "use cache";
+  applyDataRevalidateCacheLife(3600);
+  applyDataCacheTags(
+    ...new Set(
+      items
+        .filter(shouldEnrichCatalogBackdrop)
+        .map((item) =>
+          resolveCatalogMediaType(item) === "movie"
+            ? tmdbMovieCacheTag(item.id)
+            : tmdbTvCacheTag(item.id),
+        ),
+    ),
+  );
+  return runInChunks(items, enrichCatalogBackdropItem, ENRICH_CHUNK_SIZE);
+};
 
 const enrichAnimeHubCatalogVisualItem = async <
   T extends EnrichableAnimeHubVisualItem,
@@ -123,5 +144,19 @@ export const enrichAnimeHubCatalogVisuals = async <
   T extends EnrichableAnimeHubVisualItem,
 >(
   items: T[],
-): Promise<T[]> =>
-  runInChunks(items, enrichAnimeHubCatalogVisualItem, ENRICH_CHUNK_SIZE);
+): Promise<T[]> => {
+  "use cache";
+  applyDataRevalidateCacheLife(3600);
+  applyDataCacheTags(
+    ...new Set(
+      items
+        .filter(shouldEnrichAnimeHubCatalogVisuals)
+        .map((item) =>
+          resolveCatalogMediaType(item) === "movie"
+            ? tmdbMovieCacheTag(item.id)
+            : tmdbTvCacheTag(item.id),
+        ),
+    ),
+  );
+  return runInChunks(items, enrichAnimeHubCatalogVisualItem, ENRICH_CHUNK_SIZE);
+};

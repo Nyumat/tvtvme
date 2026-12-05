@@ -25,6 +25,7 @@ import {
   applyNativeExternalTextTrackSelection,
   forceNativeTextTracksHidden,
   nativeExternalTextTrackExists,
+  waitForNativeSubtitleTrack,
 } from "../render/native-manifest-subtitles";
 import { EventEmitter } from "../events/EventEmitter";
 import {
@@ -71,6 +72,24 @@ type StreamWrapper =
 
 const TAG = "MoviPlayer";
 
+/** WebVTT allows `mm:ss.mmm` and `hh:mm:ss.mmm`. Hours are tried first so a short match cannot eat `00:00:01.000`. */
+const parseVttTimestamp = (value: string): number | null => {
+  const long = value.match(/^(\d{2,}):(\d{2}):(\d{2})[.,](\d{3})$/);
+  if (long) {
+    const minutes = Number(long[2]);
+    const seconds = Number(long[3]);
+    if (minutes >= 60 || seconds >= 60) return null;
+    return (
+      Number(long[1]) * 3600 + minutes * 60 + seconds + Number(long[4]) / 1000
+    );
+  }
+  const short = value.match(/^(\d{2,}):(\d{2})[.,](\d{3})$/);
+  if (!short) return null;
+  const seconds = Number(short[2]);
+  if (seconds >= 60) return null;
+  return Number(short[1]) * 60 + seconds + Number(short[3]) / 1000;
+};
+
 export class MoviPlayer extends EventEmitter<PlayerEventMap> {
   // One-shot UA classification: mobile devices get the same conservative
   // decode/render budgets as 4K+ desktop, since mobile GPUs and Chrome's
@@ -82,9 +101,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     const uaData = (navigator as any)?.userAgentData;
     if (uaData?.mobile === true) return true;
     const ua = navigator.userAgent || "";
-    if (/Android|iPhone|iPod|Mobile|Opera Mini|IEMobile|BlackBerry/i.test(ua)) return true;
+    if (/Android|iPhone|iPod|Mobile|Opera Mini|IEMobile|BlackBerry/i.test(ua))
+      return true;
     // iPadOS 13+ reports as Mac — disambiguate via touch points
-    if (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return true;
+    if (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1)
+      return true;
     return false;
   })();
 
@@ -113,6 +134,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
   private _activeExternalSubtitleId: string = "";
   private _externalSubCues: SubtitleCue[] = [];
   private _externalSubTimer: number | null = null;
+  private _subtitleLoadGeneration = 0;
+  private _subtitleLoadController: AbortController | null = null;
   public trackManager: TrackManager;
   private clock: Clock;
   private stateManager: PlayerStateManager;
@@ -155,9 +178,16 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
 
   private wireStreamWrapper(wrapper: StreamWrapper): void {
     const events = [
-      "loadStart", "loadEnd", "timeUpdate",
-      "durationChange", "stateChange", "error", "seeking", "seeked",
-      "waiting", "playing",
+      "loadStart",
+      "loadEnd",
+      "timeUpdate",
+      "durationChange",
+      "stateChange",
+      "error",
+      "seeking",
+      "seeked",
+      "waiting",
+      "playing",
     ] as const;
     events.forEach((evt) => {
       wrapper.on(evt, (arg: unknown) => {
@@ -412,7 +442,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
           // branch (which would log a warn-spam every frame).
           if (this.seekTargetTime !== -1) {
             if (this.waitingForVideoSync) {
-              Logger.debug(TAG, `onFrame: frameTime=${frameTime.toFixed(3)}s >= seekTargetTime=${this.seekTargetTime.toFixed(3)}s, calling notifySeekCompletion`);
+              Logger.debug(
+                TAG,
+                `onFrame: frameTime=${frameTime.toFixed(3)}s >= seekTargetTime=${this.seekTargetTime.toFixed(3)}s, calling notifySeekCompletion`,
+              );
               this.notifySeekCompletion(frameTime);
             } else {
               this.seekTargetTime = -1;
@@ -574,6 +607,7 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
    * Load the media file
    */
   async load(sourceConfig?: SourceConfig): Promise<void> {
+    this.cancelSubtitleLoad();
     if (!this.stateManager.is("idle") && !sourceConfig) {
       throw new Error("Player must be idle to load");
     }
@@ -653,6 +687,12 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       this.streamWrapper = wrapper;
       this.wireStreamWrapper(wrapper);
       Logger.info(TAG, label);
+      // hls.js resolves load() on MANIFEST_PARSED. Attach after the host has
+      // inserted the media element, or the first segments wait until the
+      // post-load mount.
+      if (this.presentationMode === "native") {
+        this.emit("nativeVideo", undefined);
+      }
       await wrapper.load();
       this.stateManager.setState("ready");
       return true;
@@ -675,17 +715,30 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     if (isStream) {
       const isHls = lowerUrl.includes(".m3u8");
       const isDash = lowerUrl.includes(".mpd");
-      const kind = isHls ? "HLS" : lowerUrl.includes(".ism") ? "Smooth Streaming" : "DASH";
+      const kind = isHls
+        ? "HLS"
+        : lowerUrl.includes(".ism")
+          ? "Smooth Streaming"
+          : "DASH";
       wireStreamTrackHandlers();
 
       if (isHls && shouldPreferNativeHls(streamUrl)) {
         try {
           const hls = new HLSPlayerWrapper(this.config);
-          await finishStreamLoad(hls, `Detected ${kind} stream, using native HLS`);
+          await finishStreamLoad(
+            hls,
+            `Detected ${kind} stream, using native HLS`,
+          );
           return;
         } catch (eNativeHls) {
-          Logger.warn(TAG, "Safari native HLS failed, falling back", eNativeHls);
-          try { this.streamWrapper?.destroy(); } catch {}
+          Logger.warn(
+            TAG,
+            "Safari native HLS failed, falling back",
+            eNativeHls,
+          );
+          try {
+            this.streamWrapper?.destroy();
+          } catch {}
           this.streamWrapper = null;
         }
       }
@@ -693,11 +746,20 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       if (isHls && shouldPreferHlsJs(streamUrl)) {
         try {
           const hls = new HLSPlayerWrapper(this.config);
-          await finishStreamLoad(hls, `Detected ${kind} stream, using hls.js (Firefox)`);
+          await finishStreamLoad(
+            hls,
+            `Detected ${kind} stream, using hls.js (Firefox)`,
+          );
           return;
         } catch (eHlsJs) {
-          Logger.warn(TAG, "hls.js failed on Firefox, falling back to Shaka", eHlsJs);
-          try { this.streamWrapper?.destroy(); } catch {}
+          Logger.warn(
+            TAG,
+            "hls.js failed on Firefox, falling back to Shaka",
+            eHlsJs,
+          );
+          try {
+            this.streamWrapper?.destroy();
+          } catch {}
           this.streamWrapper = null;
         }
       }
@@ -707,22 +769,36 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       if (isHls && this.config.preferHlsJs) {
         try {
           const hls = new HLSPlayerWrapper(this.config);
-          await finishStreamLoad(hls, `Detected ${kind} stream, using hls.js (preferHlsJs)`);
+          await finishStreamLoad(
+            hls,
+            `Detected ${kind} stream, using hls.js (preferHlsJs)`,
+          );
           return;
         } catch (eHlsFirst) {
-          Logger.warn(TAG, "hls.js (preferHlsJs) failed, falling back to Shaka", eHlsFirst);
-          try { this.streamWrapper?.destroy(); } catch {}
+          Logger.warn(
+            TAG,
+            "hls.js (preferHlsJs) failed, falling back to Shaka",
+            eHlsFirst,
+          );
+          try {
+            this.streamWrapper?.destroy();
+          } catch {}
           this.streamWrapper = null;
         }
       }
 
       try {
         const shaka = new ShakaPlayerWrapper(this.config);
-        await finishStreamLoad(shaka, `Detected ${kind} stream, using ShakaPlayerWrapper`);
+        await finishStreamLoad(
+          shaka,
+          `Detected ${kind} stream, using ShakaPlayerWrapper`,
+        );
         return;
       } catch (eShaka) {
         Logger.warn(TAG, `Shaka failed on ${kind} stream`, eShaka);
-        try { this.streamWrapper?.destroy(); } catch {}
+        try {
+          this.streamWrapper?.destroy();
+        } catch {}
         this.streamWrapper = null;
 
         if (isHls || isDash) {
@@ -736,8 +812,14 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
             );
             return;
           } catch (eFallback) {
-            Logger.warn(TAG, `${isHls ? "hls.js" : "dash.js"} fallback also failed`, eFallback);
-            try { (this.streamWrapper as StreamWrapper | null)?.destroy(); } catch {}
+            Logger.warn(
+              TAG,
+              `${isHls ? "hls.js" : "dash.js"} fallback also failed`,
+              eFallback,
+            );
+            try {
+              (this.streamWrapper as StreamWrapper | null)?.destroy();
+            } catch {}
             this.streamWrapper = null;
           }
         }
@@ -754,7 +836,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
                 headers: src?.headers,
               });
               if (plan.audioUrl) {
-                this.config.audioSource = { type: "url", url: plan.audioUrl, headers: src?.headers };
+                this.config.audioSource = {
+                  type: "url",
+                  url: plan.audioUrl,
+                  headers: src?.headers,
+                };
               }
               fellBack = true;
             }
@@ -780,7 +866,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       } else if (this.config.source) {
         this.source = await this.createSource(this.config.source);
       } else {
-        throw new Error("Either config.source or config.sourceAdapter is required");
+        throw new Error(
+          "Either config.source or config.sourceAdapter is required",
+        );
       }
 
       // Create demuxer (getSize will be called lazily in bindings.open())
@@ -810,8 +898,14 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         this._audioTracks = [...this.config.audioTracks];
         this._activeAudioLang = this._audioTracks[0].lang;
         audioUrl = this._audioTracks[0].url;
-        Logger.info(TAG, `Multi-language audio: ${this._audioTracks.length} tracks, default=${this._activeAudioLang}`);
-      } else if (this.config.audioSource?.type === "url" && this.config.audioSource.url) {
+        Logger.info(
+          TAG,
+          `Multi-language audio: ${this._audioTracks.length} tracks, default=${this._activeAudioLang}`,
+        );
+      } else if (
+        this.config.audioSource?.type === "url" &&
+        this.config.audioSource.url
+      ) {
         // Single separate audio source
         audioUrl = this.config.audioSource.url;
       }
@@ -1203,7 +1297,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // During buffering or seeking, mark intent to resume when ready
     if (currentState === "buffering" || currentState === "seeking") {
       this.wasPlayingBeforeRebuffer = true;
-      Logger.info(TAG, `Play requested during ${currentState} — will resume when ready`);
+      Logger.info(
+        TAG,
+        `Play requested during ${currentState} — will resume when ready`,
+      );
       return;
     }
 
@@ -1254,7 +1351,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
             this._nativeAudioAutoplayBlocked = false;
           } catch (e) {
             this._nativeAudioAutoplayBlocked = true;
-            Logger.warn(TAG, "Native audio replay blocked — rolling video muted", e);
+            Logger.warn(
+              TAG,
+              "Native audio replay blocked — rolling video muted",
+              e,
+            );
           }
         }
       } catch (error) {
@@ -1283,8 +1384,7 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // at the start. _playStartTime is the primary signal, but if anything ever
     // leaves it at 0 mid-session, this stops the first-play seek(0) from
     // dragging an in-progress video (clock well past startTime) back to zero.
-    const atStart =
-      this.clock.getTime() <= this.startTime + 1;
+    const atStart = this.clock.getTime() <= this.startTime + 1;
     if (
       this._playStartTime === 0 &&
       atStart &&
@@ -1351,7 +1451,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         this.wasPlayingBeforeSeek = false;
         this.suppressSeekSpinner = false;
         this.stateManager.setState("error");
-        this.emit("error", error instanceof Error ? error : new Error(String(error)));
+        this.emit(
+          "error",
+          error instanceof Error ? error : new Error(String(error)),
+        );
         return;
       }
       // After Open-GOP recovery (decoder rejected the first keyframe past
@@ -1419,7 +1522,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         // The unmute gesture (setMuted(false)) then seeks + plays the audio,
         // which re-assumes clock-master duty. Mirrors the WebAudio/in-file path,
         // where video rolls while the AudioContext stays suspended.
-        Logger.warn(TAG, "Native audio autoplay blocked — rolling video muted (tap to unmute)");
+        Logger.warn(
+          TAG,
+          "Native audio autoplay blocked — rolling video muted (tap to unmute)",
+        );
         this._nativeAudioAutoplayBlocked = true;
         // Fall through — do NOT pause or stop the presentation loop.
       }
@@ -1516,7 +1622,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     } catch {
       // Autoplay-with-sound blocked and there's no video to roll muted — stay
       // paused so the centre play button shows for a user gesture.
-      Logger.warn(TAG, "Native audio autoplay blocked — staying paused for user gesture");
+      Logger.warn(
+        TAG,
+        "Native audio autoplay blocked — staying paused for user gesture",
+      );
       const st = this.stateManager.getState();
       if (st !== "paused") this.stateManager.setState("paused");
       return;
@@ -1611,9 +1720,15 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
    * Clears the seek flag, synchronizes clock, and transitions to final state.
    */
   private notifySeekCompletion(time: number, forced: boolean = false): void {
-    Logger.debug(TAG, `notifySeekCompletion called: time=${time.toFixed(3)}s, waitingForVideoSync=${this.waitingForVideoSync}, seekTargetTime=${this.seekTargetTime.toFixed(3)}s, forced=${forced}`);
+    Logger.debug(
+      TAG,
+      `notifySeekCompletion called: time=${time.toFixed(3)}s, waitingForVideoSync=${this.waitingForVideoSync}, seekTargetTime=${this.seekTargetTime.toFixed(3)}s, forced=${forced}`,
+    );
     if (!this.waitingForVideoSync) {
-      Logger.warn(TAG, "notifySeekCompletion: early return (waitingForVideoSync=false)");
+      Logger.warn(
+        TAG,
+        "notifySeekCompletion: early return (waitingForVideoSync=false)",
+      );
       return;
     }
     // Bail if a newer seek has superseded the one that armed this completion.
@@ -1677,13 +1792,13 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // desync: video and audio visibly drifting for nearly a second. For those
     // we now prefer (b) — a brief audio skip beats sustained A/V mismatch.
     if (time > seekTarget + 0.01) {
-      const AUDIO_SYNC_GAP_LIMIT = 0; // NYUMATFLIX: video-first after seek
+      const AUDIO_SYNC_GAP_LIMIT = 0; // TVTVME: video-first after seek
       let syncTime = time;
       let syncedToAudio = false;
 
       if (this.pendingAudioPackets.length > 0) {
         const earliestAudioTime = Math.min(
-          ...this.pendingAudioPackets.map((p) => p.timestamp)
+          ...this.pendingAudioPackets.map((p) => p.timestamp),
         );
 
         if (earliestAudioTime < time) {
@@ -1912,7 +2027,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
   private processLoop = async () => {
     const currentState = this.stateManager.getState();
     // Run if playing OR buffering (for rebuffering) OR if we are resolving a seek (fetching target frame)
-    if (currentState !== "playing" && currentState !== "buffering" && !this.waitingForVideoSync)
+    if (
+      currentState !== "playing" &&
+      currentState !== "buffering" &&
+      !this.waitingForVideoSync
+    )
       return;
 
     // Capture session ID at start of loop - if a new seek starts, this loop should abort
@@ -1941,7 +2060,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         Logger.debug(TAG, "Entered buffering state for playback rate change");
       }
       // Continue processing to allow new audio to be decoded and scheduled
-    } else if (this.stateManager.getState() === "buffering" && this.wasPlayingBeforeRebuffer) {
+    } else if (
+      this.stateManager.getState() === "buffering" &&
+      this.wasPlayingBeforeRebuffer
+    ) {
       // Resume after minimum dwell time to accumulate enough data
       const hasAudioTrack = !!this.trackManager.getActiveAudioTrack();
       // The first-play cold prime needs a REAL cushion before it starts: the
@@ -1956,7 +2078,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         this.disableAudio ||
         !hasAudioTrack ||
         this.audioRenderer.getBufferedDuration() > audioTargetS;
-      const videoReady = !this.videoRenderer || this.videoRenderer.getQueueSize() > 0;
+      const videoReady =
+        !this.videoRenderer || this.videoRenderer.getQueueSize() > 0;
       const dwellMs = performance.now() - this._bufferingEntryTime;
       const minDwell = 1500; // Wait at least 1.5s to accumulate buffer
       // Cap the prime startup so a very CPU-bound decoder doesn't spin forever;
@@ -1965,11 +2088,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       const maxDwell = this._primingAudio ? 4000 : 3000;
       // Resume if: (1) both ready after minDwell, (2) audio ready after longer
       // wait, or (3) the max-dwell fallback (don't wait forever).
-      const canResume = dwellMs >= minDwell && (
-        (audioReady && videoReady) ||
-        (audioReady && dwellMs >= 3000) ||
-        dwellMs >= maxDwell
-      );
+      const canResume =
+        dwellMs >= minDwell &&
+        ((audioReady && videoReady) ||
+          (audioReady && dwellMs >= 3000) ||
+          dwellMs >= maxDwell);
       if (canResume) {
         this._primingAudio = false;
         this.stateManager.setState("paused");
@@ -1980,7 +2103,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         }
         Logger.info(TAG, "Buffers refilled, resuming playback");
         this.play().catch((err) => {
-          Logger.error(TAG, "Failed to resume playback after rebuffering:", err);
+          Logger.error(
+            TAG,
+            "Failed to resume playback after rebuffering:",
+            err,
+          );
         });
       }
     }
@@ -1999,7 +2126,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
 
     // Stall detection: if playing but both video and audio buffers are critically low
     // Skip near end of video to avoid false stall at EOF
-    const nearEnd = this.mediaInfo && this.clock.getTime() >= (this.mediaInfo.duration + this.startTime) - 3;
+    const nearEnd =
+      this.mediaInfo &&
+      this.clock.getTime() >= this.mediaInfo.duration + this.startTime - 3;
     // Longer stall timeout for slow + high-FPS: stretcher / hardware rate fallback
     // causes brief audio gaps that aren't true stalls. 2s vs 500ms default.
     const currentRate = this.clock.getPlaybackRate();
@@ -2009,7 +2138,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // Grace period after play() starts: allow decode pipeline to fill before stall detection.
     // Without this, clicking play on a poster triggers a false stall → buffering → loading spinner.
     const playGraceMs = 3000;
-    const inPlayGrace = this._playStartTime > 0 && (performance.now() - this._playStartTime) < playGraceMs;
+    const inPlayGrace =
+      this._playStartTime > 0 &&
+      performance.now() - this._playStartTime < playGraceMs;
     // Grace while the video decoder is recovering from a transient decode
     // error (recreate + wait-for-keyframe). The video queue is legitimately
     // empty for ~1 GOP there — counting it as a stall sends the player into a
@@ -2019,16 +2150,31 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // detector from piling on right after.
     const decoderRecovering =
       !!this.videoDecoder && this.videoDecoder.isRecentlyRecovering();
-    if (this.stateManager.getState() === "playing" && !this.eofReached && !this.waitingForVideoSync && !nearEnd && !this.isBackgrounded && !inPlayGrace && !decoderRecovering) {
-      const videoEmpty = this.videoRenderer ? this.videoRenderer.getQueueSize() === 0 : false;
-      const hasAudio = !!this.trackManager.getActiveAudioTrack() && !this.disableAudio;
-      const audioLow = !hasAudio || this.audioRenderer.getBufferedDuration() < 0.02; // NYUMATFLIX
+    if (
+      this.stateManager.getState() === "playing" &&
+      !this.eofReached &&
+      !this.waitingForVideoSync &&
+      !nearEnd &&
+      !this.isBackgrounded &&
+      !inPlayGrace &&
+      !decoderRecovering
+    ) {
+      const videoEmpty = this.videoRenderer
+        ? this.videoRenderer.getQueueSize() === 0
+        : false;
+      const hasAudio =
+        !!this.trackManager.getActiveAudioTrack() && !this.disableAudio;
+      const audioLow =
+        !hasAudio || this.audioRenderer.getBufferedDuration() < 0.02; // TVTVME
       if (videoEmpty && audioLow) {
         if (!this._stallStartTime) {
           this._stallStartTime = performance.now();
         } else if (performance.now() - this._stallStartTime > stallTimeout) {
           // Only enter buffering after 500ms of continuous stall
-          Logger.warn(TAG, "Stall detected: buffers empty for 500ms, entering buffering state");
+          Logger.warn(
+            TAG,
+            "Stall detected: buffers empty for 500ms, entering buffering state",
+          );
           this.wasPlayingBeforeRebuffer = true;
           this._bufferingEntryTime = performance.now();
           this.stateManager.setState("buffering");
@@ -2055,10 +2201,16 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // maxScheduledMediaTime vs actual playback position to detect real desync.
     // Skip when muted — demux loop drops audio decode entirely (see muted check
     // in process loop), so getAudioClock() stays clamped and would falsely trip.
-    if (this.stateManager.getState() === "playing" && !this.disableAudio && !this.muted && !inPlayGrace && Math.abs(this.clock.getPlaybackRate() - 1.0) < 0.01) {
+    if (
+      this.stateManager.getState() === "playing" &&
+      !this.disableAudio &&
+      !this.muted &&
+      !inPlayGrace &&
+      Math.abs(this.clock.getPlaybackRate() - 1.0) < 0.01
+    ) {
       const audioTime = this.audioRenderer.getAudioClock();
       const videoTime = this.videoRenderer
-        ? (this.videoRenderer as any).currentTime ?? -1
+        ? ((this.videoRenderer as any).currentTime ?? -1)
         : -1;
       if (audioTime >= 0 && videoTime > 0) {
         const audioBehind = videoTime - audioTime;
@@ -2080,7 +2232,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
           // through the runway — looks like 1s of "desync" but isn't.
           const audioBufferEnd = this.audioRenderer.getMaxScheduledMediaTime();
           if (audioBufferEnd < videoTime - 0.1) {
-            Logger.warn(TAG, `Audio desync detected: video=${videoTime.toFixed(2)}s, audio=${audioTime.toFixed(2)}s, behind=${(audioBehind * 1000).toFixed(0)}ms — resyncing`);
+            Logger.warn(
+              TAG,
+              `Audio desync detected: video=${videoTime.toFixed(2)}s, audio=${audioTime.toFixed(2)}s, behind=${(audioBehind * 1000).toFixed(0)}ms — resyncing`,
+            );
             this._lastDesyncSeekTime = performance.now();
             this.seek(this.getCurrentTime()).catch(() => {});
           }
@@ -2115,7 +2270,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
 
       if (hasAudioTrack) {
         const decodersDone =
-          this.videoDecoder.queueSize === 0 && this.audioDecoder.queueSize === 0;
+          this.videoDecoder.queueSize === 0 &&
+          this.audioDecoder.queueSize === 0;
         // The audio renderer keeps playing buffers it already scheduled for
         // seconds after the decoder queue drains. The clock is synced to that
         // playout head, so it only reaches maxScheduledMediaTime once the final
@@ -2231,7 +2387,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // quickly, so any decode jitter shows up as stutter. Cap at 2x scale
     // so 4x playback doesn't balloon VRAM/audio buffers on heavy sources.
     const rateScale = rate < 1.0 ? 1.0 / rate : Math.min(2.0, rate);
-    const maxAudioBuffered = (isSoftware ? 5.0 : isPostSeek ? 1.5 : 2.0) * rateScale;
+    const maxAudioBuffered =
+      (isSoftware ? 5.0 : isPostSeek ? 1.5 : 2.0) * rateScale;
     // Renderer queue limits (in frames). Two separate constraints:
     //
     //  1. High-res (≥4K): per-frame VRAM cost is huge (8K HDR ≈ 50MB/frame).
@@ -2276,7 +2433,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     } else {
       baseHwQueue = isPostSeek ? 20 : 100; // desktop default
     }
-    const maxVideoBuffered = Math.round((isSoftware ? 60 : baseHwQueue) * rateScale);
+    const maxVideoBuffered = Math.round(
+      (isSoftware ? 60 : baseHwQueue) * rateScale,
+    );
 
     // Skip video backpressure when video isn't being consumed:
     // - Background (not PiP): video decode is skipped entirely
@@ -2293,7 +2452,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       if (!this._decoderStuckSince) {
         this._decoderStuckSince = performance.now();
       } else if (performance.now() - this._decoderStuckSince > 5000) {
-        Logger.warn(TAG, `Video decoder stuck for 5s (queue=${this.videoDecoder.queueSize}, output=0), flushing`);
+        Logger.warn(
+          TAG,
+          `Video decoder stuck for 5s (queue=${this.videoDecoder.queueSize}, output=0), flushing`,
+        );
         this.videoDecoder.flush().catch(() => {});
         this._decoderStuckSince = 0;
       }
@@ -2319,16 +2481,25 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // matches the interactive buffer's real safety margin; below it audio is
     // genuinely about to underrun and warrants the packet-drop tradeoff.
     const isNon1xRate = Math.abs(rate - 1.0) > 0.01;
-    const audioStarving = !this.disableAudio && audioBuffered < 0.05; // NYUMATFLIX
+    const audioStarving = !this.disableAudio && audioBuffered < 0.05; // TVTVME
     const videoDecoderFull = this.videoDecoder.queueSize > maxVideoQueue;
-    const videoBufferFull = !skipVideoBackpressure && videoBuffered > maxVideoBuffered;
-    const skipVideoDecodeForAudio = isNon1xRate && !this.muted && (videoBufferFull || videoDecoderFull) && audioStarving;
+    const videoBufferFull =
+      !skipVideoBackpressure && videoBuffered > maxVideoBuffered;
+    const skipVideoDecodeForAudio =
+      isNon1xRate &&
+      !this.muted &&
+      (videoBufferFull || videoDecoderFull) &&
+      audioStarving;
 
     if (
-      (!skipVideoBackpressure && !skipVideoDecodeForAudio && this.videoDecoder.queueSize > maxVideoQueue) ||
+      (!skipVideoBackpressure &&
+        !skipVideoDecodeForAudio &&
+        this.videoDecoder.queueSize > maxVideoQueue) ||
       (!this.disableAudio && this.audioDecoder.queueSize > maxAudioQueue) ||
       (!this.disableAudio && audioBuffered > maxAudioBuffered) ||
-      (!skipVideoBackpressure && !skipVideoDecodeForAudio && videoBuffered > maxVideoBuffered)
+      (!skipVideoBackpressure &&
+        !skipVideoDecodeForAudio &&
+        videoBuffered > maxVideoBuffered)
     ) {
       if (
         this.waitingForVideoSync &&
@@ -2411,7 +2582,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       // For video-only content, throttle submissions based on renderer queue.
       // Without audio backpressure, all packets get submitted in one burst which
       // overwhelms VP8/software WebCodecs decoders (output callbacks stop firing).
-      const hasAudioForBurst = !!this.trackManager?.getActiveAudioTrack() && !this.disableAudio;
+      const hasAudioForBurst =
+        !!this.trackManager?.getActiveAudioTrack() && !this.disableAudio;
       const maxRendererQueue = 60; // ~2.4s at 25fps, enough buffer without overwhelming
 
       // When decoder is skipping frames (waitingForKeyframe after error), limit burst
@@ -2424,7 +2596,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       for (let i = 0; i < burstSize; i++) {
         // Video-only throttle: if renderer queue is full enough, stop submitting
         // and let the presentation loop consume frames before adding more.
-        if (!hasAudioForBurst && this.videoRenderer && this.videoRenderer.getQueueSize() > maxRendererQueue) {
+        if (
+          !hasAudioForBurst &&
+          this.videoRenderer &&
+          this.videoRenderer.getQueueSize() > maxRendererQueue
+        ) {
           break;
         }
 
@@ -2432,7 +2608,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         // When audio is starving, don't let video queue fullness stop the burst — we need
         // to keep reading packets to find audio data (video decode is skipped below).
         if (
-          (!skipVideoDecodeForAudio && this.videoDecoder.queueSize > maxVideoQueue) ||
+          (!skipVideoDecodeForAudio &&
+            this.videoDecoder.queueSize > maxVideoQueue) ||
           (!this.disableAudio && this.audioDecoder.queueSize > maxAudioQueue)
         ) {
           // Queue getting full, stop to let decoders catch up
@@ -2447,7 +2624,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
 
         // Yield periodically to prevent blocking the main thread, especially in software mode
         // Scale with FPS — at 120fps, packets are small and fast, yielding too often starves audio
-        const yieldInterval = isPostSeek ? 2 * fpsScale : isSoftware ? 3 : 20 * fpsScale;
+        const yieldInterval = isPostSeek
+          ? 2 * fpsScale
+          : isSoftware
+            ? 3
+            : 20 * fpsScale;
         if (i > 0 && i % yieldInterval === 0) {
           // Use MessageChannel for fast yielding (better than setTimeout)
           const channel = new MessageChannel();
@@ -2594,7 +2775,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
                 this.seekTargetTime !== -1 &&
                 packet.timestamp <= this.seekTargetTime + 0.05;
               const acceptThisKeyframe =
-                packet.keyframe && (packet.isIdr || idrWaitElapsed || isTargetCra);
+                packet.keyframe &&
+                (packet.isIdr || idrWaitElapsed || isTargetCra);
               if (elapsed > MoviPlayer.KEYFRAME_SEEK_TIMEOUT) {
                 Logger.warn(
                   TAG,
@@ -2759,7 +2941,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         this.emit(
           "error",
           isSourceError
-            ? (e instanceof Error ? e : new Error(errorMessage))
+            ? e instanceof Error
+              ? e
+              : new Error(errorMessage)
             : new Error("Playback error: corrupt data stream"),
         );
         return; // Exit process loop
@@ -2859,7 +3043,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // start reading the video body we're skipping).
     if (this.nativeAudioOnlyPlayback() && this.nativeAudioEl) {
       const t = Math.max(0, Math.min(seconds, this.getDuration() || seconds));
-      try { this.nativeAudioEl.currentTime = t; } catch {}
+      try {
+        this.nativeAudioEl.currentTime = t;
+      } catch {}
       this.clock.seek(t + this.startTime);
       this.seekKeyframeOffset = 0;
       this.eofReached = false;
@@ -2885,7 +3071,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     }
 
     const currentState = this.stateManager.getState();
-    Logger.info(TAG, `seek(${seconds.toFixed(2)}): state=${currentState}, waitingForVideoSync=${this.waitingForVideoSync}, demuxInFlight=${this.demuxInFlight}, seekSessionId=${this.seekSessionId}`);
+    Logger.info(
+      TAG,
+      `seek(${seconds.toFixed(2)}): state=${currentState}, waitingForVideoSync=${this.waitingForVideoSync}, demuxInFlight=${this.demuxInFlight}, seekSessionId=${this.seekSessionId}`,
+    );
 
     // Safety check - though PlayerState now permits it
     if (!this.stateManager.canSeek()) {
@@ -2907,7 +3096,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // state — "ended" isn't "playing", so re-deriving here would wrongly reset
     // it to false and seek completion would land paused instead of replaying).
     if (currentState !== "seeking" && !this.wasPlayingBeforeSeek) {
-      this.wasPlayingBeforeSeek = currentState === "playing" || (currentState === "buffering" && this.wasPlayingBeforeRebuffer);
+      this.wasPlayingBeforeSeek =
+        currentState === "playing" ||
+        (currentState === "buffering" && this.wasPlayingBeforeRebuffer);
     }
 
     // Pause clock so UI time doesn't advance during seek while in loading state
@@ -2965,7 +3156,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       if (this.seekSessionId !== mySessionId) return; // Superceded
 
       // Seek relative to start time (time 0 in UI = startTime in media)
-      Logger.info(TAG, `seek: demuxer.seek(${(seconds + this.startTime).toFixed(2)}) starting...`);
+      Logger.info(
+        TAG,
+        `seek: demuxer.seek(${(seconds + this.startTime).toFixed(2)}) starting...`,
+      );
       await this.demuxer.seek(seconds + this.startTime);
       // Seek native audio element (separate audio source)
       if (this.nativeAudioEl) {
@@ -3014,7 +3208,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       const seekInBufferedRange = this.isSeekTargetBuffered(seconds);
       if (seekInBufferedRange) {
         this.justSeeked = false;
-        Logger.info(TAG, "Seek within buffered range — skipping post-seek throttle");
+        Logger.info(
+          TAG,
+          "Seek within buffered range — skipping post-seek throttle",
+        );
       } else {
         this.justSeeked = true;
       }
@@ -3024,7 +3221,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
 
       // Start processing loop to find and decode the target frame/packet.
       // notifySeekCompletion will be called once the first valid frame is received.
-      Logger.info(TAG, `seek: starting processLoop, waitingForVideoSync=${this.waitingForVideoSync}, state=${this.stateManager.getState()}`);
+      Logger.info(
+        TAG,
+        `seek: starting processLoop, waitingForVideoSync=${this.waitingForVideoSync}, state=${this.stateManager.getState()}`,
+      );
       this.processLoop();
 
       // Ensure the video renderer loop is running to actually draw frames as they arrive
@@ -3037,7 +3237,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       const seekTimeoutMs = seekInBufferedRange ? 1500 : 3000;
       const seekTimeout = setTimeout(() => {
         if (this.seekSessionId === mySessionId && this.waitingForVideoSync) {
-          Logger.warn(TAG, `Seek timeout after ${seekTimeoutMs}ms, forcing completion at ${seconds}s`);
+          Logger.warn(
+            TAG,
+            `Seek timeout after ${seekTimeoutMs}ms, forcing completion at ${seconds}s`,
+          );
           this.notifySeekCompletion(seconds + this.startTime, true);
         }
       }, seekTimeoutMs);
@@ -3080,18 +3283,27 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       const bufferStartBytes = this.source.getBufferStart();
       const bufferEndBytes = this.source.getBufferedEnd();
       // Convert seek target to estimated byte offset
-      const seekRatio = Math.min(1, (seekSeconds + this.startTime) / (duration + this.startTime));
+      const seekRatio = Math.min(
+        1,
+        (seekSeconds + this.startTime) / (duration + this.startTime),
+      );
       const seekByteEstimate = seekRatio * this.fileSize;
       // Check if estimated byte position is within buffered window (with margin for keyframe before)
       const margin = this.fileSize * 0.02; // 2% margin for keyframe before target
-      return seekByteEstimate >= bufferStartBytes - margin && seekByteEstimate <= bufferEndBytes;
+      return (
+        seekByteEstimate >= bufferStartBytes - margin &&
+        seekByteEstimate <= bufferEndBytes
+      );
     }
 
     // For other sources with getBufferedEnd
     if ("getBufferedEnd" in this.source) {
       const bufferEndBytes = (this.source as any).getBufferedEnd();
       if (bufferEndBytes > 0) {
-        const seekRatio = Math.min(1, (seekSeconds + this.startTime) / (duration + this.startTime));
+        const seekRatio = Math.min(
+          1,
+          (seekSeconds + this.startTime) / (duration + this.startTime),
+        );
         const seekByteEstimate = seekRatio * this.fileSize;
         return seekByteEstimate <= bufferEndBytes;
       }
@@ -3121,7 +3333,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // (DASH-IF tiled thumbnails / HLS image playlists). Returns null when the
     // manifest has no thumbnail track, so the preview just stays hidden — far
     // cheaper than the FFmpeg path, which can't byte-range-seek a stream.
-    if (this.streamWrapper) return (this.streamWrapper as any).getThumbnailBlob?.(time) ?? null;
+    if (this.streamWrapper)
+      return (this.streamWrapper as any).getThumbnailBlob?.(time) ?? null;
     if (this.previewInitGaveUp) return null; // Init failed repeatedly — stop retrying (and re-loading WASM)
     if (this.isPreviewGenerating) return null; // Busy
     // Audio-only sources have no video track to thumbnail. Bail early
@@ -3148,7 +3361,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         if (!this.thumbnailBindings) {
           if (++this.previewInitAttempts > 3) {
             this.previewInitGaveUp = true;
-            Logger.warn(TAG, "Thumbnail pipeline init failed repeatedly — disabling previews.");
+            Logger.warn(
+              TAG,
+              "Thumbnail pipeline init failed repeatedly — disabling previews.",
+            );
             return null;
           }
           Logger.debug(TAG, "Initializing thumbnail pipeline (retry)...");
@@ -3559,7 +3775,12 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
    */
   async generateTimeline(
     count: number = 8,
-    onProgress?: (index: number, total: number, blob: Blob, time: number) => void
+    onProgress?: (
+      index: number,
+      total: number,
+      blob: Blob,
+      time: number,
+    ) => void,
   ): Promise<Array<{ time: number; blob: Blob }>> {
     const duration = this.mediaInfo?.duration ?? 0;
     if (duration <= 0) return [];
@@ -3599,9 +3820,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // makes thumbnail reads free once the block is in the main source's
     // block cache — no extra network at all for near-playhead previews.
     const sourceConfig = this.config.source;
-    const isEncrypted = sourceConfig
-      && typeof sourceConfig !== "string"
-      && (sourceConfig as any).type === "encrypted";
+    const isEncrypted =
+      sourceConfig &&
+      typeof sourceConfig !== "string" &&
+      (sourceConfig as any).type === "encrypted";
     // Custom user-supplied adapter — we can't safely spin up a second reader
     // (we don't know the underlying protocol), so reuse the main source.
     // The user's read() must tolerate interleaved offsets in this case.
@@ -3620,7 +3842,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
           ? (this.source as any)
           : null;
       if (typeof sourceConfig === "string") {
-        this.thumbnailSource = new ThumbnailHttpSource(sourceConfig, {}, borrowSource);
+        this.thumbnailSource = new ThumbnailHttpSource(
+          sourceConfig,
+          {},
+          borrowSource,
+        );
       } else if (sourceConfig && "url" in sourceConfig && sourceConfig.url) {
         this.thumbnailSource = new ThumbnailHttpSource(
           sourceConfig.url,
@@ -3643,9 +3869,12 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         this.fileSize > 0 &&
         this.thumbnailSource &&
         "seedSize" in this.thumbnailSource &&
-        typeof (this.thumbnailSource as { seedSize?: unknown }).seedSize === "function"
+        typeof (this.thumbnailSource as { seedSize?: unknown }).seedSize ===
+          "function"
       ) {
-        (this.thumbnailSource as { seedSize: (n: number) => void }).seedSize(this.fileSize);
+        (this.thumbnailSource as { seedSize: (n: number) => void }).seedSize(
+          this.fileSize,
+        );
       }
     }
 
@@ -3792,6 +4021,12 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
    * Select subtitle track
    */
   async selectSubtitleTrack(trackId: number | null): Promise<boolean> {
+    this.cancelSubtitleLoad();
+    this.stopExternalSubtitles();
+    this._activeExternalSubtitleId = "";
+    this._externalSubCues = [];
+    if (trackId === null)
+      this.emit("subtitleLoadState", { id: null, state: "off" });
     Logger.info(TAG, `selectSubtitleTrack called: trackId=${trackId}`);
     const result = this.trackManager.selectSubtitleTrack(trackId);
     Logger.debug(TAG, `TrackManager.selectSubtitleTrack returned: ${result}`);
@@ -3894,7 +4129,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
           // before the track was selected, or persisted via attribute),
           // prefetch the full cue list now so the renderer has
           // out-of-order cues available immediately.
-          if (this.videoRenderer && this.videoRenderer.getSubtitleDelay() !== 0) {
+          if (
+            this.videoRenderer &&
+            this.videoRenderer.getSubtitleDelay() !== 0
+          ) {
             void this.prefetchActiveSubtitleStream();
           }
         } else {
@@ -4143,7 +4381,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       return this.externalChapterMarkers.map((ch, i, arr) => ({
         title: ch.title,
         start: ch.start,
-        end: ch.end ?? (i < arr.length - 1 ? arr[i + 1].start : this.getDuration()),
+        end:
+          ch.end ??
+          (i < arr.length - 1 ? arr[i + 1].start : this.getDuration()),
       }));
     }
     return this.mediaInfo?.chapters ?? [];
@@ -4210,10 +4450,7 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       this.videoRenderer.setSubtitleControlsPadding(padding);
       return;
     }
-    if (
-      this.presentationMode === "native" &&
-      this.subtitleOverlayElement
-    ) {
+    if (this.presentationMode === "native" && this.subtitleOverlayElement) {
       // The overlay's default offset is its CSS `bottom`. When the controls
       // are up we position with padding from the bottom edge and zero the
       // `bottom` offset, so the two don't stack (previously the lift was added
@@ -4298,7 +4535,12 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     stereoSbs = false,
     stereographic = false,
   ): void {
-    this.videoRenderer?.setVRProjection(half, fisheye, stereoSbs, stereographic);
+    this.videoRenderer?.setVRProjection(
+      half,
+      fisheye,
+      stereoSbs,
+      stereographic,
+    );
   }
 
   /** Pan the 360° camera by a pointer drag (CSS px) over a viewport of
@@ -4443,7 +4685,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     this.nativeAudioEl.preload = "auto";
     // HTMLMediaElement.volume caps at [0,1]; getVolume() can be up to 2 (boost),
     // which the AudioContext gain handles — the native element just clamps.
-    this.nativeAudioEl.volume = this.muted ? 0 : Math.min(1, this.audioRenderer.getVolume());
+    this.nativeAudioEl.volume = this.muted
+      ? 0
+      : Math.min(1, this.audioRenderer.getVolume());
     this.nativeAudioEl.muted = this.muted;
     this.disableAudio = true;
 
@@ -4456,13 +4700,14 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     const self = this;
     const isAudioReady = () => !audioEl.paused && audioEl.readyState >= 3;
     this.clock.setAudioProvider({
-      getAudioClock: () => isAudioReady() ? audioEl.currentTime + self.startTime : -1,
+      getAudioClock: () =>
+        isAudioReady() ? audioEl.currentTime + self.startTime : -1,
       hasHealthyBuffer: isAudioReady,
       isAudioPlaying: () => !audioEl.paused,
     });
     if (this.videoRenderer) {
       this.videoRenderer.setAudioTimeProvider(
-        () => isAudioReady() ? audioEl.currentTime + self.startTime : -1,
+        () => (isAudioReady() ? audioEl.currentTime + self.startTime : -1),
         isAudioReady,
       );
     }
@@ -4503,7 +4748,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         .then((blob) => {
           // A newer setup (track switch / new source) may have superseded this
           // fetch while it was in flight — bail so we don't clobber it.
-          if (this.nativeAudioEl !== audioEl || this._nativeAudioLogicalUrl !== url) {
+          if (
+            this.nativeAudioEl !== audioEl ||
+            this._nativeAudioLogicalUrl !== url
+          ) {
             return;
           }
           this._nativeAudioObjectUrl = URL.createObjectURL(blob);
@@ -4511,7 +4759,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
           restorePlayback();
         })
         .catch((e) => {
-          Logger.error(TAG, `Separate audio with custom headers failed to load: ${url}`, e);
+          Logger.error(
+            TAG,
+            `Separate audio with custom headers failed to load: ${url}`,
+            e,
+          );
         });
     } else {
       this.revokeNativeAudioObjectUrl();
@@ -4560,7 +4812,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
    */
   adoptNativeAudio(el: HTMLAudioElement): void {
     if (this.nativeAudioEl && this.nativeAudioEl !== el) {
-      try { this.nativeAudioEl.pause(); } catch {}
+      try {
+        this.nativeAudioEl.pause();
+      } catch {}
     }
     this.nativeAudioEl = el;
     // Reclaim the blob: URL ownership stashed by releaseNativeAudio, so the
@@ -4604,7 +4858,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
 
     this._activeAudioLang = lang;
     this.setupNativeAudio(track.url);
-    Logger.info(TAG, `Audio switched to external: ${track.label} (${track.lang})`);
+    Logger.info(
+      TAG,
+      `Audio switched to external: ${track.label} (${track.lang})`,
+    );
     this.emit("audioTrackChange" as any, { lang, label: track.label });
     return true;
   }
@@ -4733,7 +4990,12 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
    * Pass null to disable.
    */
   async selectExternalSubtitle(id: string | null): Promise<boolean> {
+    this.cancelSubtitleLoad();
+    const generation = this._subtitleLoadGeneration;
     this.stopExternalSubtitles();
+    this._externalSubCues = [];
+    this._activeExternalSubtitleId = "";
+    this.videoRenderer?.clearSubtitles();
 
     if (!id) {
       this._activeExternalSubtitleId = "";
@@ -4742,6 +5004,7 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       } else if (this.videoRenderer) {
         this.videoRenderer.clearSubtitles();
       }
+      this.emit("subtitleLoadState", { id: null, state: "off" });
       this.emit("subtitleTrackChange" as any, { lang: null, label: null });
       return true;
     }
@@ -4750,9 +5013,14 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       (t) => getExternalSubtitleId(t) === id,
     );
     if (!track) {
+      this.emit("subtitleLoadState", { id, state: "failed" });
       Logger.warn(TAG, `Subtitle track not found for id: ${id}`);
       return false;
     }
+
+    const controller = new AbortController();
+    this._subtitleLoadController = controller;
+    this.emit("subtitleLoadState", { id, state: "loading" });
 
     if (this.presentationMode === "native" && !this.videoRenderer) {
       // Clear any muxed selection BEFORE re-asserting the external sidecar.
@@ -4765,8 +5033,26 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         this.trackManager.selectSubtitleTrack(null);
       }
       const ok = this.setNativeExternalTextTracks(id);
-      if (!ok) return false;
+      const video = this.streamWrapper?.getVideoElement();
+      const element = video?.querySelector<HTMLTrackElement>(
+        `track[data-subtitle-id="${CSS.escape(id)}"]`,
+      );
+      if (!element) {
+        this.emit("subtitleLoadState", { id, state: "failed" });
+        return false;
+      }
+      if (!ok) element.track.mode = "hidden";
+      const ready = await waitForNativeSubtitleTrack(
+        element,
+        controller.signal,
+      );
+      if (generation !== this._subtitleLoadGeneration) return false;
+      if (!ready) {
+        this.emit("subtitleLoadState", { id, state: "failed" });
+        return false;
+      }
       this._activeExternalSubtitleId = id;
+      this.emit("subtitleLoadState", { id, state: "ready" });
       this.emit("subtitleTrackChange" as any, {
         lang: track.lang,
         label: track.label,
@@ -4776,31 +5062,64 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     }
 
     try {
-      const res = await fetch(track.url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const text = await res.text();
+      const timer = setTimeout(() => controller.abort(), 12_000);
+      let text: string;
+      try {
+        const res = await fetch(track.url, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.body) throw new Error("Empty subtitle response");
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let size = 0;
+        text = "";
+        try {
+          while (true) {
+            const result = await reader.read();
+            if (result.done) break;
+            size += result.value.byteLength;
+            if (size > 5 * 1024 * 1024)
+              throw new Error("Subtitle exceeds size limit");
+            text += decoder.decode(result.value, { stream: true });
+          }
+          text += decoder.decode();
+        } finally {
+          await reader.cancel().catch(() => {});
+          reader.releaseLock();
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+      if (generation !== this._subtitleLoadGeneration) return false;
 
       const fmt = track.format || (track.url.includes(".srt") ? "srt" : "vtt");
 
       this.videoRenderer?.setSubtitleFormat(fmt);
 
-      this._externalSubCues = fmt === "srt"
-        ? this.parseSRT(text)
-        : this.parseVTT(text);
+      this._externalSubCues =
+        fmt === "srt" ? this.parseSRT(text) : this.parseVTT(text);
 
+      if (this._externalSubCues.length === 0)
+        throw new Error("No usable subtitle cues");
       this._activeExternalSubtitleId = id;
+      this.emit("subtitleLoadState", { id, state: "ready" });
 
-      this.selectSubtitleTrack(null);
+      this.trackManager.selectSubtitleTrack(null);
+      this.subtitleDecoder?.close();
 
       this.startExternalSubtitles();
 
-      Logger.info(TAG, `Subtitle loaded: ${track.label} (${this._externalSubCues.length} cues)`);
+      Logger.info(
+        TAG,
+        `Subtitle loaded: ${track.label} (${this._externalSubCues.length} cues)`,
+      );
       this.emit("subtitleTrackChange" as any, {
         lang: track.lang,
         label: track.label,
       });
       return true;
     } catch (e) {
+      if (generation !== this._subtitleLoadGeneration) return false;
+      this.emit("subtitleLoadState", { id, state: "failed" });
       Logger.error(TAG, `Failed to load subtitle: ${track.url}`, e);
       return false;
     }
@@ -4828,19 +5147,22 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
   /** Parse VTT text into SubtitleCue[] */
   private parseVTT(text: string): SubtitleCue[] {
     const cues: SubtitleCue[] = [];
-    const blocks = text.split(/\n\n+/);
+    const blocks = text.replace(/\r\n?/g, "\n").split(/\n\n+/);
     for (const block of blocks) {
       const lines = block.trim().split("\n");
       for (let i = 0; i < lines.length; i++) {
-        const match = lines[i].match(
-          /(\d{2}):(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[.,](\d{3})/
-        );
-        if (match) {
-          const start = +match[1] * 3600 + +match[2] * 60 + +match[3] + +match[4] / 1000;
-          const end = +match[5] * 3600 + +match[6] * 60 + +match[7] + +match[8] / 1000;
-          const cueText = lines.slice(i + 1).join("\n").trim();
-          if (cueText) cues.push({ start, end, text: cueText });
-          break;
+        const timing = lines[i].split(/\s*-->\s*/);
+        if (timing.length === 2) {
+          const start = parseVttTimestamp(timing[0].trim());
+          const end = parseVttTimestamp(timing[1].trim().split(/\s+/)[0] ?? "");
+          const cueText = lines
+            .slice(i + 1)
+            .join("\n")
+            .trim();
+          if (start != null && end != null && cueText && end > start) {
+            cues.push({ start, end, text: cueText });
+          }
+          if (start != null) break;
         }
       }
     }
@@ -4856,26 +5178,35 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
   /** Start rendering external subtitle cues based on playback time */
   private startExternalSubtitles(): void {
     this.stopExternalSubtitles();
-    let lastIdx = -1;
+    let lastKey = "";
     this._externalSubTimer = window.setInterval(() => {
       if (!this.videoRenderer) return;
-      const time = this.clock.getTime();
-      // Find active cue
-      const idx = this._externalSubCues.findIndex(
-        (c) => time >= c.start && time <= c.end
+      const time = this.clock.getTime() - this.getSubtitleDelay();
+      const active = this._externalSubCues.filter(
+        (cue) => time >= cue.start && time < cue.end,
       );
-      if (idx !== lastIdx) {
-        lastIdx = idx;
-        if (idx >= 0) {
-          this.videoRenderer.setSubtitleCues([this._externalSubCues[idx]]);
-        } else {
-          this.videoRenderer.setSubtitleCues([]);
-        }
+      const key = active
+        .map((cue) => `${cue.start}|${cue.end}|${cue.text}`)
+        .join("\n");
+      if (key !== lastKey) {
+        lastKey = key;
+        this.videoRenderer.setSubtitleCues(
+          active.length
+            ? [
+                {
+                  start: Math.min(...active.map((cue) => cue.start)),
+                  end: Math.max(...active.map((cue) => cue.end)),
+                  text: active.map((cue) => cue.text).join("\n"),
+                },
+              ]
+            : [],
+        );
       }
     }, 100); // 10Hz check — enough for subtitle timing
   }
 
   setExternalSubtitleTracks(tracks: SubtitleSourceEntry[]): void {
+    this.cancelSubtitleLoad();
     this.stopExternalSubtitles();
     const previousId = this._activeExternalSubtitleId;
     this._subtitleTracks = tracks.map((track, index) => ({
@@ -4902,10 +5233,19 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         ...track,
         id: track.id ?? track.url ?? `external-sub-${index}`,
       }));
-      Logger.info(TAG, `External subtitles: ${this._subtitleTracks.length} tracks`);
+      Logger.info(
+        TAG,
+        `External subtitles: ${this._subtitleTracks.length} tracks`,
+      );
       return;
     }
     this._subtitleTracks = [];
+  }
+
+  private cancelSubtitleLoad(): void {
+    this._subtitleLoadGeneration += 1;
+    this._subtitleLoadController?.abort();
+    this._subtitleLoadController = null;
   }
 
   private stopExternalSubtitles(): void {
@@ -4934,10 +5274,7 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     }
 
     if (nativeExternalTextTrackExists(video, id)) {
-      applyNativeExternalTextTrackSelection(
-        video.textTracks,
-        selected.label,
-      );
+      applyNativeExternalTextTrackSelection(video.textTracks, selected.label);
       return true;
     }
 
@@ -4994,10 +5331,13 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
    * Resolves to an empty array when no subtitle is active, the active
    * track is bitmap-only (PGS), or scanning fails.
    */
-  async getAllSubtitleCues(): Promise<{ start: number; end: number; text: string }[]> {
+  async getAllSubtitleCues(): Promise<
+    { start: number; end: number; text: string }[]
+  > {
     const subtitleTrack = this.trackManager.getActiveSubtitleTrack();
     if (!subtitleTrack) return [];
-    if (subtitleTrack.subtitleType && subtitleTrack.subtitleType !== "text") return [];
+    if (subtitleTrack.subtitleType && subtitleTrack.subtitleType !== "text")
+      return [];
     if (this.prefetchedSubtitleStream !== subtitleTrack.id) {
       await this.prefetchActiveSubtitleStream();
     }
@@ -5027,7 +5367,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // Only support text subtitles — bitmap (PGS/dvd_subtitle) decoding
     // returns image data, which the prefetch text path can't carry across
     // and which the user-shift UI doesn't apply to anyway.
-    if (subtitleTrack.subtitleType && subtitleTrack.subtitleType !== "text") return;
+    if (subtitleTrack.subtitleType && subtitleTrack.subtitleType !== "text")
+      return;
 
     this.prefetchInFlight = true;
     const resumeTime = this.clock.getTime();
@@ -5063,7 +5404,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     }
 
     try {
-      Logger.info(TAG, `Prefetching subtitle cues for stream ${subtitleTrack.id}...`);
+      Logger.info(
+        TAG,
+        `Prefetching subtitle cues for stream ${subtitleTrack.id}...`,
+      );
       const cues = await bindings.prefetchSubtitleCues(subtitleTrack.id);
       if (cues && cues.length > 0) {
         // Seed the renderer's cache with every cue at once. The renderer
@@ -5072,9 +5416,15 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         // from cache" mode — the existing display path just works.
         this.videoRenderer.setSubtitleCues(cues);
         this.prefetchedSubtitleStream = subtitleTrack.id;
-        Logger.info(TAG, `Prefetched ${cues.length} subtitle cues for stream ${subtitleTrack.id}`);
+        Logger.info(
+          TAG,
+          `Prefetched ${cues.length} subtitle cues for stream ${subtitleTrack.id}`,
+        );
       } else {
-        Logger.warn(TAG, `Subtitle prefetch returned no cues for stream ${subtitleTrack.id}`);
+        Logger.warn(
+          TAG,
+          `Subtitle prefetch returned no cues for stream ${subtitleTrack.id}`,
+        );
       }
 
       // The C-side scan leaves the demuxer at EOF. Re-seek back to where
@@ -5171,9 +5521,15 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       this.nativeAudioEl.muted = muted;
       if (!muted && this._nativeAudioAutoplayBlocked) {
         this._nativeAudioAutoplayBlocked = false;
-        if (this.nativeAudioEl.paused && this.stateManager.getState() === "playing") {
+        if (
+          this.nativeAudioEl.paused &&
+          this.stateManager.getState() === "playing"
+        ) {
           try {
-            this.nativeAudioEl.currentTime = Math.max(0, this.clock.getTime() - this.startTime);
+            this.nativeAudioEl.currentTime = Math.max(
+              0,
+              this.clock.getTime() - this.startTime,
+            );
           } catch {}
           this.nativeAudioEl.play().catch(() => {});
         }
@@ -5229,8 +5585,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     }
 
     const mediaInfo = this.mediaInfo;
-    const videoTrack = this.trackManager.getActiveVideoTrack() as VideoTrack | null;
-    const audioTrack = this.trackManager.getActiveAudioTrack() as AudioTrack | null;
+    const videoTrack =
+      this.trackManager.getActiveVideoTrack() as VideoTrack | null;
+    const audioTrack =
+      this.trackManager.getActiveAudioTrack() as AudioTrack | null;
     const videoDecoderStats = this.videoDecoder.getStats();
     const audioDecoderStats = this.audioDecoder.getStats();
     const rendererStats = this.videoRenderer?.getStats();
@@ -5248,16 +5606,35 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       // would otherwise misreport as "2K" purely because its pixel
       // height is < 2160.
       const h = videoTrack.height;
-      const eff = Math.max(h, Math.round(videoTrack.width * 9 / 16));
-      stats["Quality"] = eff >= 8640 ? "16K" : eff >= 4320 ? "8K" : eff >= 2160 ? "4K" : eff >= 1440 ? "2K" : eff >= 1080 ? "1080p" : eff >= 720 ? "720p" : eff >= 480 ? "480p" : "SD";
+      const eff = Math.max(h, Math.round((videoTrack.width * 9) / 16));
+      stats["Quality"] =
+        eff >= 8640
+          ? "16K"
+          : eff >= 4320
+            ? "8K"
+            : eff >= 2160
+              ? "4K"
+              : eff >= 1440
+                ? "2K"
+                : eff >= 1080
+                  ? "1080p"
+                  : eff >= 720
+                    ? "720p"
+                    : eff >= 480
+                      ? "480p"
+                      : "SD";
       stats["Frame Rate"] = `${videoTrack.frameRate} fps`;
       stats["Video Bitrate"] = videoTrack.bitRate
         ? `${(videoTrack.bitRate / 1000).toFixed(0)} kbps`
         : "N/A";
-      if (videoTrack.pixelFormat) stats["Pixel Format"] = videoTrack.pixelFormat;
+      if (videoTrack.pixelFormat)
+        stats["Pixel Format"] = videoTrack.pixelFormat;
       stats["Color Space"] = videoTrack.colorSpace ?? "N/A";
       if (videoTrack.colorRange) stats["Color Range"] = videoTrack.colorRange;
-      if (videoTrack.colorPrimaries && videoTrack.colorPrimaries !== "unknown") {
+      if (
+        videoTrack.colorPrimaries &&
+        videoTrack.colorPrimaries !== "unknown"
+      ) {
         stats["Color Primaries"] = videoTrack.colorPrimaries;
       }
       if (videoTrack.colorTransfer && videoTrack.colorTransfer !== "unknown") {
@@ -5275,11 +5652,16 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         stats["Language"] = audioTrack.language.toUpperCase();
       }
       stats["Sample Rate"] = `${audioTrack.sampleRate} Hz`;
-      stats["Channels"] = audioTrack.channels === 1 ? "Mono" :
-                          audioTrack.channels === 2 ? "Stereo" :
-                          audioTrack.channels === 6 ? "5.1 Surround" :
-                          audioTrack.channels === 8 ? "7.1 Surround" :
-                          `${audioTrack.channels}ch`;
+      stats["Channels"] =
+        audioTrack.channels === 1
+          ? "Mono"
+          : audioTrack.channels === 2
+            ? "Stereo"
+            : audioTrack.channels === 6
+              ? "5.1 Surround"
+              : audioTrack.channels === 8
+                ? "7.1 Surround"
+                : `${audioTrack.channels}ch`;
       stats["Audio Bitrate"] = audioTrack.bitRate
         ? `${(audioTrack.bitRate / 1000).toFixed(0)} kbps`
         : "N/A";
@@ -5289,7 +5671,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // Subtitle info
     const subtitleTrack = this.trackManager.getActiveSubtitleTrack();
     if (subtitleTrack) {
-      stats["Subtitle"] = `${subtitleTrack.codec ?? "text"}${subtitleTrack.language ? ` (${subtitleTrack.language.toUpperCase()})` : ""}`;
+      stats["Subtitle"] =
+        `${subtitleTrack.codec ?? "text"}${subtitleTrack.language ? ` (${subtitleTrack.language.toUpperCase()})` : ""}`;
     }
 
     // Container
@@ -5303,7 +5686,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // Playback
     stats["Playback State"] = this.stateManager.getState();
     stats["Playback Rate"] = `${this.clock.getPlaybackRate()}x`;
-    stats["A/V Sync"] = this.clock.isSyncedToAudio() ? "Audio Master" : "Wall Clock";
+    stats["A/V Sync"] = this.clock.isSyncedToAudio()
+      ? "Audio Master"
+      : "Wall Clock";
     stats["Stable Volume"] = this.audioRenderer.getStableAudio() ? "On" : "Off";
 
     // Buffers
@@ -5317,38 +5702,44 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     const mem = (performance as any).memory;
     if (mem) {
       stats["Memory Used"] = `${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB`;
-      stats["Memory Limit"] = `${(mem.jsHeapSizeLimit / 1048576).toFixed(0)} MB`;
+      stats["Memory Limit"] =
+        `${(mem.jsHeapSizeLimit / 1048576).toFixed(0)} MB`;
     }
 
     // File
     if (this.fileSize > 0) {
-      stats["File Size"] = this.fileSize > 1048576
-        ? `${(this.fileSize / 1048576).toFixed(1)} MB`
-        : `${(this.fileSize / 1024).toFixed(1)} KB`;
+      stats["File Size"] =
+        this.fileSize > 1048576
+          ? `${(this.fileSize / 1048576).toFixed(1)} MB`
+          : `${(this.fileSize / 1024).toFixed(1)} KB`;
     }
 
     // Network (HttpSource) or Disk (FileSource) stats
     if (this.source instanceof HttpSource) {
       const net = this.source.getNetworkStats();
-      stats["Downloaded"] = net.totalBytes > 1048576
-        ? `${(net.totalBytes / 1048576).toFixed(1)} MB`
-        : `${(net.totalBytes / 1024).toFixed(1)} KB`;
-      stats["Network Speed"] = net.currentSpeed > 0
-        ? net.currentSpeed > 1048576
-          ? `${(net.currentSpeed / 1048576).toFixed(1)} MB/s`
-          : `${(net.currentSpeed / 1024).toFixed(0)} KB/s`
-        : "—";
+      stats["Downloaded"] =
+        net.totalBytes > 1048576
+          ? `${(net.totalBytes / 1048576).toFixed(1)} MB`
+          : `${(net.totalBytes / 1024).toFixed(1)} KB`;
+      stats["Network Speed"] =
+        net.currentSpeed > 0
+          ? net.currentSpeed > 1048576
+            ? `${(net.currentSpeed / 1048576).toFixed(1)} MB/s`
+            : `${(net.currentSpeed / 1024).toFixed(0)} KB/s`
+          : "—";
       stats["Connection Time"] = `${net.elapsed.toFixed(1)}s`;
     } else if (this.source instanceof FileSource) {
       const disk = this.source.getDiskStats();
-      stats["Disk Read"] = disk.totalBytes > 1048576
-        ? `${(disk.totalBytes / 1048576).toFixed(1)} MB`
-        : `${(disk.totalBytes / 1024).toFixed(1)} KB`;
-      stats["Read Speed"] = disk.currentSpeed > 0
-        ? disk.currentSpeed > 1048576
-          ? `${(disk.currentSpeed / 1048576).toFixed(1)} MB/s`
-          : `${(disk.currentSpeed / 1024).toFixed(0)} KB/s`
-        : "—";
+      stats["Disk Read"] =
+        disk.totalBytes > 1048576
+          ? `${(disk.totalBytes / 1048576).toFixed(1)} MB`
+          : `${(disk.totalBytes / 1024).toFixed(1)} KB`;
+      stats["Read Speed"] =
+        disk.currentSpeed > 0
+          ? disk.currentSpeed > 1048576
+            ? `${(disk.currentSpeed / 1048576).toFixed(1)} MB/s`
+            : `${(disk.currentSpeed / 1024).toFixed(0)} KB/s`
+          : "—";
     }
 
     return stats;
@@ -5465,7 +5856,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
             this.processLoop();
           }
         })
-        .catch((e) => Logger.warn(TAG, "Audio-only → video resync seek failed", e));
+        .catch((e) =>
+          Logger.warn(TAG, "Audio-only → video resync seek failed", e),
+        );
     }
   }
 
@@ -5499,7 +5892,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // The Screen Wake Lock API rejects (NotAllowedError) unless the page is
     // visible — don't even attempt while hidden. It's the wrong moment, not a
     // fault; handleVisibilityChange re-requests once the tab is shown.
-    if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState !== "visible"
+    ) {
       Logger.debug(TAG, "WakeLock skipped — page not visible");
       return;
     }
@@ -5554,7 +5950,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     if (this.wakeLock) return; // already held
     const st = this.stateManager.getState();
     if (st !== "playing" && st !== "buffering") return; // not actively playing
-    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState !== "visible"
+    )
+      return;
     this.requestWakeLock();
   }
 
@@ -5565,7 +5965,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     const state = this.stateManager.getState();
     if (state === "buffering" || state === "playing") {
       const currentTime = this.getCurrentTime();
-      Logger.info(TAG, `Network online — re-seeking to ${currentTime.toFixed(2)}s for clean recovery`);
+      Logger.info(
+        TAG,
+        `Network online — re-seeking to ${currentTime.toFixed(2)}s for clean recovery`,
+      );
       this.seek(currentTime).catch((err) => {
         Logger.error(TAG, "Network recovery seek failed", err);
       });
@@ -5579,7 +5982,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
   public isPiPActive: boolean = false;
 
   private handleVisibilityChange = async (): Promise<void> => {
-    const isPlaying = this.stateManager.getState() === "playing" || this.stateManager.getState() === "buffering";
+    const isPlaying =
+      this.stateManager.getState() === "playing" ||
+      this.stateManager.getState() === "buffering";
 
     if (document.visibilityState === "hidden" && isPlaying) {
       // On phones/tablets, skip background-playback gymnastics entirely. The OS
@@ -5589,7 +5994,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       // UA check (not pointer:coarse) so Windows touch laptops aren't misclassified.
       const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
       const uaData = (navigator as any)?.userAgentData;
-      const isMobile = uaData?.mobile === true ||
+      const isMobile =
+        uaData?.mobile === true ||
         /Android|iPhone|iPod|Mobile|Opera Mini|IEMobile|BlackBerry/i.test(ua) ||
         // iPad on iOS 13+ reports as Mac — disambiguate via touch points
         (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1);
@@ -5606,7 +6012,8 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       // video decode is skipped AND there's no audio to drive — running the loop
       // would just race the demuxer to EOF (no backpressure → eofReached=true →
       // foreground recovery returns early → video stuck on resume).
-      const hasAudio = !!this.trackManager.getActiveAudioTrack() && !this.disableAudio;
+      const hasAudio =
+        !!this.trackManager.getActiveAudioTrack() && !this.disableAudio;
       if (hasAudio || this.isPiPActive) {
         this.startBackgroundTimer();
       }
@@ -5638,11 +6045,22 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
         // expired). If resume doesn't actually move us back to "running",
         // there's no point pretending playback is live: pause cleanly so the
         // UI shows the play button and the user can tap to resume.
-        const audioCtx = (this.audioRenderer as any)?.audioContext as AudioContext | undefined;
+        const audioCtx = (this.audioRenderer as any)?.audioContext as
+          | AudioContext
+          | undefined;
         if (audioCtx) {
-          try { await audioCtx.resume(); } catch {}
-          if (audioCtx.state === "suspended" && !this.muted && !this.disableAudio) {
-            Logger.warn(TAG, "AudioContext stuck suspended after foreground — pausing for user tap");
+          try {
+            await audioCtx.resume();
+          } catch {}
+          if (
+            audioCtx.state === "suspended" &&
+            !this.muted &&
+            !this.disableAudio
+          ) {
+            Logger.warn(
+              TAG,
+              "AudioContext stuck suspended after foreground — pausing for user tap",
+            );
             this.pause();
             return;
           }
@@ -5667,14 +6085,18 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
             : -1;
           const audioClock = this.audioRenderer.getAudioClock();
           const audioBufferEnd = this.audioRenderer.getMaxScheduledMediaTime();
-          const audioTime = nativeAudioTime >= 0
-            ? nativeAudioTime
-            : audioClock >= 0
-              ? audioClock
-              : audioBufferEnd > 0
-                ? audioBufferEnd
-                : this.clock.getTime();
-          Logger.debug(TAG, `Foreground recovery: video-only seek to ${audioTime.toFixed(2)}s`);
+          const audioTime =
+            nativeAudioTime >= 0
+              ? nativeAudioTime
+              : audioClock >= 0
+                ? audioClock
+                : audioBufferEnd > 0
+                  ? audioBufferEnd
+                  : this.clock.getTime();
+          Logger.debug(
+            TAG,
+            `Foreground recovery: video-only seek to ${audioTime.toFixed(2)}s`,
+          );
 
           // Cancel any in-flight processLoop to avoid demux conflicts during seek
           if (this.animationFrameId !== null) {
@@ -5716,7 +6138,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
 
             // Skip pre-target packets: use audio buffer end (not clock time) so
             // already-scheduled audio isn't re-decoded — prevents fast-forward sound.
-            this.seekTargetTime = Math.max(audioTime + this.startTime, audioBufferEnd);
+            this.seekTargetTime = Math.max(
+              audioTime + this.startTime,
+              audioBufferEnd,
+            );
             this.seekingToKeyframe = true;
             this.seekingToKeyframeStartTime = performance.now();
             this.seekCraSeen = 0;
@@ -5753,7 +6178,9 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
 
     try {
       // Create inline Worker — not throttled in background tabs
-      const blob = new Blob([`
+      const blob = new Blob(
+        [
+          `
         let id = null;
         self.onmessage = (e) => {
           if (e.data === 'start') {
@@ -5763,7 +6190,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
             id = null;
           }
         };
-      `], { type: "application/javascript" });
+      `,
+        ],
+        { type: "application/javascript" },
+      );
       this.backgroundWorker = new Worker(URL.createObjectURL(blob));
       this.backgroundWorker.onmessage = () => {
         const state = this.stateManager.getState();
@@ -5874,10 +6304,15 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
     // loop ran until the 3000-packet safety cap (~30s of demux work) — which
     // shows up as a long burst of "Read: served from full-file cache" log
     // spam after pause.
-    const videoTargetMet = !activeVideo || videoFrames >= MoviPlayer.PAUSE_BUFFER_VIDEO_FRAMES;
-    const audioTargetMet = !activeAudio || audioDuration >= MoviPlayer.PAUSE_BUFFER_AUDIO_SECONDS;
+    const videoTargetMet =
+      !activeVideo || videoFrames >= MoviPlayer.PAUSE_BUFFER_VIDEO_FRAMES;
+    const audioTargetMet =
+      !activeAudio || audioDuration >= MoviPlayer.PAUSE_BUFFER_AUDIO_SECONDS;
     if (videoTargetMet && audioTargetMet) {
-      Logger.debug(TAG, `Pause buffer targets met: audio=${audioDuration.toFixed(1)}s, video=${videoFrames} frames`);
+      Logger.debug(
+        TAG,
+        `Pause buffer targets met: audio=${audioDuration.toFixed(1)}s, video=${videoFrames} frames`,
+      );
       this.stopPauseBuffering();
       return;
     }
@@ -5890,7 +6325,11 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       const burstSize = 10;
       for (let i = 0; i < burstSize; i++) {
         if (this.stateManager.getState() !== "paused") break;
-        if (this.pendingPrebufferPackets.length >= MoviPlayer.PAUSE_BUFFER_MAX_PACKETS) break;
+        if (
+          this.pendingPrebufferPackets.length >=
+          MoviPlayer.PAUSE_BUFFER_MAX_PACKETS
+        )
+          break;
 
         // Don't push the demuxer past what HttpSource already holds — the next
         // read would otherwise trigger startStream() at the new offset, which
@@ -6097,7 +6536,10 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
       return 0;
     }
     const MARGIN_BYTES = 96 * 1024 * 1024; // covers a keyframe-before-target gap
-    const safeBytes = Math.min(this.fileSize, this.source.getBufferStart() + MARGIN_BYTES);
+    const safeBytes = Math.min(
+      this.fileSize,
+      this.source.getBufferStart() + MARGIN_BYTES,
+    );
     return Math.min(
       this.mediaInfo.duration,
       (safeBytes / this.fileSize) * this.mediaInfo.duration,
@@ -6237,6 +6679,7 @@ export class MoviPlayer extends EventEmitter<PlayerEventMap> {
    * Destroy player and release resources
    */
   destroy(): void {
+    this.cancelSubtitleLoad();
     Logger.info(TAG, "Destroying player");
 
     // Release WakeLock

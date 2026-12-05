@@ -1,6 +1,6 @@
 "use client";
 
-import { getWatchlistItem } from "@/app/(library)/watchlist/actions";
+import { match } from "ts-pattern";
 import type { EpisodeInfo } from "@/lib/domain/episodes";
 import type { WatchlistItem, WatchlistStatus } from "@/lib/domain/watchlist";
 import { MalListControls } from "@/components/media/mal-list-controls";
@@ -8,6 +8,12 @@ import { resolveWatchlistDetailHref } from "@/lib/watchlist/watchlist-detail-hre
 import type { MalListIndexItem } from "@/lib/mal/list-index-shared";
 import { malListIndexKey } from "@/lib/mal/list-index-shared";
 import { resolveInitialWatchlistStatus } from "@/lib/watchlist/resolve-initial-watchlist-status";
+import {
+  selectWatchlistItem,
+  watchlistQueryOptions,
+} from "@/lib/watchlist/watchlist-queries";
+import { queryKeys } from "@/lib/query-keys";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -100,12 +106,15 @@ interface EpisodeIndicatorProps {
   contentId: number;
   mediaType: "movie" | "tv";
   episodeInfo: EpisodeInfo | null;
+  /** Prefer the unwatched backlog over the "new episodes" count. */
+  showUnwatchedCount?: boolean;
 }
 
 export function EpisodeIndicator({
   contentId: _contentId,
   mediaType,
   episodeInfo,
+  showUnwatchedCount = false,
 }: EpisodeIndicatorProps) {
   const [countdown, setCountdown] = useState<string | null>(
     episodeInfo?.countdown || null,
@@ -130,6 +139,17 @@ export function EpisodeIndicator({
 
   if (mediaType !== "tv" || !episodeInfo) {
     return null;
+  }
+
+  if (showUnwatchedCount && episodeInfo.unwatchedEpisodeCount > 0) {
+    return (
+      <Badge
+        variant="default"
+        className="rounded-md bg-primary text-primary-foreground text-xs font-medium"
+      >
+        {episodeInfo.unwatchedEpisodeCount} unwatched
+      </Badge>
+    );
   }
 
   if (episodeInfo.hasNewEpisodes && episodeInfo.newEpisodeCount > 0) {
@@ -159,9 +179,55 @@ export function EpisodeIndicator({
   return null;
 }
 
+const watchlistCatalogFields = ({
+  pathname,
+  mediaType,
+  contentId,
+  contentCatalog,
+  anilistId,
+  tmdbId,
+}: {
+  pathname: string | null;
+  mediaType?: "movie" | "tv";
+  contentId: number;
+  contentCatalog?: "tmdb" | "anime";
+  anilistId?: number | null;
+  tmdbId?: number | null;
+}): {
+  contentCatalog?: "tmdb" | "anime";
+  anilistId?: number;
+  tmdbId?: number;
+} => {
+  if (mediaType !== "tv") return {};
+
+  const onAnimePage = pathname?.startsWith("/anime/") === true;
+  const onTvPage = pathname?.startsWith("/tvshows/") === true;
+
+  if (contentCatalog === "anime" || onAnimePage) {
+    const resolvedAnilistId = anilistId ?? contentId;
+    return {
+      contentCatalog: "anime",
+      anilistId: resolvedAnilistId,
+      ...(tmdbId && tmdbId !== resolvedAnilistId ? { tmdbId } : {}),
+    };
+  }
+
+  if (contentCatalog === "tmdb" || onTvPage) {
+    return {
+      contentCatalog: "tmdb",
+      tmdbId: tmdbId ?? contentId,
+    };
+  }
+
+  return {};
+};
+
 interface WatchlistButtonProps {
   contentId: number;
   mediaType?: "movie" | "tv";
+  contentCatalog?: "tmdb" | "anime";
+  anilistId?: number | null;
+  tmdbId?: number | null;
   className?: string;
   variant?: "default" | "outline" | "ghost";
   size?: "default" | "sm" | "lg" | "icon";
@@ -172,46 +238,41 @@ interface WatchlistButtonProps {
 export function WatchlistButton({
   contentId,
   mediaType,
+  contentCatalog,
+  anilistId,
+  tmdbId,
   className,
   variant = "outline",
   size = "default",
   children,
   onWatchlistChange,
 }: WatchlistButtonProps) {
-  const [isInWatchlist, setIsInWatchlist] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
   const [isToggling, setIsToggling] = useState(false);
   const isTogglingRef = useRef(false);
   const session = useSession();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const isSignedIn = Boolean(session.data?.user?.id);
 
-  useEffect(() => {
-    if (!mediaType) return;
+  // One shared, cached watchlist query for every button on the page. The hero
+  // previously called a `getWatchlistItem` server action on every mount, so each
+  // hero rotation (every 10s) POSTed a server action to the current route — even
+  // for signed-out visitors.
+  const watchlistQuery = useQuery({
+    ...watchlistQueryOptions(),
+    enabled: isSignedIn && Boolean(mediaType),
+  });
 
-    let cancelled = false;
+  const watchlistItem = mediaType
+    ? selectWatchlistItem(watchlistQuery.data, contentId, mediaType)
+    : null;
+  const isInWatchlist = Boolean(watchlistItem);
+  const isLoading =
+    Boolean(mediaType) && isSignedIn && watchlistQuery.isPending;
 
-    const checkWatchlistStatus = async () => {
-      try {
-        const item = await getWatchlistItem(contentId, mediaType);
-        if (cancelled) return;
-        setIsInWatchlist(!!item);
-      } catch (error) {
-        console.error("Error checking watchlist status:", error);
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      }
-    };
-
-    setIsLoading(true);
-    void checkWatchlistStatus();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [contentId, mediaType]);
+  const invalidateWatchlist = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.watchlist() });
+  };
 
   const handleToggle = async () => {
     if (isLoading || isToggling || isTogglingRef.current) return;
@@ -226,19 +287,18 @@ export function WatchlistButton({
       });
       return;
     }
+    if (!mediaType) return;
 
     isTogglingRef.current = true;
     setIsToggling(true);
     try {
       if (isInWatchlist) {
-        if (!mediaType) return;
-        const item = await getWatchlistItem(contentId, mediaType);
-        if (!item) {
-          setIsInWatchlist(false);
+        if (!watchlistItem) {
+          invalidateWatchlist();
           return;
         }
 
-        const response = await fetch(`/api/watchlist/${item.id}`, {
+        const response = await fetch(`/api/watchlist/${watchlistItem.id}`, {
           method: "DELETE",
         });
 
@@ -246,11 +306,10 @@ export function WatchlistButton({
           throw new Error("Failed to remove from watchlist");
         }
 
-        setIsInWatchlist(false);
         toast.success("Removed from watchlist");
         onWatchlistChange?.();
+        invalidateWatchlist();
       } else {
-        if (!mediaType) return;
         const resolved = resolveInitialWatchlistStatus({
           contentId,
           mediaType,
@@ -265,6 +324,14 @@ export function WatchlistButton({
             contentId,
             mediaType,
             status: resolved.status,
+            ...watchlistCatalogFields({
+              pathname,
+              mediaType,
+              contentId,
+              contentCatalog,
+              anilistId,
+              tmdbId,
+            }),
           }),
         });
 
@@ -272,9 +339,9 @@ export function WatchlistButton({
           throw new Error("Failed to add to watchlist");
         }
 
-        setIsInWatchlist(true);
         toast.success(resolved.label);
         onWatchlistChange?.();
+        invalidateWatchlist();
       }
     } catch (error) {
       console.error("Error toggling watchlist:", error);
@@ -962,20 +1029,11 @@ function ManageWatchlistItemDialog({
 }
 
 function getStatusLabel(status: WatchlistStatus) {
-  switch (status) {
-    case "plan_to_watch":
-      return "Plan to Watch";
-    case "on_hold":
-      return "On-Hold";
-    case "dropped":
-      return "Dropped";
-    case "completed":
-      return "Completed";
-    case "watching":
-      return "Watching";
-    default: {
-      const _exhaustive: never = status;
-      return _exhaustive;
-    }
-  }
+  return match(status)
+    .with("plan_to_watch", () => "Plan to Watch")
+    .with("on_hold", () => "On-Hold")
+    .with("dropped", () => "Dropped")
+    .with("completed", () => "Completed")
+    .with("watching", () => "Watching")
+    .exhaustive();
 }

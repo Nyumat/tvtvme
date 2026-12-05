@@ -1,6 +1,8 @@
 @import "@vidstack/react/player/styles/base.css";
 @import "@vidstack/react/player/styles/default/theme.css";
 @import "@vidstack/react/player/styles/default/layouts/video.css";
+@import "./vidstack-clock.css";
+@import "./player-caption-cue.css";
 
 .nyumat-scrape-player {
   --video-brand: hsl(var(--primary));
@@ -10,6 +12,17 @@
   --video-border: 0px solid transparent;
   --media-font-family:
     var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Vidstack deletes --media-user-text-bg at its default, which reveals the
+   theme's rgba(0, 0, 0, 0.7) cue box. Own variables survive that reset. */
+.nyumat-scrape-player .vds-captions {
+  --cue-bg-color: var(--nyumat-cue-bg, transparent);
+  --cue-box-shadow: none;
+}
+
+.nyumat-scrape-player .vds-captions [data-part="cue"] {
+  text-shadow: var(--nyumat-cue-text-shadow, none);
 }
 
 .nyumat-scrape-player[data-media-player] {

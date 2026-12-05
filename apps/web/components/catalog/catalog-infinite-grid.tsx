@@ -162,6 +162,7 @@ const CatalogInfiniteGridBody = ({
       <MediaContentGrid
         items={items}
         type={mediaType}
+        presentation="catalog"
         showViewModeControls={showViewModeControls}
         hideViewModeControlsOnMobile
         gridColumns="auto"

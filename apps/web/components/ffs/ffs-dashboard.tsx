@@ -191,9 +191,7 @@ export function FfsDashboard({
           <p className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
             Feature flags
           </p>
-          <h1 className="text-lg font-medium text-foreground">
-            NyumatFlix admin
-          </h1>
+          <h1 className="text-lg font-medium text-foreground">tvtvme admin</h1>
           <p className="text-xs text-muted-foreground">
             Saved flags apply the next time a tab focuses the site.
           </p>

@@ -6,6 +6,8 @@ import { generateMediaMetadata } from "@/utils/media-metadata-helpers";
 import { Metadata } from "next";
 import { cacheLife } from "next/cache";
 
+export const instant = false;
+
 type Props = {
   params: Promise<{ id: string }>;
 };
@@ -44,5 +46,5 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     : "";
   const nameWithYear = year ? `${tvShow.name} (${year})` : tvShow.name;
 
-  return { ...base, title: `${nameWithYear} | NyumatFlix` };
+  return { ...base, title: `${nameWithYear} | tvtvme` };
 }

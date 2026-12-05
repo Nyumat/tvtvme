@@ -1,5 +1,6 @@
+import type { AniBridgeSeasonMappings } from "@/lib/anime/anibridge-season-segments";
 import { isPlaceholderEpisodeName } from "@/lib/anime/episode-thumbnail-url";
-import { getKnownTmdbZeroSeasonSpecialRef } from "@/lib/anime/special-sequel-appendix";
+import { tmdbZeroSeasonCoordsForAnilist } from "@/lib/anime/special-seasons";
 import type { Episode } from "@/lib/domain/typings";
 
 const hasUsableText = (value: string | null | undefined) =>
@@ -33,9 +34,11 @@ const mergeSpecialEpisode = (
       : anilistEpisode.vote_count,
 });
 
-export const overlayKnownTmdbZeroSeasonSpecials = (
+/** Fills special episodes with TMDB season-0 metadata via AniBridge's s0 map. */
+export const overlayTmdbZeroSeasonSpecials = (
   episodes: Episode[],
   tmdbZeroSeasonEpisodes: Episode[] | undefined,
+  source: { mappings: AniBridgeSeasonMappings; tmdbShowId: number },
 ): Episode[] => {
   if (!tmdbZeroSeasonEpisodes?.length) {
     return episodes;
@@ -47,18 +50,18 @@ export const overlayKnownTmdbZeroSeasonSpecials = (
       return episode;
     }
 
-    const ref = getKnownTmdbZeroSeasonSpecialRef(sourceAnilistId);
-    if (!ref) {
-      return episode;
-    }
+    const anilistEpisodeNumber = episode.sourceEpisodeNumber ?? 1;
+    const coord = tmdbZeroSeasonCoordsForAnilist(
+      source.mappings,
+      source.tmdbShowId,
+      sourceAnilistId,
+    ).find((entry) => entry.anilistEpisodeNumber === anilistEpisodeNumber);
+    const tmdbEpisode = coord
+      ? tmdbZeroSeasonEpisodes.find(
+          (candidate) => candidate.episode_number === coord.tmdbEpisodeNumber,
+        )
+      : undefined;
 
-    const tmdbEpisode = tmdbZeroSeasonEpisodes.find(
-      (candidate) => candidate.episode_number === ref.tmdbEpisode,
-    );
-    if (!tmdbEpisode) {
-      return episode;
-    }
-
-    return mergeSpecialEpisode(episode, tmdbEpisode);
+    return tmdbEpisode ? mergeSpecialEpisode(episode, tmdbEpisode) : episode;
   });
 };

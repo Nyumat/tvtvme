@@ -62,7 +62,10 @@ function isBareRepresentation(rep: Element, adaptation: Element): boolean {
   return !hasSegmentInfo(rep) && !hasSegmentInfo(adaptation);
 }
 
-function contentTypeOf(rep: Element, adaptation: Element): "audio" | "video" | "other" {
+function contentTypeOf(
+  rep: Element,
+  adaptation: Element,
+): "audio" | "video" | "other" {
   const ct = (
     adaptation.getAttribute("contentType") ||
     rep.getAttribute("mimeType") ||
@@ -71,7 +74,8 @@ function contentTypeOf(rep: Element, adaptation: Element): "audio" | "video" | "
   ).toLowerCase();
   if (ct.includes("audio")) return "audio";
   if (ct.includes("video")) return "video";
-  const codecs = rep.getAttribute("codecs") || adaptation.getAttribute("codecs") || "";
+  const codecs =
+    rep.getAttribute("codecs") || adaptation.getAttribute("codecs") || "";
   if (VIDEO_CODEC_RE.test(codecs)) return "video";
   if (AUDIO_CODEC_RE.test(codecs)) return "audio";
   return "other";
@@ -115,14 +119,19 @@ export async function analyzeDashFallback(
   if (!period) return null;
   const periodBase = resolve(mpdBase, baseUrlOf(period));
 
-  for (const adaptation of Array.from(period.getElementsByTagName("AdaptationSet"))) {
+  for (const adaptation of Array.from(
+    period.getElementsByTagName("AdaptationSet"),
+  )) {
     const adaptationBase = resolve(periodBase, baseUrlOf(adaptation));
-    for (const rep of Array.from(adaptation.getElementsByTagName("Representation"))) {
+    for (const rep of Array.from(
+      adaptation.getElementsByTagName("Representation"),
+    )) {
       if (!isBareRepresentation(rep, adaptation)) continue;
       const url = resolve(adaptationBase, baseUrlOf(rep));
       const bw = parseInt(rep.getAttribute("bandwidth") || "0", 10);
       const type = contentTypeOf(rep, adaptation);
-      const codecs = rep.getAttribute("codecs") || adaptation.getAttribute("codecs") || "";
+      const codecs =
+        rep.getAttribute("codecs") || adaptation.getAttribute("codecs") || "";
       const muxed = AUDIO_CODEC_RE.test(codecs) && VIDEO_CODEC_RE.test(codecs);
 
       if (type === "video") {

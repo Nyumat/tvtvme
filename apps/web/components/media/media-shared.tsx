@@ -10,6 +10,7 @@ import {
 import { Icons } from "@/components/icons";
 import { pages } from "@/config/pages";
 import { resolveCastPersonHref } from "@/lib/cast-person-href";
+import { CastPersonLink } from "@/components/person/cast-person-link";
 import {
   hasPosterPath,
   sortWithProfilePathFirst,
@@ -193,9 +194,9 @@ export const MediaCastCard: React.FC<MediaCastCardProps> = ({
   }
 
   return (
-    <Link href={personHref} prefetch={true}>
+    <CastPersonLink href={personHref} prefetch={true}>
       {card}
-    </Link>
+    </CastPersonLink>
   );
 };
 
@@ -225,9 +226,9 @@ export const MediaCrewCard: React.FC<Crew> = ({
   }
 
   return (
-    <Link href={personHref} prefetch={true}>
+    <CastPersonLink href={personHref} prefetch={true}>
       {card}
-    </Link>
+    </CastPersonLink>
   );
 };
 

@@ -5,18 +5,17 @@ import {
   usePeopleSearch,
   type PersonSearchResult,
 } from "@/hooks/use-people-search";
+import { navigateToHref } from "@/lib/view-transitions";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { useInView } from "react-intersection-observer";
-import { HighlightedText } from "./highlighted-text";
-import { SearchListRow } from "./search-list-row";
+import { SearchPeopleBoard } from "./search-people-board";
+import styles from "./search-gallery.module.css";
 
 interface SearchDialogPeopleProps {
   query: string;
   className?: string;
   onNavigate?: () => void;
-  variant?: "list" | "horizontal";
+  variant?: "cards" | "horizontal";
   selectionMode?: "select" | "navigate";
   selectedPersonId?: number | null;
   onSelectPerson?: (person: PersonSearchResult) => void;
@@ -26,7 +25,7 @@ export function SearchDialogPeople({
   query,
   className,
   onNavigate,
-  variant = "list",
+  variant = "cards",
   selectionMode = "navigate",
   selectedPersonId = null,
   onSelectPerson,
@@ -62,49 +61,15 @@ function SearchDialogPeopleResults({
   trimmedQuery: string;
   className?: string;
   onNavigate?: () => void;
-  variant: "list" | "horizontal";
+  variant: "cards" | "horizontal";
   selectionMode: "select" | "navigate";
   selectedPersonId: number | null;
   onSelectPerson?: (person: PersonSearchResult) => void;
 }) {
   const router = useRouter();
-  const {
-    people,
-    currentPage,
-    totalPages,
-    isLoading,
-    error,
-    loadMore,
-    hasMore,
-  } = usePeopleSearch({ query: trimmedQuery });
-
-  const { ref: sentinelRef, inView } = useInView({
-    threshold: 0.1,
-    rootMargin: "80px",
+  const { people, isLoading, error, loadMore, hasMore } = usePeopleSearch({
+    query: trimmedQuery,
   });
-
-  useEffect(() => {
-    if (inView && !isLoading && hasMore) {
-      void loadMore();
-    }
-  }, [hasMore, inView, isLoading, loadMore]);
-
-  useEffect(() => {
-    if (
-      selectionMode !== "select" ||
-      variant !== "list" ||
-      people.length === 0
-    ) {
-      return;
-    }
-    if (
-      selectedPersonId &&
-      people.some((person) => person.id === selectedPersonId)
-    ) {
-      return;
-    }
-    onSelectPerson?.(people[0]);
-  }, [onSelectPerson, people, selectedPersonId, selectionMode, variant]);
 
   const handlePersonClick = (person: PersonSearchResult) => {
     if (selectionMode === "select") {
@@ -113,7 +78,7 @@ function SearchDialogPeopleResults({
     }
 
     onNavigate?.();
-    router.push(`/person/${person.id}`);
+    navigateToHref(router, `/person/${person.id}`);
   };
 
   if (error) {
@@ -131,6 +96,18 @@ function SearchDialogPeopleResults({
   }
 
   if (people.length === 0 && isLoading) {
+    if (variant === "cards") {
+      return (
+        <p
+          className={cn("py-6 text-left text-sm text-[#ded2e5]", className)}
+          data-testid="search-people-loading"
+          role="status"
+        >
+          Loading people...
+        </p>
+      );
+    }
+
     return (
       <div
         className={cn("space-y-2", className)}
@@ -145,7 +122,15 @@ function SearchDialogPeopleResults({
   }
 
   if (people.length === 0) {
-    return null;
+    if (variant !== "cards") return null;
+    return (
+      <p
+        className="py-10 text-left text-sm text-[#ded2e5]"
+        data-testid="search-people-empty"
+      >
+        No people match &quot;{trimmedQuery}&quot;.
+      </p>
+    );
   }
 
   if (variant === "horizontal") {
@@ -203,67 +188,19 @@ function SearchDialogPeopleResults({
 
   return (
     <div
-      className={cn("space-y-2.5", className)}
-      data-testid="search-people-list"
+      className={cn(styles.personBoard, className)}
+      data-testid="search-people-cards"
     >
-      <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-        People
-        {people.length > 0 ? (
-          <span className="ml-1.5 font-normal normal-case text-muted-foreground/80">
-            ({people.length}
-            {hasMore ? "+" : ""})
-          </span>
-        ) : null}
-      </p>
-      <div className="space-y-1">
-        {people.map((person) => {
-          const isSelected = selectedPersonId === person.id;
-
-          return (
-            <SearchListRow
-              key={`dialog-person-${person.id}`}
-              onClick={() => handlePersonClick(person)}
-              isSelected={isSelected}
-              className="py-1.5"
-              aria-label={`View ${person.name}`}
-              aria-pressed={selectionMode === "select" ? isSelected : undefined}
-            >
-              <div className="relative size-11 shrink-0 overflow-hidden bg-neutral-900">
-                <PersonSearchAvatar
-                  profilePath={person.profile_path}
-                  name={person.name}
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <span
-                  className={cn(
-                    "block truncate text-sm font-medium",
-                    isSelected ? "text-foreground" : "text-foreground/90",
-                  )}
-                >
-                  <HighlightedText text={person.name} query={trimmedQuery} />
-                </span>
-                {person.known_for_department ? (
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {person.known_for_department}
-                  </span>
-                ) : null}
-              </div>
-            </SearchListRow>
-          );
-        })}
-      </div>
-
-      {currentPage < totalPages ? (
-        <>
-          <div ref={sentinelRef} className="h-1" aria-hidden />
-          {isLoading ? (
-            <p className="py-1 text-center text-xs text-muted-foreground">
-              Loading more people...
-            </p>
-          ) : null}
-        </>
-      ) : null}
+      <SearchPeopleBoard
+        people={people}
+        query={trimmedQuery}
+        hasMore={hasMore}
+        isLoading={isLoading}
+        onLoadMore={() => {
+          void loadMore();
+        }}
+        onNavigate={onNavigate}
+      />
     </div>
   );
 }

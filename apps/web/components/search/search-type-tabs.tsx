@@ -29,7 +29,7 @@ export function SearchTypeTabs({
       role="tablist"
       aria-label="Filter search results"
       className={cn(
-        "inline-flex gap-0.5 rounded-md border border-white/10 bg-white/[0.03] p-0.5",
+        "inline-flex max-w-full gap-1 border-b border-white/10",
         className,
       )}
       data-testid="search-type-tabs"
@@ -40,13 +40,36 @@ export function SearchTypeTabs({
           type="button"
           role="tab"
           aria-selected={value === tab.value}
-          onClick={() => onChange(tab.value)}
+          tabIndex={value === tab.value ? 0 : -1}
+          onKeyDown={(event) => {
+            const index = TABS.findIndex((item) => item.value === tab.value);
+            let nextIndex: number;
+            if (event.key === "ArrowRight")
+              nextIndex = (index + 1) % TABS.length;
+            else if (event.key === "ArrowLeft")
+              nextIndex = (index - 1 + TABS.length) % TABS.length;
+            else if (event.key === "Home") nextIndex = 0;
+            else if (event.key === "End") nextIndex = TABS.length - 1;
+            else return;
+            event.preventDefault();
+            const next = TABS[nextIndex];
+            onChange(next.value);
+            event.currentTarget.parentElement
+              ?.querySelector<HTMLButtonElement>(
+                `[data-testid="search-type-tab-${next.value}"]`,
+              )
+              ?.focus();
+          }}
+          onClick={() => {
+            if (value === tab.value) return;
+            onChange(tab.value);
+          }}
           className={cn(
-            "rounded-sm font-medium transition-colors",
-            size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-sm",
+            "relative border-b-2 border-transparent font-medium transition-colors focus-visible:outline focus-visible:outline-primary",
+            size === "sm" ? "px-3 py-2 text-xs" : "px-3 py-2 text-xs",
             value === tab.value
-              ? "bg-white/10 text-foreground shadow-sm"
-              : "text-muted-foreground hover:bg-white/[0.05] hover:text-foreground",
+              ? "border-primary text-foreground"
+              : "text-muted-foreground hover:text-foreground",
           )}
           data-testid={`search-type-tab-${tab.value}`}
         >

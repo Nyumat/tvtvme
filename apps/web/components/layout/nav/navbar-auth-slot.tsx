@@ -28,7 +28,7 @@ export const NavbarAuthSlot = ({
       <div
         className={cn(
           navbarActionButtonClassName,
-          "inline-flex size-9 shrink-0 animate-pulse rounded-md bg-muted/40",
+          "inline-flex size-9 shrink-0",
           triggerClassName,
         )}
         aria-hidden

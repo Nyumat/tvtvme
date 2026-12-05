@@ -36,7 +36,9 @@ async function main() {
 
   console.log(`Encrypting: ${inputFile}`);
   console.log(`Size: ${(inputSize / 1024 / 1024).toFixed(1)} MB`);
-  console.log(`Chunks: ${chunkCount} x ${(CHUNK_SIZE / 1024 / 1024).toFixed(0)}MB`);
+  console.log(
+    `Chunks: ${chunkCount} x ${(CHUNK_SIZE / 1024 / 1024).toFixed(0)}MB`,
+  );
 
   // Build output: [4-byte chunk count] + [chunks...]
   const parts = [];
@@ -71,9 +73,9 @@ async function main() {
 
     // Fill index entry
     const idx = i * 16;
-    indexBuf.writeUInt32LE(start, idx);       // original offset
+    indexBuf.writeUInt32LE(start, idx); // original offset
     indexBuf.writeUInt32LE(end - start, idx + 4); // original size
-    indexBuf.writeUInt32LE(encOffset, idx + 8);   // encrypted offset
+    indexBuf.writeUInt32LE(encOffset, idx + 8); // encrypted offset
     indexBuf.writeUInt32LE(encChunk.length, idx + 12); // encrypted size
     encOffset += encChunk.length;
 
@@ -84,20 +86,34 @@ async function main() {
   writeFileSync(outputFile, output);
 
   const keyFile = outputFile.replace(/\.enc$/, ".key");
-  writeFileSync(keyFile, JSON.stringify({
-    key: masterKey.toString("base64"),
-    algorithm: "aes-256-gcm-chunked",
-    chunkSize: CHUNK_SIZE,
-    chunkCount,
-    originalSize: inputSize,
-    encryptedSize: output.length,
-    originalFile: basename(inputFile),
-  }, null, 2));
+  writeFileSync(
+    keyFile,
+    JSON.stringify(
+      {
+        key: masterKey.toString("base64"),
+        algorithm: "aes-256-gcm-chunked",
+        chunkSize: CHUNK_SIZE,
+        chunkCount,
+        originalSize: inputSize,
+        encryptedSize: output.length,
+        originalFile: basename(inputFile),
+      },
+      null,
+      2,
+    ),
+  );
 
-  console.log(`\n\nEncrypted: ${outputFile} (${(output.length / 1024 / 1024).toFixed(1)} MB)`);
+  console.log(
+    `\n\nEncrypted: ${outputFile} (${(output.length / 1024 / 1024).toFixed(1)} MB)`,
+  );
   console.log(`Key: ${keyFile}`);
-  console.log(`Chunks: ${chunkCount} (on-demand decrypt, ~${(CHUNK_SIZE / 1024 / 1024).toFixed(0)}MB RAM per request)`);
+  console.log(
+    `Chunks: ${chunkCount} (on-demand decrypt, ~${(CHUNK_SIZE / 1024 / 1024).toFixed(0)}MB RAM per request)`,
+  );
   console.log(`\nRun: npm start`);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

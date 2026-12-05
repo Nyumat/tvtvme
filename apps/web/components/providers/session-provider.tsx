@@ -1,25 +1,41 @@
 "use client";
 
 import type { Session } from "next-auth";
-import { SessionProvider } from "next-auth/react";
-import { ReactNode } from "react";
+import { SessionProvider, useSession } from "next-auth/react";
+import { ReactNode, useEffect } from "react";
+
+import { setClientSession } from "@/lib/auth/client-session";
 
 interface AuthSessionProviderProps {
   children: ReactNode;
   session?: Session | null;
 }
 
+const SessionSnapshotSync = () => {
+  const { data, status } = useSession();
+
+  useEffect(() => {
+    if (status === "loading") {
+      return;
+    }
+    setClientSession(data ?? null);
+  }, [data, status]);
+
+  return null;
+};
+
 export const AuthSessionProvider = ({
   children,
   session,
 }: AuthSessionProviderProps) => {
   return (
-    // Do not default `session` to `null`. NextAuth treats an explicit null as
-    // "we already checked, this person is logged out" and will not fetch
-    // `/api/auth/session`. Omit the prop so the client reads the JWT cookie.
-    // Sessions use JWT cookies with a database enrollment check. Avoid
-    // repeated focus refetches across nav, watchlist, settings, and players.
+    // `session` is seeded from the server (RootLayout calls `auth()`), including
+    // an explicit `null` for signed-out users. NextAuth treats a defined value
+    // (even null) as "already checked" and skips the client
+    // `/api/auth/session` fetch — which otherwise broadcasts and refetches,
+    // producing several duplicate session requests per page load.
     <SessionProvider session={session} refetchOnWindowFocus={false}>
+      <SessionSnapshotSync />
       {children}
     </SessionProvider>
   );

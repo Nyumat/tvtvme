@@ -42,15 +42,15 @@ describe("allanime aaReq helpers", () => {
     );
   });
 
-  it("derives the 2026-03 mask key and boot token", () => {
-    const maskKey = deriveAllanimeMaskKey(ALLANIME_FALLBACK_MASK_PARTS, "140");
+  it("derives the 2026-10 mask key and boot token", () => {
+    const maskKey = deriveAllanimeMaskKey(ALLANIME_FALLBACK_MASK_PARTS, "177");
     expect(maskKey.toString("hex")).toBe(
-      "522db8a067d8ea23616f7670788574dd786af7ffffd27bccfaeccfde57a67ce7",
+      "b1ca68cba9ce7464fd20e16233502556680eaee5a169cf3b6ebbf70f42b7ccc9",
     );
-    expect(ALLANIME_BOOT_PREFIX).toBe("4X2PsZc2r:");
+    expect(ALLANIME_BOOT_PREFIX).toBe("I5AgJjIcVH:");
     expect(
-      buildAllanimeBootToken(maskKey, "140", 2955, ALLANIME_EPISODE_LANE),
-    ).toBe("351b496f677e5d86758b86ce0546bd64a9fabb7769adf6813d294f1756fb4d23");
+      buildAllanimeBootToken(maskKey, "177", 2961, ALLANIME_EPISODE_LANE),
+    ).toBe("6d8009baa1460b8617fb520b36c7859814da1448aaceea4c88f45ae95d9f47ce");
   });
 
   it("builds mkissa colon-ordered boot tokens with live mask params", () => {

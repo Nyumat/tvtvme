@@ -127,17 +127,51 @@ export function readNativeSubtitleCue(
   const cues = textTrack.cues;
   if (!cues) return { text: "", key: "" };
 
+  const active: NativeSubtitleCueSnapshot[] = [];
   for (let j = 0; j < cues.length; j++) {
     const cue = cues[j];
-    if (
-      cue &&
-      adjustedTime >= cue.startTime &&
-      adjustedTime <= cue.endTime
-    ) {
+    if (cue && adjustedTime >= cue.startTime && adjustedTime < cue.endTime) {
       const text = stripVttMarkup((cue as VTTCue).text);
-      return { text, key: `${cue.startTime.toFixed(3)}|${text}` };
+      if (text)
+        active.push({ text, key: `${cue.startTime.toFixed(3)}|${text}` });
     }
   }
 
-  return { text: "", key: "" };
+  return {
+    text: active.map((cue) => cue.text).join("\n"),
+    key: active.map((cue) => cue.key).join("\n"),
+  };
+}
+
+export function waitForNativeSubtitleTrack(
+  element: HTMLTrackElement,
+  signal: AbortSignal,
+  timeoutMs = 12_000,
+): Promise<boolean> {
+  const usable = () =>
+    Array.from(element.track.cues ?? []).some(
+      (cue) =>
+        cue.endTime > cue.startTime &&
+        Boolean(stripVttMarkup((cue as VTTCue).text ?? "")),
+    );
+  if (signal.aborted) return Promise.resolve(false);
+  if (element.readyState === 2) return Promise.resolve(usable());
+  if (element.readyState === 3) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const finish = (ready: boolean) => {
+      clearTimeout(timer);
+      element.removeEventListener("load", onLoad);
+      element.removeEventListener("error", onError);
+      signal.removeEventListener("abort", onError);
+      resolve(ready);
+    };
+    const onLoad = () => finish(usable());
+    const onError = () => finish(false);
+    const timer = setTimeout(onError, timeoutMs);
+    element.addEventListener("load", onLoad, { once: true });
+    element.addEventListener("error", onError, { once: true });
+    signal.addEventListener("abort", onError, { once: true });
+    if (signal.aborted || element.readyState === 3) onError();
+    else if (element.readyState === 2) onLoad();
+  });
 }

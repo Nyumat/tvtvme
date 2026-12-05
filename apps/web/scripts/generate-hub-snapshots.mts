@@ -1,14 +1,10 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 const TMDB_URL = "https://api.themoviedb.org/3";
 const OUTPUT_DIR = new URL("../data/hubs/", import.meta.url);
 const HOME_OUTPUT = new URL("./home.json", OUTPUT_DIR);
 const WARM_PATHS_OUTPUT = new URL("./warm-paths.json", OUTPUT_DIR);
-
-const apiKey = process.env.TMDB_API_KEY;
-if (!apiKey) {
-  throw new Error("TMDB_API_KEY is required");
-}
 
 type TmdbImage = {
   file_path?: string | null;
@@ -45,8 +41,11 @@ type TmdbMediaWithImages = TmdbMedia & {
 };
 
 const tmdbFetch = async <T,>(path: string): Promise<T> => {
+  const apiKey = process.env.TMDB_API_KEY;
+  if (!apiKey) throw new Error("TMDB_API_KEY is required");
   const response = await fetch(
     `${TMDB_URL}${path}${path.includes("?") ? "&" : "?"}api_key=${apiKey}`,
+    { signal: AbortSignal.timeout(15_000) },
   );
   if (!response.ok) {
     throw new Error(`TMDB ${path} failed: ${response.status}`);
@@ -190,7 +189,7 @@ const buildWarmPaths = (movieIds: number[], tvIds: number[]) => {
   return paths;
 };
 
-const main = async () => {
+export const generateHubSnapshots = async () => {
   const [trendingMovies, trendingTv, top10] = await Promise.all([
     discoverMovies(),
     discoverTv(),
@@ -201,6 +200,22 @@ const main = async () => {
     discoverPopularMovies(new Set(trendingMovies.map((item) => item.id))),
     discoverPopularTv(new Set(trendingTv.map((item) => item.id))),
   ]);
+
+  // Keep the previous complete snapshot if TMDB is unavailable or returns bad data.
+  for (const items of [
+    trendingMovies,
+    trendingTv,
+    top10,
+    popularMovies,
+    popularTv,
+  ]) {
+    if (
+      items.length === 0 ||
+      items.some((item) => !Number.isSafeInteger(item.id) || item.id <= 0)
+    ) {
+      throw new Error("TMDB returned an empty or invalid hub catalog");
+    }
+  }
 
   const heroCandidates = trendingMovies.slice(0, 5);
   const featured = heroCandidates[0];
@@ -276,7 +291,15 @@ const main = async () => {
   );
 };
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  generateHubSnapshots().catch(() => {
+    if (process.argv.includes("--allow-stale")) {
+      console.warn("Hub refresh failed; keeping the previous snapshots.");
+      return;
+    }
+    console.error(
+      "Hub refresh failed; snapshots were not refreshed. Check TMDB access.",
+    );
+    process.exitCode = 1;
+  });
+}

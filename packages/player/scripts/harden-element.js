@@ -25,30 +25,87 @@ const target = resolve(root, "dist/element.js");
 
 const RESERVED_IDENTIFIERS = [
   // Emscripten / WASM boundary
-  "Module", "FS", "HEAP", "HEAPU8", "HEAPU16", "HEAPU32",
-  "HEAP8", "HEAP16", "HEAP32", "HEAPF32", "HEAPF64",
-  "createMoviModule", "locateFile", "wasmBinary",
+  "Module",
+  "FS",
+  "HEAP",
+  "HEAPU8",
+  "HEAPU16",
+  "HEAPU32",
+  "HEAP8",
+  "HEAP16",
+  "HEAP32",
+  "HEAPF32",
+  "HEAPF64",
+  "createMoviModule",
+  "locateFile",
+  "wasmBinary",
   // Public API
-  "Movi", "MoviPlayer", "MoviElement", "customElements",
+  "Movi",
+  "MoviPlayer",
+  "MoviElement",
+  "customElements",
   // Common DOM / browser globals touched dynamically
-  "navigator", "document", "window", "globalThis",
+  "navigator",
+  "document",
+  "window",
+  "globalThis",
   // WebCodecs — these are referenced via string lookups in a few spots
-  "VideoDecoder", "VideoEncoder", "AudioDecoder", "AudioEncoder",
-  "EncodedVideoChunk", "EncodedAudioChunk", "VideoFrame", "AudioData",
+  "VideoDecoder",
+  "VideoEncoder",
+  "AudioDecoder",
+  "AudioEncoder",
+  "EncodedVideoChunk",
+  "EncodedAudioChunk",
+  "VideoFrame",
+  "AudioData",
 ];
 
 const RESERVED_PROP_NAMES = [
   // Standard lifecycle / attribute hooks exposed to external JS
-  "connectedCallback", "disconnectedCallback", "attributeChangedCallback",
-  "observedAttributes", "adoptedCallback",
+  "connectedCallback",
+  "disconnectedCallback",
+  "attributeChangedCallback",
+  "observedAttributes",
+  "adoptedCallback",
   // Public methods / properties used from index.html
-  "src", "videoId", "videoUrl", "tokenUrl", "videourl", "tokenurl",
-  "videoid", "sessiontoken", "encrypted", "postertime", "poster",
-  "renderer", "controls", "autoplay", "play", "pause", "load",
-  "dispose", "currentTime", "duration", "volume", "muted", "playbackRate",
-  "buffered", "playing", "paused", "ended", "seeking", "networkState",
-  "readyState", "error", "isMovi", "setAttribute", "removeAttribute",
-  "getAttribute", "hasAttribute", "addEventListener", "removeEventListener",
+  "src",
+  "videoId",
+  "videoUrl",
+  "tokenUrl",
+  "videourl",
+  "tokenurl",
+  "videoid",
+  "sessiontoken",
+  "encrypted",
+  "postertime",
+  "poster",
+  "renderer",
+  "controls",
+  "autoplay",
+  "play",
+  "pause",
+  "load",
+  "dispose",
+  "currentTime",
+  "duration",
+  "volume",
+  "muted",
+  "playbackRate",
+  "buffered",
+  "playing",
+  "paused",
+  "ended",
+  "seeking",
+  "networkState",
+  "readyState",
+  "error",
+  "isMovi",
+  "setAttribute",
+  "removeAttribute",
+  "getAttribute",
+  "hasAttribute",
+  "addEventListener",
+  "removeEventListener",
   "dispatchEvent",
 ];
 
@@ -111,9 +168,11 @@ async function harden() {
   }
 
   writeFileSync(target, result.code, "utf8");
-  console.log(`[harden-element] Output: ${result.code.length.toLocaleString()} bytes (${(
-    (result.code.length / src.length) * 100
-  ).toFixed(1)}% of input)`);
+  console.log(
+    `[harden-element] Output: ${result.code.length.toLocaleString()} bytes (${(
+      (result.code.length / src.length) * 100
+    ).toFixed(1)}% of input)`,
+  );
 }
 
 harden().catch((err) => {

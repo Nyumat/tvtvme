@@ -1,15 +1,15 @@
 <!-- Minimal Svelte example for @movi-player/svelte.
      Run inside any Vite Svelte app:  npm i movi-player @movi-player/svelte -->
 <script lang="ts">
-  import MoviPlayer from "@movi-player/svelte";
-  import type { MoviElement, QoEEvent } from "movi-player/element";
+import MoviPlayer from "@movi-player/svelte";
+import type { MoviElement, QoEEvent } from "movi-player/element";
 
-  let player: MoviElement | null = null;
-  let qoe: QoEEvent[] = [];
+let player: MoviElement | null = null;
+let qoe: QoEEvent[] = [];
 
-  function onQoe(e: CustomEvent<QoEEvent>) {
-    qoe = [e.detail, ...qoe].slice(0, 8);
-  }
+function onQoe(e: CustomEvent<QoEEvent>) {
+  qoe = [e.detail, ...qoe].slice(0, 8);
+}
 </script>
 
 <div style="max-width: 900px; margin: 2rem auto; font-family: system-ui">

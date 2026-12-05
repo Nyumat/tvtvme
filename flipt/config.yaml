@@ -10,10 +10,10 @@ authentication:
       enabled: true
       storage:
         tokens:
-          nyumatflix_app:
+          tvtvme_app:
             credential: "${env:FLIPT_API_TOKEN}"
             metadata:
-              description: "NyumatFlix app read/write"
+              description: "tvtvme app read/write"
 
 evaluation:
   include_flag_metadata: true

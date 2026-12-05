@@ -16,12 +16,14 @@ export const isBaitHlsPlaylist = (body: string): boolean =>
 export const probeHlsPlaylistBody = async (
   streamUrl: string,
   referer: string,
+  signal?: AbortSignal,
 ): Promise<string | null> => {
   try {
     const response = await scrapeFetch(streamUrl, {
       headers: { Referer: referer },
       timeoutMs: HLS_PLAYLIST_PROBE_TIMEOUT_MS,
       retryAttempts: SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
+      signal,
     });
     if (response.status !== 200) {
       await cancelResponseBody(response);
@@ -37,9 +39,10 @@ export const probeHlsPlaylistBody = async (
 export const isPlayableHlsStream = async (
   streamUrl: string,
   referer: string,
+  signal?: AbortSignal,
 ): Promise<boolean> => {
   try {
-    const body = await probeHlsPlaylistBody(streamUrl, referer);
+    const body = await probeHlsPlaylistBody(streamUrl, referer, signal);
     if (!body?.includes("#EXTM3U") || isBaitHlsPlaylist(body)) {
       return false;
     }
@@ -53,6 +56,8 @@ export const isPlayableHlsStream = async (
       {
         timeoutMs: HLS_PLAYLIST_PROBE_TIMEOUT_MS,
         retryAttempts: SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
+        playlistBody: body,
+        signal,
       },
     );
   } catch {

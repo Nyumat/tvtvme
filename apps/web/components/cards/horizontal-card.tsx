@@ -5,8 +5,6 @@ import { Card } from "@/components/ui/card";
 import { useMediaCardPrefetch } from "@/hooks/use-media-card-prefetch";
 import { useOpenMediaPeek } from "@/hooks/use-open-media-peek";
 import { resolveMediaPeekTarget } from "@/lib/peek/media-peek-target";
-import useMedia from "@/hooks/useMedia";
-import { Icons } from "@/lib/icons";
 import {
   getBackdropPath,
   getDisplayTitle,
@@ -19,7 +17,6 @@ import { cn } from "@/lib/utils";
 import Image from "next/image";
 import Link from "next/link";
 import { type KeyboardEvent, type MouseEvent } from "react";
-import { useHoverSound } from "@/components/providers/hover-sound-provider";
 import { CardMeta } from "./card-meta";
 
 type HorizontalCardProps = {
@@ -42,7 +39,6 @@ export function HorizontalCard({
 }: HorizontalCardProps) {
   const isCompact = variant === "compact";
   const isRowInteraction = interaction === "row";
-  const isMobile = !!useMedia("(max-width: 768px)", false);
   const title = getDisplayTitle(item);
   const href = getHref(item);
   const posterPath = getPosterPath(item) ?? undefined;
@@ -54,7 +50,6 @@ export function HorizontalCard({
     item,
     href,
   );
-  const playHoverSound = useHoverSound();
   const openMediaPeek = useOpenMediaPeek();
   const peekItem = item as Parameters<typeof resolveMediaPeekTarget>[0];
 
@@ -70,7 +65,6 @@ export function HorizontalCard({
 
   const handlePointerEnter = () => {
     schedulePrefetch();
-    playHoverSound?.();
   };
   const resolvedOverviewLines =
     overviewLines ?? (isCompact ? "line-clamp-2" : undefined);
@@ -78,7 +72,7 @@ export function HorizontalCard({
   return (
     <Card
       className={cn(
-        "group relative h-full overflow-hidden border transition-all duration-300",
+        "relative h-full overflow-hidden border transition-colors duration-200",
         isRowInteraction ? "cursor-pointer" : "cursor-pointer select-none",
         isCompact
           ? "border-white/10 bg-card/40 shadow-none backdrop-blur-xl hover:border-primary/40"
@@ -94,10 +88,8 @@ export function HorizontalCard({
       {backdropUrl ? (
         <div
           className={cn(
-            "absolute inset-0 transition-opacity duration-700",
-            isCompact
-              ? "opacity-20 group-hover:opacity-30"
-              : "opacity-15 group-hover:opacity-25",
+            "absolute inset-0",
+            isCompact ? "opacity-20" : "opacity-15",
           )}
         >
           <Image
@@ -129,44 +121,15 @@ export function HorizontalCard({
         >
           <div
             className={cn(
-              "relative overflow-hidden rounded-lg bg-muted ring-1 ring-white/10 transition-all duration-300 group-hover:ring-primary/25",
-              isCompact
-                ? "aspect-[2/3]"
-                : "aspect-2/3 rounded-xl shadow-2xl group-hover:ring-primary/30",
+              "relative overflow-hidden rounded-lg bg-muted ring-1 ring-white/10",
+              isCompact ? "aspect-[2/3]" : "aspect-2/3 rounded-xl shadow-2xl",
             )}
           >
             <Poster
               posterPath={posterPath}
               title={title || "Media poster"}
               size={isCompact ? "small" : "medium"}
-              className={cn(
-                "transition-transform duration-500",
-                isCompact
-                  ? "group-hover:scale-[1.02]"
-                  : "duration-700 group-hover:scale-[1.05]",
-              )}
             />
-            {!isMobile && !isRowInteraction ? (
-              <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/0 transition-all duration-500 group-hover:bg-black/20">
-                <span
-                  className={cn(
-                    "pointer-events-none flex items-center justify-center rounded-full",
-                    isCompact
-                      ? "size-12 opacity-90"
-                      : "size-20 scale-75 opacity-0 transition-all duration-500 group-hover:scale-100 group-hover:opacity-100",
-                  )}
-                  aria-hidden
-                >
-                  <Icons.play
-                    className={cn(
-                      "text-primary-foreground drop-shadow-[0_2px_8px_rgba(0,0,0,0.5)]",
-                      isCompact ? "h-7 w-7" : "h-12 w-12",
-                    )}
-                    strokeWidth={1.5}
-                  />
-                </span>
-              </div>
-            ) : null}
           </div>
         </div>
         <div
@@ -177,7 +140,7 @@ export function HorizontalCard({
               : "justify-start gap-3 py-1",
           )}
         >
-          <div className={isCompact ? "space-y-1.5" : "space-y-2"}>
+          <div className={isCompact ? "space-y-1" : "space-y-1.5"}>
             <MediaLogo
               logo={item.logo}
               title={title}
@@ -187,7 +150,7 @@ export function HorizontalCard({
                 isCompact ? "mb-0 max-w-[280px]" : "mb-0",
               )}
               fallbackClassName={cn(
-                "line-clamp-2 font-semibold leading-snug tracking-tight text-foreground transition-colors duration-300 group-hover:text-primary",
+                "line-clamp-2 font-semibold leading-snug tracking-tight text-foreground",
                 isCompact
                   ? "text-base"
                   : "text-xl font-bold sm:text-2xl md:text-3xl",

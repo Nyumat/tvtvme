@@ -1,3 +1,4 @@
+import { tvSeasonLabel, tvSeasonSubtitle } from "@/lib/tv-season-label";
 import React from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -288,6 +289,19 @@ export const TvSeasonBreadcrumb = ({
   seasonDetails,
   episodeDetails,
 }: TvSeasonBreadcrumbProps) => {
+  const subtitle = tvSeasonSubtitle(
+    seasonDetails.season_number,
+    seasonDetails.name,
+    showDetails.name,
+  );
+  const seasonLabel = (
+    <>
+      {tvSeasonLabel(seasonDetails.season_number)}
+      {subtitle ? (
+        <span className="text-muted-foreground"> · {subtitle}</span>
+      ) : null}
+    </>
+  );
   return (
     <Breadcrumb>
       <BreadcrumbList>
@@ -309,11 +323,11 @@ export const TvSeasonBreadcrumb = ({
           {episodeDetails ? (
             <BreadcrumbLink asChild>
               <Link href={`${pages.tv.root.link}/${id}/seasons/${season}`}>
-                {seasonDetails.name}
+                {seasonLabel}
               </Link>
             </BreadcrumbLink>
           ) : (
-            <BreadcrumbPage>{seasonDetails.name}</BreadcrumbPage>
+            <BreadcrumbPage>{seasonLabel}</BreadcrumbPage>
           )}
         </BreadcrumbItem>
 

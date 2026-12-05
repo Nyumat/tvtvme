@@ -20,6 +20,7 @@ import {
 import { tmdbFetchInit } from "@/lib/tmdb-cache-policy";
 import { fetchAniListSearchMedia } from "@/lib/search/anilist-search";
 import { mergeSearchMediaResults } from "@/lib/search/merge-search-media";
+import { omitHiddenCatalogListings } from "@/lib/catalog/hidden-catalog-listing";
 import { rejectUnlessCapAllowed } from "@/lib/api/cap-route-guard";
 import { NextResponse } from "next/server";
 
@@ -115,14 +116,14 @@ export async function GET(request: Request) {
       tvResponse.json() as Promise<TmdbResponse<TvShow>>,
     ]);
 
-    const movies: Movie[] = (movieData.results || [])
+    const movies: Movie[] = omitHiddenCatalogListings(movieData.results || [])
       .filter((movie: Movie) => movie.poster_path) // filter out movies without poster
       .map((movie: Movie) => ({
         ...movie,
         media_type: "movie" as const,
       }));
 
-    const tvShows: TvShow[] = (tvData.results || [])
+    const tvShows: TvShow[] = omitHiddenCatalogListings(tvData.results || [])
       .filter((show: TvShow) => !show.genre_ids?.includes(10767)) // filter out talk shows
       .filter((show: TvShow) => show.poster_path) // filter out tv shows without poster
       .map((show: TvShow) => ({

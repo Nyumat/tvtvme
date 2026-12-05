@@ -8,8 +8,9 @@ import {
 } from "@/lib/catalog-card-presentation";
 import { cn } from "@/lib/utils";
 import { type MediaItem } from "@/lib/domain/typings";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ContentCard } from "./content-card";
+import { WindowedContentGrid } from "./windowed-content-grid";
 import { ContentRowHeader } from "./content-row-header";
 
 export interface VirtualizedContentRowProps {
@@ -33,42 +34,57 @@ export function VirtualizedContentRow({
   const [items, setItems] = useState<MediaItem[]>(initialItems);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
 
+  const initialItemsRef = useRef(initialItems);
   useEffect(() => {
+    if (initialItemsRef.current === initialItems) return;
+    const previous = initialItemsRef.current;
+    initialItemsRef.current = initialItems;
     if (
-      initialItems.length > 0 &&
-      items.length > 0 &&
-      initialItems[0].id !== items[0].id
-    ) {
-      setItems(initialItems);
-    } else if (initialItems.length > 0 && items.length === 0) {
-      setItems(initialItems);
-    }
-  }, [initialItems, items]);
+      previous.length === initialItems.length &&
+      previous.every(
+        (item, index) =>
+          item.id === initialItems[index]?.id &&
+          item.media_type === initialItems[index]?.media_type,
+      )
+    )
+      return;
+    setItems(initialItems);
+  }, [initialItems]);
+  const visibleItems = useMemo(
+    () => filterCatalogCardArt(items, catalogCardStyle),
+    [items, catalogCardStyle],
+  );
 
   return (
     <section className={cn(bleed && "index-bleed")}>
       <ContentRowHeader bleed={bleed} title={title} href={href} />
 
       <div className="relative">
-        <div className={cn("grid-list", bleed && "index-rail-padding")}>
-          {filterCatalogCardArt(items, catalogCardStyle).map((item, index) => (
-            <div key={`${item.id}-${index}`} className="min-w-0">
+        <WindowedContentGrid
+          className={cn("grid-list", bleed && "index-rail-padding")}
+          layoutKey={catalogCardStyle}
+          count={visibleItems.length + (isLoadingMore ? 8 : 0)}
+          accessibleCount={visibleItems.length}
+          getItemKey={(index) => {
+            const item = visibleItems[index];
+            return item
+              ? `${item.media_type ?? "media"}-${item.id}-${index}`
+              : `loading-${index}`;
+          }}
+          renderItem={(index) => {
+            const item = visibleItems[index];
+            return item ? (
               <ContentCard
                 item={item}
                 isMobile={false}
                 rating={item.content_rating || undefined}
                 href={getHref(item)}
               />
-            </div>
-          ))}
-          {isLoadingMore
-            ? Array.from({ length: 8 }).map((_, index) => (
-                <div key={`loading-${index}`} className="min-w-0" aria-hidden>
-                  <CatalogGridTileSkeleton style={catalogCardStyle} />
-                </div>
-              ))
-            : null}
-        </div>
+            ) : (
+              <CatalogGridTileSkeleton style={catalogCardStyle} />
+            );
+          }}
+        />
 
         {hasMoreItems && (
           <div className="flex justify-center mt-8">

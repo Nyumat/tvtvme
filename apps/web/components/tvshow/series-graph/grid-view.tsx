@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import {
   Tooltip,
@@ -7,36 +8,79 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { isActiveEpisode, type ActiveTvEpisode } from "@/lib/tv-active-episode";
+import { Play } from "lucide-react";
 import {
   getRatingCategory,
   getRatingColor,
   getTextColorForBackground,
+  type EpisodeRating,
   SeasonRatings,
 } from "./types";
+
+export type PlayEpisodeHandler = (
+  seasonNumber: number,
+  episodeNumber: number,
+) => void;
+
+const ratingCandidate = (episode: EpisodeRating, seasonNumber: number) => ({
+  id: episode.id,
+  seasonNumber,
+  episodeNumber: episode.episodeNumber,
+  sourceTmdbSeasonNumber: episode.sourceTmdbSeasonNumber,
+  sourceTmdbEpisodeNumber: episode.sourceTmdbEpisodeNumber,
+  sourceAnilistId: episode.sourceAnilistId,
+  sourceEpisodeNumber: episode.sourceEpisodeNumber,
+});
 
 type GridViewProps = {
   seasons: SeasonRatings[];
   inverted: boolean;
+  onPlayEpisode?: PlayEpisodeHandler;
+  activeEpisode?: ActiveTvEpisode | null;
 };
 
-export function GridView({ seasons, inverted }: GridViewProps) {
+export function GridView({
+  seasons,
+  inverted,
+  onPlayEpisode,
+  activeEpisode,
+}: GridViewProps) {
   if (seasons.length === 0) return null;
 
   const maxEpisodes = Math.max(...seasons.map((s) => s.episodes.length));
 
   if (inverted) {
-    return <InvertedGridView seasons={seasons} maxEpisodes={maxEpisodes} />;
+    return (
+      <InvertedGridView
+        seasons={seasons}
+        maxEpisodes={maxEpisodes}
+        onPlayEpisode={onPlayEpisode}
+        activeEpisode={activeEpisode}
+      />
+    );
   }
 
-  return <StandardGridView seasons={seasons} maxEpisodes={maxEpisodes} />;
+  return (
+    <StandardGridView
+      seasons={seasons}
+      maxEpisodes={maxEpisodes}
+      onPlayEpisode={onPlayEpisode}
+      activeEpisode={activeEpisode}
+    />
+  );
 }
 
 function StandardGridView({
   seasons,
   maxEpisodes,
+  onPlayEpisode,
+  activeEpisode,
 }: {
   seasons: SeasonRatings[];
   maxEpisodes: number;
+  onPlayEpisode?: PlayEpisodeHandler;
+  activeEpisode?: ActiveTvEpisode | null;
 }) {
   return (
     <ScrollArea className="w-full">
@@ -65,6 +109,8 @@ function StandardGridView({
               key={season.seasonNumber}
               season={season}
               maxEpisodes={maxEpisodes}
+              onPlayEpisode={onPlayEpisode}
+              activeEpisode={activeEpisode}
             />
           ))}
         </div>
@@ -77,13 +123,32 @@ function StandardGridView({
 function SeasonRow({
   season,
   maxEpisodes,
+  onPlayEpisode,
+  activeEpisode,
 }: {
   season: SeasonRatings;
   maxEpisodes: number;
+  onPlayEpisode?: PlayEpisodeHandler;
+  activeEpisode?: ActiveTvEpisode | null;
 }) {
+  const isActiveSeason = season.episodes.some((episode) =>
+    isActiveEpisode(
+      ratingCandidate(episode, season.seasonNumber),
+      activeEpisode,
+    ),
+  );
+
   return (
     <>
-      <div className="flex items-center justify-end pr-2 text-xs sm:text-sm text-muted-foreground font-medium">
+      <div
+        className={cn(
+          "flex items-center justify-end pr-2 text-xs sm:text-sm font-medium transition-colors",
+          isActiveSeason
+            ? "text-primary font-semibold"
+            : "text-muted-foreground",
+        )}
+        aria-current={isActiveSeason ? "true" : undefined}
+      >
         S{season.seasonNumber}
       </div>
       {Array.from({ length: maxEpisodes }, (_, i) => {
@@ -96,6 +161,11 @@ function SeasonRow({
             key={i}
             episode={episode}
             seasonNumber={season.seasonNumber}
+            onPlay={onPlayEpisode}
+            isActive={isActiveEpisode(
+              ratingCandidate(episode, season.seasonNumber),
+              activeEpisode,
+            )}
           />
         );
       })}
@@ -107,9 +177,13 @@ function SeasonRow({
 function EpisodeCell({
   episode,
   seasonNumber,
+  onPlay,
+  isActive = false,
 }: {
   episode: { rating: number; name: string; episodeNumber: number };
   seasonNumber: number;
+  onPlay?: PlayEpisodeHandler;
+  isActive?: boolean;
 }) {
   const rating = episode.rating;
   const bgColor = getRatingColor(rating);
@@ -122,11 +196,14 @@ function EpisodeCell({
         <button
           type="button"
           className={cn(
-            "w-9 h-6 rounded-[3px] flex items-center justify-center transition-all",
+            "relative w-9 h-6 rounded-[3px] flex items-center justify-center transition-all",
             "hover:scale-105 hover:shadow-lg focus:outline-hidden focus:ring-2 focus:ring-primary focus:ring-offset-1",
+            isActive &&
+              "z-10 ring-2 ring-primary ring-offset-2 ring-offset-background",
           )}
           style={{ backgroundColor: bgColor }}
-          aria-label={`S${seasonNumber} E${episode.episodeNumber}: ${episode.name} - ${rating.toFixed(1)}`}
+          aria-label={`S${seasonNumber} E${episode.episodeNumber}: ${episode.name} - ${rating.toFixed(1)}${isActive ? " (now playing)" : ""}`}
+          aria-current={isActive ? "true" : undefined}
           tabIndex={0}
         >
           <span
@@ -135,24 +212,45 @@ function EpisodeCell({
           >
             {rating.toFixed(1)}
           </span>
+          {isActive ? (
+            <Play
+              className="absolute -top-1.5 -right-1.5 size-3 fill-primary text-primary"
+              aria-hidden
+            />
+          ) : null}
         </button>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs">
-        <div className="space-y-1">
-          <p className="font-medium">{episode.name}</p>
-          <p className="text-xs text-muted-foreground">
-            S{seasonNumber} E{episode.episodeNumber}
-          </p>
-          <div className="flex items-center gap-2">
-            <span
-              className="w-2 h-2 rounded-full"
-              style={{ backgroundColor: bgColor }}
-            />
-            <span className="text-sm font-semibold">{rating.toFixed(1)}</span>
-            <span className="text-xs text-muted-foreground capitalize">
-              ({category})
-            </span>
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <p className="font-medium">{episode.name}</p>
+            <p className="text-xs text-muted-foreground">
+              S{seasonNumber} E{episode.episodeNumber}
+              {isActive ? " \u00b7 Now playing" : ""}
+            </p>
+            <div className="flex items-center gap-2">
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: bgColor }}
+              />
+              <span className="text-sm font-semibold">{rating.toFixed(1)}</span>
+              <span className="text-xs text-muted-foreground capitalize">
+                ({category})
+              </span>
+            </div>
           </div>
+          {onPlay ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => onPlay(seasonNumber, episode.episodeNumber)}
+              className="h-7 w-full"
+              aria-label={`Play S${seasonNumber} E${episode.episodeNumber}`}
+            >
+              <Play className="mr-1.5 size-3.5 fill-current" />
+              Play
+            </Button>
+          ) : null}
         </div>
       </TooltipContent>
     </Tooltip>
@@ -178,9 +276,13 @@ function SeasonAverageCell({ average }: { average: number }) {
 function InvertedGridView({
   seasons,
   maxEpisodes,
+  onPlayEpisode,
+  activeEpisode,
 }: {
   seasons: SeasonRatings[];
   maxEpisodes: number;
+  onPlayEpisode?: PlayEpisodeHandler;
+  activeEpisode?: ActiveTvEpisode | null;
 }) {
   return (
     <ScrollArea className="w-full">
@@ -192,20 +294,36 @@ function InvertedGridView({
           }}
         >
           <div className="w-10" />
-          {seasons.map((season) => (
-            <div
-              key={season.seasonNumber}
-              className="text-center text-xs sm:text-sm text-muted-foreground font-medium py-1"
-            >
-              S{season.seasonNumber}
-            </div>
-          ))}
+          {seasons.map((season) => {
+            const isActiveSeason = season.episodes.some((episode) =>
+              isActiveEpisode(
+                ratingCandidate(episode, season.seasonNumber),
+                activeEpisode,
+              ),
+            );
+            return (
+              <div
+                key={season.seasonNumber}
+                className={cn(
+                  "text-center text-xs sm:text-sm font-medium py-1 transition-colors",
+                  isActiveSeason
+                    ? "text-primary font-semibold"
+                    : "text-muted-foreground",
+                )}
+                aria-current={isActiveSeason ? "true" : undefined}
+              >
+                S{season.seasonNumber}
+              </div>
+            );
+          })}
 
           {Array.from({ length: maxEpisodes }, (_, epIndex) => (
             <EpisodeRow
               key={epIndex}
               episodeNumber={epIndex + 1}
               seasons={seasons}
+              onPlayEpisode={onPlayEpisode}
+              activeEpisode={activeEpisode}
             />
           ))}
 
@@ -228,9 +346,13 @@ function InvertedGridView({
 function EpisodeRow({
   episodeNumber,
   seasons,
+  onPlayEpisode,
+  activeEpisode,
 }: {
   episodeNumber: number;
   seasons: SeasonRatings[];
+  onPlayEpisode?: PlayEpisodeHandler;
+  activeEpisode?: ActiveTvEpisode | null;
 }) {
   return (
     <>
@@ -249,6 +371,11 @@ function EpisodeRow({
             key={season.seasonNumber}
             episode={episode}
             seasonNumber={season.seasonNumber}
+            onPlay={onPlayEpisode}
+            isActive={isActiveEpisode(
+              ratingCandidate(episode, season.seasonNumber),
+              activeEpisode,
+            )}
           />
         );
       })}

@@ -26,7 +26,6 @@ export type GlobalFlagKey =
   | "global.card_hover_previews"
   | "global.youtube_hover_fallback"
   | "global.adblock_prompt"
-  | "global.devtools_trap"
   | "global.mal_sync"
   | "global.home_top10"
   | "global.experience_defaults";
@@ -65,7 +64,7 @@ export const GLOBAL_FLAG_DEFINITIONS: FlagDefinition[] = [
   },
   {
     key: "global.default_proxy_playback",
-    defaultValue: false,
+    defaultValue: true,
     label: "Default: proxy (iframe optional)",
     description:
       "New visitors start on proxy. Iframe stays in the server menu.",
@@ -74,21 +73,21 @@ export const GLOBAL_FLAG_DEFINITIONS: FlagDefinition[] = [
   {
     key: "global.no_ads_mode_default",
     defaultValue: false,
-    label: "Default: no ads (hide iframe)",
+    label: "Default: no ads (iframe optional)",
     description:
-      "New visitors get no-ads mode: proxy only, no iframe tab, no embed fallback.",
+      "New visitors start in no-ads mode: proxy first. Iframe stays selectable in the server menu.",
     section: "playback",
   },
   {
     key: "global.static_hero_backdrops",
     defaultValue: false,
     label: "Static hero backdrops",
-    description: "Use backdrop images instead of Videasy hero trailers",
+    description: "Use static backdrop images instead of animated hero trailers",
     section: "playback",
   },
   {
     key: "global.ambient_glow_enabled",
-    defaultValue: false,
+    defaultValue: true,
     label: "Ambient glow",
     description:
       "Allow the player ambient glow effect and the user setting to enable it.",
@@ -170,7 +169,7 @@ export const GLOBAL_FLAG_DEFINITIONS: FlagDefinition[] = [
     key: "global.youtube_hover_fallback",
     defaultValue: true,
     label: "YouTube hover fallback",
-    description: "Use YouTube when Videasy trailer stream is unavailable",
+    description: "Use YouTube trailers for card hover previews when available",
     section: "surfaces",
   },
   {
@@ -178,13 +177,6 @@ export const GLOBAL_FLAG_DEFINITIONS: FlagDefinition[] = [
     defaultValue: true,
     label: "Adblock prompt",
     description: "Show adblock recommendation on embed playback",
-    section: "surfaces",
-  },
-  {
-    key: "global.devtools_trap",
-    defaultValue: true,
-    label: "Devtools trap",
-    description: "Block fetches when browser devtools are open (production)",
     section: "surfaces",
   },
   {

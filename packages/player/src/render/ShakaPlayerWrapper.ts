@@ -151,22 +151,28 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
       );
     });
 
-    this.trackManager.on("subtitleTrackChange", (track: SubtitleTrack | null) => {
-      if (!this.player) return;
-      if (!track) {
-        this.player.setTextTrackVisibility(false);
-        Logger.info(TAG, "Subtitles disabled");
-        return;
-      }
-      const t = this.textTracks[track.id];
-      if (!t) {
-        this.player.setTextTrackVisibility(false);
-        return;
-      }
-      this.player.selectTextTrack(t);
-      this.player.setTextTrackVisibility(true);
-      Logger.info(TAG, `Selected subtitle track ${track.id} (${track.language || track.label || ""})`);
-    });
+    this.trackManager.on(
+      "subtitleTrackChange",
+      (track: SubtitleTrack | null) => {
+        if (!this.player) return;
+        if (!track) {
+          this.player.setTextTrackVisibility(false);
+          Logger.info(TAG, "Subtitles disabled");
+          return;
+        }
+        const t = this.textTracks[track.id];
+        if (!t) {
+          this.player.setTextTrackVisibility(false);
+          return;
+        }
+        this.player.selectTextTrack(t);
+        this.player.setTextTrackVisibility(true);
+        Logger.info(
+          TAG,
+          `Selected subtitle track ${track.id} (${track.language || track.label || ""})`,
+        );
+      },
+    );
   }
 
   private activeVariant(): ShakaTrack | null {
@@ -187,7 +193,8 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
           ? Math.floor(e.code / 1000)
           : 0;
     switch (category) {
-      case 1: { // NETWORK
+      case 1: {
+        // NETWORK
         // Not every network failure is the viewer's connection. Shaka splits
         // this category by code: BAD_HTTP_STATUS (1001) means the server DID
         // answer, with an error status (403/404/5xx) — blaming the user's wifi
@@ -207,7 +214,8 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
           return `The video server had a problem (HTTP ${status}). Please try again later.`;
         if (status > 0)
           return `The video server rejected the request (HTTP ${status}).`;
-        if (code === 1003) // TIMEOUT
+        if (code === 1003)
+          // TIMEOUT
           return "The video took too long to load. Check your connection and try again.";
         // HTTP_ERROR / CORS / offline — the request never reached the server.
         return "Couldn't load the video. Check your internet connection and try again.";
@@ -439,7 +447,10 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
     // DRM: Shaka manages EME natively — point it at the license server(s).
     if (this.config.drm && this.config.licenseUrl) {
-      Logger.info(TAG, "DRM mode enabled — using native video element (no canvas)");
+      Logger.info(
+        TAG,
+        "DRM mode enabled — using native video element (no canvas)",
+      );
       this.player.configure({
         drm: {
           servers: {
@@ -775,7 +786,8 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
       if (!this.canvasRenderer || w <= 0 || h <= 0) return;
       this.canvasRenderer.configure(w, h);
       const canvas = this.canvasRenderer.getCanvas();
-      const parent = canvas instanceof HTMLCanvasElement ? canvas.parentElement : null;
+      const parent =
+        canvas instanceof HTMLCanvasElement ? canvas.parentElement : null;
       const cw = parent?.clientWidth || w;
       const ch = parent?.clientHeight || h;
       if (cw > 0 && ch > 0) this.canvasRenderer.resize(cw, ch);
@@ -788,7 +800,10 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
         this.videoElement.removeEventListener("loadedmetadata", onMeta);
         applyDims(this.videoElement.videoWidth, this.videoElement.videoHeight);
       };
-      if (this.videoElement.videoWidth > 0 && this.videoElement.videoHeight > 0) {
+      if (
+        this.videoElement.videoWidth > 0 &&
+        this.videoElement.videoHeight > 0
+      ) {
         applyDims(this.videoElement.videoWidth, this.videoElement.videoHeight);
       } else {
         this.videoElement.addEventListener("loadedmetadata", onMeta);
@@ -1025,10 +1040,26 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
       stats["Resolution"] = `${w}x${h}`;
       const eff = Math.max(h, Math.round((w * 9) / 16));
       stats["Quality"] =
-        eff >= 8640 ? "16K" : eff >= 4320 ? "8K" : eff >= 2160 ? "4K" : eff >= 1440 ? "2K" : eff >= 1080 ? "1080p" : eff >= 720 ? "720p" : eff >= 480 ? "480p" : "SD";
+        eff >= 8640
+          ? "16K"
+          : eff >= 4320
+            ? "8K"
+            : eff >= 2160
+              ? "4K"
+              : eff >= 1440
+                ? "2K"
+                : eff >= 1080
+                  ? "1080p"
+                  : eff >= 720
+                    ? "720p"
+                    : eff >= 480
+                      ? "480p"
+                      : "SD";
       if (active?.frameRate) stats["Frame Rate"] = `${active.frameRate} fps`;
       const bitrate = active?.videoBandwidth ?? active?.bandwidth;
-      stats["Video Bitrate"] = bitrate ? `${(bitrate / 1000).toFixed(0)} kbps` : "N/A";
+      stats["Video Bitrate"] = bitrate
+        ? `${(bitrate / 1000).toFixed(0)} kbps`
+        : "N/A";
     }
     if (active?.audioCodec) stats["Audio Codec"] = active.audioCodec;
 
@@ -1049,15 +1080,20 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
     // --- Frames ---
     if (s) {
-      if (typeof s.decodedFrames === "number") stats["Frames Decoded"] = s.decodedFrames;
-      if (typeof s.droppedFrames === "number") stats["Frames Dropped"] = s.droppedFrames;
+      if (typeof s.decodedFrames === "number")
+        stats["Frames Decoded"] = s.decodedFrames;
+      if (typeof s.droppedFrames === "number")
+        stats["Frames Dropped"] = s.droppedFrames;
     }
     if (this.canvasRenderer) stats["Frames Rendered"] = this._framesRendered;
 
     // --- Buffer ---
     if (this.videoElement.buffered.length > 0) {
-      const buffEnd = this.videoElement.buffered.end(this.videoElement.buffered.length - 1);
-      stats["Buffer Ahead"] = `${(buffEnd - this.videoElement.currentTime).toFixed(1)}s`;
+      const buffEnd = this.videoElement.buffered.end(
+        this.videoElement.buffered.length - 1,
+      );
+      stats["Buffer Ahead"] =
+        `${(buffEnd - this.videoElement.currentTime).toFixed(1)}s`;
     }
 
     // --- Stream specific ---
@@ -1066,10 +1102,12 @@ export class ShakaPlayerWrapper extends EventEmitter<PlayerEventMap> {
       const activeLabel = active ? `${active.height}p` : "N/A";
       stats["Quality Level"] = abrOn ? `Auto (${activeLabel})` : activeLabel;
       const heights = this.videoRenditions.map((r) => r.height);
-      stats["Available Levels"] = `${this.videoRenditions.length} (${Math.min(...heights)}p–${Math.max(...heights)}p)`;
+      stats["Available Levels"] =
+        `${this.videoRenditions.length} (${Math.min(...heights)}p–${Math.max(...heights)}p)`;
     }
     if (s?.estimatedBandwidth > 0) {
-      stats["Bandwidth Estimate"] = `${(s.estimatedBandwidth / 1000).toFixed(0)} kbps`;
+      stats["Bandwidth Estimate"] =
+        `${(s.estimatedBandwidth / 1000).toFixed(0)} kbps`;
     }
     try {
       stats["Stream Type"] = this.player?.isLive?.() ? "Live" : "VOD";

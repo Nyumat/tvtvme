@@ -1,7 +1,9 @@
 /** Mirrors calluspirates/web/src/lib/playback.ts */
 
 import {
+  browserCodecRank,
   companionProgressiveTranscodePath,
+  isForeignOnlyReleaseName,
   isProgressiveTranscodePath,
   isTooHeavyForBrowserPlayback,
 } from "@calluspirates/shared";
@@ -12,6 +14,8 @@ import {
   trackMatchesLanguage,
   isJapaneseAudioPreference,
 } from "./track-matching";
+
+export { isForeignOnlyReleaseName };
 
 export type DirectPlaybackEngine = "movi" | "vidstack-hls" | "vidstack-direct";
 
@@ -32,12 +36,99 @@ function streamNameBlob(stream: StreamNameFields): string {
 export const looksLikeHeavyMoviRemux = (stream: StreamNameFields): boolean =>
   /remux|complete\.bluray/i.test(streamNameBlob(stream));
 
+const SPOKEN_RELEASE_CODE: Record<string, string> = {
+  en: "en",
+  eng: "en",
+  english: "en",
+  ita: "it",
+  italian: "it",
+  fre: "fr",
+  fra: "fr",
+  french: "fr",
+  truefrench: "fr",
+  vf: "fr",
+  spa: "es",
+  spanish: "es",
+  castellano: "es",
+  latino: "es",
+  ger: "de",
+  deu: "de",
+  german: "de",
+  hin: "hi",
+  hindi: "hi",
+  por: "pt",
+  portuguese: "pt",
+  rus: "ru",
+  russian: "ru",
+  jpn: "ja",
+  jap: "ja",
+  japanese: "ja",
+  kor: "ko",
+  korean: "ko",
+  chi: "zh",
+  zho: "zh",
+  chinese: "zh",
+  ara: "ar",
+  arabic: "ar",
+  tur: "tr",
+  turkish: "tr",
+  pol: "pl",
+  polish: "pl",
+};
+
+/**
+ * Spoken language written on a release name. `dubbed` with no foreign token
+ * is the English dub. An unlabeled name stays unknown.
+ */
+export const releaseSpokenLanguageCode = (value: string): string | null => {
+  const tokens = value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  let english = false;
+  let dubbed = false;
+  let foreign: string | null = null;
+  for (const token of tokens) {
+    if (token === "dubbed" || token === "dub") dubbed = true;
+    const code = SPOKEN_RELEASE_CODE[token];
+    if (!code) continue;
+    if (code === "en") english = true;
+    else if (!foreign) foreign = code;
+  }
+  if (english || (dubbed && !foreign)) return "en";
+  return foreign;
+};
+
+// Release names use ".", "_", and "-" as separators. `\b` treats "_" as a word char.
+const boundedReleaseToken = (body: string): RegExp =>
+  new RegExp(`(?:^|[^a-z0-9])(?:${body})(?:[^a-z0-9]|$)`, "i");
+
+const UHD_RELEASE_TOKEN = boundedReleaseToken("2160p|4k|uhd");
+const HDR_BROWSER_TOKEN = boundedReleaseToken(
+  "hdr(?:10\\+?|10plus)?|dv|dovi|dolby[\\s._-]*vision",
+);
+const HEVC_BROWSER_TOKEN = boundedReleaseToken("hevc|x265|h\\.?265|av1");
+const HEAVY_SIZE_TOKEN = boundedReleaseToken(
+  "2160p|4k|uhd|hevc|x265|h\\.?265|av1|truehd|dts|atmos",
+);
+
+/** Remux, or UHD plus HDR/HEVC/AV1. Size is often 0, so the name is enough. */
+export const looksLikeHeavyBrowserFile = (
+  stream: StreamNameFields,
+): boolean => {
+  if (looksLikeHeavyMoviRemux(stream)) {
+    return true;
+  }
+  const blob = streamNameBlob(stream);
+  return (
+    UHD_RELEASE_TOKEN.test(blob) &&
+    (HDR_BROWSER_TOKEN.test(blob) || HEVC_BROWSER_TOKEN.test(blob))
+  );
+};
+
 const isHeavyBrowserDecode = (
   stream: StreamNameFields & {
     transcodeProfile?: DirectStream["transcodeProfile"];
   },
 ): boolean => {
-  if (looksLikeHeavyMoviRemux(stream)) {
+  if (looksLikeHeavyBrowserFile(stream)) {
     return true;
   }
   if (
@@ -49,11 +140,7 @@ const isHeavyBrowserDecode = (
   const blob = streamNameBlob(stream);
   const size = typeof stream.size === "number" ? stream.size : 0;
   const gb = size / 1e9;
-  if (
-    gb >= 15 &&
-    (/\b(2160p|4k|uhd)\b/i.test(blob) ||
-      /\b(hevc|x265|h\.?265|av1|truehd|dts|atmos)\b/i.test(blob))
-  ) {
+  if (gb >= 15 && HEAVY_SIZE_TOKEN.test(blob)) {
     return true;
   }
   return isTooHeavyForBrowserPlayback({
@@ -89,6 +176,50 @@ export const pickEnglishMoviLang = (
 
   return scored[0]?.lang ?? null;
 };
+
+const ENGLISH_MUXED_TRACK = /\b(?:en|eng|english)\b/i;
+
+/** Muxed MKV/MP4 audio. External `getAudioLangs()` does not see these tracks. */
+export function pickMuxedAudioTrackId(
+  tracks: ReadonlyArray<{
+    id: number;
+    language?: string | null;
+    label?: string | null;
+  }>,
+  preferredAudioLang?: string | null,
+): number | null {
+  let bestId: number | null = null;
+  let bestScore = 0;
+
+  for (const track of tracks) {
+    const hay = `${track.language ?? ""} ${track.label ?? ""}`;
+    let score = 0;
+    if (
+      preferredAudioLang &&
+      trackMatchesLanguage(
+        {
+          language: track.language,
+          label: track.label,
+          lang: track.language,
+        },
+        preferredAudioLang,
+      )
+    ) {
+      score = 4;
+    } else if (ENGLISH_MUXED_TRACK.test(hay)) {
+      score = /\bdub\b/i.test(hay) ? 3 : 2;
+    }
+    if (score > 0 && /\bcommentary\b/i.test(hay)) {
+      score -= 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = track.id;
+    }
+  }
+
+  return bestId;
+}
 
 export const pickMoviTrackPrefs = (
   audioTracks: ReadonlyArray<{ lang: string; label: string }>,
@@ -132,14 +263,27 @@ type RankedDirectScrapeStream = StreamNameFields & {
   playback?: "hls" | "direct" | "extended";
   browserPlayable?: boolean;
   size?: number;
+  resolution?: string;
+};
+
+const DIRECT_HEIGHT_TOKEN = boundedReleaseToken("2160p|1080p|720p|4k|uhd");
+
+/** A release name or resolution label that names 720p or taller. */
+export const hasDirectPlaybackHeight = (
+  stream: StreamNameFields & { resolution?: string },
+): boolean => {
+  const resolution = (stream.resolution ?? "").toLowerCase();
+  return (
+    DIRECT_HEIGHT_TOKEN.test(resolution) ||
+    DIRECT_HEIGHT_TOKEN.test(streamNameBlob(stream))
+  );
 };
 
 const isBrowserDirectMp4 = (stream: RankedDirectScrapeStream): boolean =>
   stream.playback === "direct" && stream.browserPlayable === true;
 
-export const orderDirectStreamsForScrape = <T extends RankedDirectScrapeStream>(
+const orderDirectScrapeGroup = <T extends RankedDirectScrapeStream>(
   ranked: readonly T[],
-  preferMultiTrack: boolean,
 ): T[] => {
   const directMp4 = ranked.filter(isBrowserDirectMp4);
   const extended = ranked.filter((stream) => !isBrowserDirectMp4(stream));
@@ -147,7 +291,8 @@ export const orderDirectStreamsForScrape = <T extends RankedDirectScrapeStream>(
   const heavy: T[] = [];
 
   for (const stream of extended) {
-    if (looksLikeHeavyMoviRemux(stream)) {
+    // UHD HDR/HEVC stays behind light encodes even when size is missing.
+    if (looksLikeHeavyBrowserFile(stream)) {
       heavy.push(stream);
     } else {
       light.push(stream);
@@ -157,19 +302,84 @@ export const orderDirectStreamsForScrape = <T extends RankedDirectScrapeStream>(
   const bySize = (left: T, right: T) =>
     (left.size && left.size > 0 ? left.size : Number.MAX_SAFE_INTEGER) -
     (right.size && right.size > 0 ? right.size : Number.MAX_SAFE_INTEGER);
-  light.sort(bySize);
+  // A smaller HEVC file still has to be reencoded before the playlist returns.
+  // H.264 can be copied, so codec comes before file size.
+  const byCodecThenSize = (left: T, right: T) => {
+    const codecDelta =
+      browserCodecRank(streamNameBlob(left)) -
+      browserCodecRank(streamNameBlob(right));
+    if (codecDelta !== 0) return codecDelta;
+    return bySize(left, right);
+  };
+  light.sort(byCodecThenSize);
   heavy.sort(bySize);
-  const extendedOrdered = [...light, ...heavy];
-  const multi = extendedOrdered.filter(looksLikeMultiTrackStream);
-  const rest = extendedOrdered.filter(
-    (stream) => !looksLikeMultiTrackStream(stream),
-  );
+  return [...directMp4, ...light, ...heavy];
+};
+
+export const orderDirectStreamsForScrape = <T extends RankedDirectScrapeStream>(
+  ranked: readonly T[],
+  preferMultiTrack: boolean,
+  preferEnglish = false,
+): T[] => {
+  if (preferEnglish && !preferMultiTrack) {
+    const light: T[] = [];
+    const late: T[] = [];
+    for (const stream of ranked) {
+      if (
+        looksLikeHeavyMoviRemux(stream) ||
+        looksLikeHeavyBrowserFile(stream)
+      ) {
+        late.push(stream);
+      } else {
+        light.push(stream);
+      }
+    }
+    const bySpoken = (streams: readonly T[]): T[] => {
+      const english: T[] = [];
+      const untagged: T[] = [];
+      const foreign: T[] = [];
+      for (const stream of streams) {
+        const code = releaseSpokenLanguageCode(streamNameBlob(stream));
+        // "Original Eng" with no 720p/1080p label is not a file we can start.
+        // Call Us Pirates ranks that below a 1080p H.264 encode.
+        if (code === "en" && hasDirectPlaybackHeight(stream)) english.push(stream);
+        else if (code && code !== "en") foreign.push(stream);
+        else untagged.push(stream);
+      }
+      return [english, untagged, foreign].flatMap(orderDirectScrapeGroup);
+    };
+    return [...bySpoken(light), ...bySpoken(late)];
+  }
 
   if (preferMultiTrack) {
+    const directMp4 = ranked.filter(isBrowserDirectMp4);
+    const extendedOrdered = orderDirectScrapeGroup(
+      ranked.filter((stream) => !isBrowserDirectMp4(stream)),
+    );
+    const multi = extendedOrdered.filter(looksLikeMultiTrackStream);
+    const rest = extendedOrdered.filter(
+      (stream) => !looksLikeMultiTrackStream(stream),
+    );
     return [...multi, ...rest, ...directMp4];
   }
 
-  return [...directMp4, ...extendedOrdered];
+  // English and untagged encodes before foreign dubs. Remuxes stay behind both.
+  const encode: T[] = [];
+  const foreignEncode: T[] = [];
+  const remux: T[] = [];
+  const foreignRemux: T[] = [];
+  for (const stream of ranked) {
+    const foreignOnly = isForeignOnlyReleaseName(streamNameBlob(stream));
+    if (looksLikeHeavyMoviRemux(stream)) {
+      (foreignOnly ? foreignRemux : remux).push(stream);
+    } else {
+      (foreignOnly ? foreignEncode : encode).push(stream);
+    }
+  }
+
+  return [encode, foreignEncode, remux, foreignRemux].flatMap(
+    orderDirectScrapeGroup,
+  );
 };
 
 export function looksLikeMultiTrackStream(stream: StreamNameFields): boolean {
@@ -196,6 +406,11 @@ export function shouldRetainMoviEngine(
     size?: number | string;
   },
 ): boolean {
+  // Call Us Pirates stays on Movi for an MKV. Falling through to the
+  // MediaFlow playlist leaves the player on Direct with no video src.
+  if (looksLikeMkvStream(stream)) {
+    return true;
+  }
   if (isHeavyBrowserDecode(stream)) {
     return false;
   }
@@ -278,7 +493,7 @@ function shouldTryMoviBeforeVidstack(
   stream: DirectStream,
   options?: DirectEngineSelectionOptions,
 ): boolean {
-  if (stream.playbackHint === "hls-first" || isHeavyBrowserDecode(stream)) {
+  if (isHeavyBrowserDecode(stream)) {
     return false;
   }
   if (!canUseMoviEngine(stream)) {
@@ -286,6 +501,18 @@ function shouldTryMoviBeforeVidstack(
   }
   if (stream.playbackHint === "movi-first") {
     return true;
+  }
+  // Light mkv starts in the browser, same as Call Us Pirates. An hls-first
+  // hint would otherwise wait on a MediaFlow playlist before the first frame.
+  if (
+    stream.playback === "extended" &&
+    looksLikeMkvStream(stream) &&
+    supportsWebCodecs()
+  ) {
+    return true;
+  }
+  if (stream.playbackHint === "hls-first") {
+    return false;
   }
   if (options?.userPlayerEngine !== "movi") {
     return false;
@@ -413,8 +640,7 @@ export function nextFallbackEngine(
   const excluded = new Set(tried);
   excluded.add(current);
   return (
-    buildEngineCandidates(stream, options).find((c) => !excluded.has(c)) ??
-    null
+    buildEngineCandidates(stream, options).find((c) => !excluded.has(c)) ?? null
   );
 }
 

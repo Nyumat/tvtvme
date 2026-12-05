@@ -1,7 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSession } from "next-auth/react";
 import { toast } from "sonner";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { suppressConsole } from "@/test/suppress-console";
 import { resetGuestLedger } from "@/lib/playback/progress-ledger-facade";
@@ -9,10 +11,6 @@ import { setPlaybackProgress } from "@/lib/playback/progress-storage";
 
 vi.mock("next-auth/react", () => ({
   useSession: vi.fn(),
-}));
-
-vi.mock("@/app/(library)/watchlist/actions", () => ({
-  getWatchlistItem: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
@@ -23,16 +21,59 @@ vi.mock("sonner", () => ({
 }));
 
 const { WatchlistButton } = await import("@/components/watchlist/watchlist");
-const watchlistActions = await import("@/app/(library)/watchlist/actions");
 
 const mockUseSession = vi.mocked(useSession);
-const mockGetWatchlistItem = vi.mocked(watchlistActions.getWatchlistItem);
 
 type ToastMock = {
   success: ReturnType<typeof vi.fn>;
   error: ReturnType<typeof vi.fn>;
 };
 const mockToast = toast as unknown as ToastMock;
+
+type FetchMock = ReturnType<typeof vi.fn>;
+
+const jsonResponse = (body: unknown, init: Partial<Response> = {}) =>
+  ({
+    ok: true,
+    status: 200,
+    json: async () => body,
+    ...init,
+  }) as Response;
+
+const renderButton = (ui: ReactNode) => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
+  );
+};
+
+const signedIn = () =>
+  mockUseSession.mockReturnValue({
+    data: { user: { id: "user-123" } },
+    status: "authenticated",
+  } as never);
+
+const signedOut = () =>
+  mockUseSession.mockReturnValue({
+    data: null,
+    status: "unauthenticated",
+  } as never);
+
+/** Route the shared watchlist GET through to the given items; toggles handled per-test. */
+const mockWatchlistItems = (items: unknown[]) => {
+  (global.fetch as FetchMock).mockImplementation(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      if (url === "/api/watchlist" && method === "GET") {
+        return jsonResponse({ items });
+      }
+      return jsonResponse({ item: { id: "new-item" } });
+    },
+  );
+};
 
 describe("WatchlistButton", () => {
   beforeEach(() => {
@@ -47,14 +88,14 @@ describe("WatchlistButton", () => {
   });
 
   test("shows loading state initially", () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
+    signedIn();
+    (global.fetch as FetchMock).mockReturnValue(
+      new Promise<Response>(() => {
+        /* never resolves */
+      }),
+    );
 
-    mockGetWatchlistItem.mockResolvedValue(null);
-
-    render(
+    renderButton(
       <WatchlistButton contentId={123} mediaType="movie">
         Add to Watchlist
       </WatchlistButton>,
@@ -64,23 +105,13 @@ describe("WatchlistButton", () => {
     expect(
       screen.getByTestId("watchlist-button-loading-text"),
     ).toHaveTextContent("Loading...");
-
-    return waitFor(() => {
-      expect(
-        screen.queryByTestId("watchlist-button-loading"),
-      ).not.toBeInTheDocument();
-    });
   });
 
   test("shows bookmark icon when item is not in watchlist", async () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
+    signedIn();
+    mockWatchlistItems([]);
 
-    mockGetWatchlistItem.mockResolvedValue(null);
-
-    render(
+    renderButton(
       <WatchlistButton contentId={123} mediaType="movie">
         Add to Watchlist
       </WatchlistButton>,
@@ -100,20 +131,18 @@ describe("WatchlistButton", () => {
   });
 
   test("shows bookmark check icon when item is in watchlist", async () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
+    signedIn();
+    mockWatchlistItems([
+      {
+        id: "item-1",
+        userId: "user-123",
+        contentId: 123,
+        mediaType: "movie",
+        status: "watching",
+      },
+    ]);
 
-    mockGetWatchlistItem.mockResolvedValue({
-      id: "item-1",
-      userId: "user-123",
-      contentId: 123,
-      mediaType: "movie",
-      status: "watching",
-    } as never);
-
-    render(
+    renderButton(
       <WatchlistButton contentId={123} mediaType="movie">
         Remove from Watchlist
       </WatchlistButton>,
@@ -131,29 +160,19 @@ describe("WatchlistButton", () => {
   });
 
   test("shows error toast when user is not logged in", async () => {
-    mockUseSession.mockReturnValue({
-      data: null,
-      status: "unauthenticated",
-    } as never);
-
-    mockGetWatchlistItem.mockResolvedValue(null);
+    signedOut();
 
     const user = userEvent.setup();
-    render(
+    renderButton(
       <WatchlistButton contentId={123} mediaType="movie">
         Add to Watchlist
       </WatchlistButton>,
     );
 
-    await waitFor(() => {
-      expect(
-        screen.queryByTestId("watchlist-button-loading"),
-      ).not.toBeInTheDocument();
-    });
-
-    const button = screen.getByTestId("watchlist-button-add");
+    const button = await screen.findByTestId("watchlist-button-add");
     await user.click(button);
 
+    expect(global.fetch).not.toHaveBeenCalled();
     expect(mockToast.error).toHaveBeenCalledWith(
       "To add items to your watchlist, you must be logged in.",
       expect.objectContaining({
@@ -163,20 +182,11 @@ describe("WatchlistButton", () => {
   });
 
   test("adds item to watchlist as plan to watch when no progress exists", async () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
-
-    mockGetWatchlistItem.mockResolvedValue(null);
-
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ item: { id: "new-item" } }),
-    } as Response);
+    signedIn();
+    mockWatchlistItems([]);
 
     const user = userEvent.setup();
-    render(
+    renderButton(
       <WatchlistButton contentId={123} mediaType="movie">
         Add to Watchlist
       </WatchlistButton>,
@@ -209,25 +219,16 @@ describe("WatchlistButton", () => {
   });
 
   test("adds item to watchlist as watching when movie has active progress", async () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
-
-    mockGetWatchlistItem.mockResolvedValue(null);
+    signedIn();
+    mockWatchlistItems([]);
 
     setPlaybackProgress(
       { mediaType: "movie", contentId: 456 },
       { watched: 300, duration: 3600 },
     );
 
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ item: { id: "new-item" } }),
-    } as Response);
-
     const user = userEvent.setup();
-    render(
+    renderButton(
       <WatchlistButton contentId={456} mediaType="movie">
         Add to Watchlist
       </WatchlistButton>,
@@ -260,12 +261,8 @@ describe("WatchlistButton", () => {
   });
 
   test("adds tv show to watchlist as watching with episode badge when progress exists", async () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
-
-    mockGetWatchlistItem.mockResolvedValue(null);
+    signedIn();
+    mockWatchlistItems([]);
 
     setPlaybackProgress(
       {
@@ -277,13 +274,8 @@ describe("WatchlistButton", () => {
       { watched: 500, duration: 1400 },
     );
 
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ item: { id: "new-item" } }),
-    } as Response);
-
     const user = userEvent.setup();
-    render(
+    renderButton(
       <WatchlistButton contentId={789} mediaType="tv">
         Add to Watchlist
       </WatchlistButton>,
@@ -324,22 +316,20 @@ describe("WatchlistButton", () => {
       status: "watching",
     };
 
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
-
-    mockGetWatchlistItem
-      .mockResolvedValueOnce(mockItem as never)
-      .mockResolvedValueOnce(mockItem as never);
-
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      json: async () => ({ message: "Item removed" }),
-    } as Response);
+    signedIn();
+    (global.fetch as FetchMock).mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        if (url === "/api/watchlist" && method === "GET") {
+          return jsonResponse({ items: [mockItem] });
+        }
+        return jsonResponse({ message: "Item removed" });
+      },
+    );
 
     const user = userEvent.setup();
-    render(
+    renderButton(
       <WatchlistButton contentId={123} mediaType="movie">
         Remove from Watchlist
       </WatchlistButton>,
@@ -364,20 +354,20 @@ describe("WatchlistButton", () => {
   });
 
   test("handles API errors gracefully", async () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
-
-    mockGetWatchlistItem.mockResolvedValue(null);
-
-    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: false,
-      status: 500,
-    } as Response);
+    signedIn();
+    (global.fetch as FetchMock).mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        if (url === "/api/watchlist" && method === "GET") {
+          return jsonResponse({ items: [] });
+        }
+        return jsonResponse({}, { ok: false, status: 500 });
+      },
+    );
 
     const user = userEvent.setup();
-    render(
+    renderButton(
       <WatchlistButton contentId={123} mediaType="movie">
         Add to Watchlist
       </WatchlistButton>,
@@ -402,37 +392,51 @@ describe("WatchlistButton", () => {
   });
 
   test("does not fetch when mediaType is missing", async () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
+    signedIn();
+    (global.fetch as FetchMock).mockResolvedValue(jsonResponse({ items: [] }));
 
-    render(<WatchlistButton contentId={123} />);
+    renderButton(<WatchlistButton contentId={123} />);
 
-    await waitFor(() => {
-      expect(mockGetWatchlistItem).not.toHaveBeenCalled();
-    });
+    await screen.findByTestId("watchlist-button-add");
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   test("prevents multiple clicks while loading", async () => {
-    mockUseSession.mockReturnValue({
-      data: { user: { id: "user-123" } },
-      status: "authenticated",
-    } as never);
+    signedIn();
 
-    mockGetWatchlistItem.mockResolvedValue(null);
-
-    let resolveFetch: (value: unknown) => void;
-    const fetchPromise = new Promise((resolve) => {
-      resolveFetch = resolve;
+    let added = false;
+    let resolvePost: (value: unknown) => void;
+    const postPromise = new Promise((resolve) => {
+      resolvePost = resolve;
     });
 
-    (global.fetch as ReturnType<typeof vi.fn>).mockReturnValue(
-      fetchPromise as Promise<Response>,
+    (global.fetch as FetchMock).mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        if (url === "/api/watchlist" && method === "GET") {
+          return jsonResponse({
+            items: added
+              ? [
+                  {
+                    id: "new-item",
+                    userId: "user-123",
+                    contentId: 123,
+                    mediaType: "movie",
+                    status: "watching",
+                  },
+                ]
+              : [],
+          });
+        }
+        await postPromise;
+        added = true;
+        return jsonResponse({ item: { id: "new-item" } });
+      },
     );
 
     const user = userEvent.setup();
-    render(
+    renderButton(
       <WatchlistButton contentId={123} mediaType="movie">
         Add to Watchlist
       </WatchlistButton>,
@@ -445,24 +449,27 @@ describe("WatchlistButton", () => {
     });
 
     const button = screen.getByTestId("watchlist-button-add");
-
     await user.click(button);
 
     await waitFor(() => {
       expect(button).toBeDisabled();
     });
 
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const postCalls = () =>
+      (global.fetch as FetchMock).mock.calls.filter(
+        ([input, init]) =>
+          (typeof input === "string" ? input : String(input)) ===
+            "/api/watchlist" && init?.method === "POST",
+      ).length;
+
+    expect(postCalls()).toBe(1);
 
     await user.click(button);
     await user.click(button);
 
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(postCalls()).toBe(1);
 
-    resolveFetch!({
-      ok: true,
-      json: async () => ({ item: { id: "new-item" } }),
-    });
+    resolvePost!(jsonResponse({ item: { id: "new-item" } }));
 
     await waitFor(() => {
       const updatedButton = screen.getByTestId("watchlist-button-remove");

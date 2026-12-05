@@ -451,60 +451,65 @@ export async function scrapeAllmanga(
     // provider hop succeeds — never let it preempt a resolved MP4.
     let fallbackHls: ResolvedAllanimeStream | null = null;
     for (const candidate of candidates) {
-      const resolved = await resolveAllanimeSource(candidate);
-      if (!resolved) {
+      try {
+        const resolved = await resolveAllanimeSource(candidate);
+        if (!resolved) {
+          continue;
+        }
+
+        const playable = finalizeResolvedStream(resolved);
+        const referer = refererForResolvedStream(playable.url);
+
+        if (playable.kind === "mp4") {
+          const playableMp4 = await probeScrapePlaybackPath(
+            {
+              url: playable.url,
+              referer,
+            },
+            "mp4",
+          );
+          if (!playableMp4) {
+            continue;
+          }
+          return {
+            ok: true,
+            providerId,
+            validated: true,
+            streamUrl: playable.url,
+            streamKind: "mp4",
+            referer,
+            qualities: playable.qualities,
+          };
+        }
+
+        if (playable.kind === "hls") {
+          if (isOkCdnHlsUrl(playable.url)) {
+            fallbackHls ??= playable;
+            continue;
+          }
+          const playableHls = await probeScrapePlaybackPath(
+            {
+              url: playable.url,
+              referer,
+            },
+            "hls",
+          );
+          if (!playableHls) {
+            continue;
+          }
+          return {
+            ok: true,
+            providerId,
+            validated: true,
+            streamUrl: playable.url,
+            streamKind: "hls",
+            referer,
+            qualities: playable.qualities,
+          };
+        }
+      } catch {
+        // Dead/blocked source host — try the next candidate.
         continue;
-      }
-
-      const playable = finalizeResolvedStream(resolved);
-      const referer = refererForResolvedStream(playable.url);
-
-      if (playable.kind === "mp4") {
-        const playableMp4 = await probeScrapePlaybackPath(
-          {
-            url: playable.url,
-            referer,
-          },
-          "mp4",
-        );
-        if (!playableMp4) {
-          continue;
-        }
-        return {
-          ok: true,
-          providerId,
-          validated: true,
-          streamUrl: playable.url,
-          streamKind: "mp4",
-          referer,
-          qualities: playable.qualities,
-        };
-      }
-
-      if (playable.kind === "hls") {
-        if (isOkCdnHlsUrl(playable.url)) {
-          fallbackHls ??= playable;
-          continue;
-        }
-        const playableHls = await probeScrapePlaybackPath(
-          {
-            url: playable.url,
-            referer,
-          },
-          "hls",
-        );
-        if (!playableHls) {
-          continue;
-        }
-        return {
-          ok: true,
-          providerId,
-          validated: true,
-          streamUrl: playable.url,
-          streamKind: "hls",
-          referer,
-          qualities: playable.qualities,
-        };
       }
     }
 

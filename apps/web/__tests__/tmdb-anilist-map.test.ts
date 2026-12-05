@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   animeSeasonNumberForEpisode,
   buildEpisodesFromMappingSegments,
+  buildEpisodesFromMappingSegmentsPreservingSpecials,
   buildUnknownEpisodeCountSegment,
+  courSelectSpecialIndex,
   episodeListPresentation,
+  episodesForSelectedCour,
   findSegmentForEpisode,
   formatCourSelectLabel,
   inferMappingConfidence,
@@ -12,6 +15,7 @@ import {
   resolveAnimeEpisodeCoords,
   toAnimeDisplayCoords,
 } from "@/lib/anime/tmdb-anilist-map";
+import type { Episode } from "@/lib/domain/typings";
 
 describe("tmdb-anilist-map", () => {
   const segments = [
@@ -129,6 +133,7 @@ describe("tmdb-anilist-map", () => {
     ).toEqual({
       splitCour: true,
       showTmdbSeasonSelect: true,
+      showAnilistSeasonSelect: false,
       showCourSelect: true,
       courSelectReplacesSeasons: false,
     });
@@ -140,8 +145,27 @@ describe("tmdb-anilist-map", () => {
     ).toEqual({
       splitCour: true,
       showTmdbSeasonSelect: false,
+      showAnilistSeasonSelect: false,
       showCourSelect: true,
       courSelectReplacesSeasons: true,
+    });
+  });
+
+  it("uses an AniList season picker and hides TMDB seasons on anime routes", () => {
+    expect(
+      episodeListPresentation({
+        isAnilistRoute: true,
+        anilistFranchiseSeasonCount: 6,
+        anilistSegmentsInDisplaySeason: 1,
+        tmdbSeasonCount: 6,
+        segmentCount: 2,
+      }),
+    ).toEqual({
+      splitCour: false,
+      showTmdbSeasonSelect: false,
+      showAnilistSeasonSelect: true,
+      showCourSelect: false,
+      courSelectReplacesSeasons: false,
     });
   });
 
@@ -152,6 +176,118 @@ describe("tmdb-anilist-map", () => {
     expect(
       formatCourSelectLabel(segments[1], 1, { besideTmdbSeasons: false }),
     ).toBe("Season 2");
+  });
+
+  it("labels flagged specials separately from cours", () => {
+    const aotSeasonFour = [
+      { startEpisode: 1, endEpisode: 16, anilistMediaId: 110277 },
+      { startEpisode: 17, endEpisode: 28, anilistMediaId: 131681 },
+      {
+        startEpisode: 29,
+        endEpisode: 29,
+        anilistMediaId: 146984,
+        isSpecial: true,
+      },
+      {
+        startEpisode: 30,
+        endEpisode: 30,
+        anilistMediaId: 162314,
+        isSpecial: true,
+      },
+    ];
+
+    expect(courSelectSpecialIndex(aotSeasonFour, 2)).toBe(0);
+    expect(courSelectSpecialIndex(aotSeasonFour, 3)).toBe(1);
+    expect(courSelectSpecialIndex(aotSeasonFour, 0)).toBeNull();
+    expect(
+      formatCourSelectLabel(aotSeasonFour[2]!, 2, {
+        besideTmdbSeasons: true,
+        specialIndex: 0,
+      }),
+    ).toBe("Special 1");
+    expect(
+      formatCourSelectLabel(aotSeasonFour[3]!, 3, {
+        besideTmdbSeasons: true,
+        specialIndex: 1,
+      }),
+    ).toBe("Special 2");
+  });
+
+  it("keeps final-chapter specials that sit past the TMDB season ceiling", () => {
+    const episodes = buildEpisodesFromMappingSegmentsPreservingSpecials(
+      [
+        { startEpisode: 1, endEpisode: 16, anilistMediaId: 110277 },
+        { startEpisode: 17, endEpisode: 28, anilistMediaId: 131681 },
+        {
+          startEpisode: 29,
+          endEpisode: 29,
+          anilistMediaId: 146984,
+          isSpecial: true,
+        },
+        {
+          startEpisode: 30,
+          endEpisode: 30,
+          anilistMediaId: 162314,
+          isSpecial: true,
+        },
+      ],
+      { maxEpisodeNumber: 28, runtime: 24 },
+    );
+
+    expect(episodes).toHaveLength(30);
+    expect(episodes[28]).toMatchObject({
+      episode_number: 29,
+      sourceAnilistId: 146984,
+      sourceEpisodeNumber: 1,
+      runtime: null,
+    });
+    expect(episodes[29]).toMatchObject({
+      episode_number: 30,
+      sourceAnilistId: 162314,
+      sourceEpisodeNumber: 1,
+    });
+  });
+
+  it("shows only the selected special instead of the rest of the season", () => {
+    const segments = [
+      { startEpisode: 1, endEpisode: 16, anilistMediaId: 110277 },
+      { startEpisode: 17, endEpisode: 28, anilistMediaId: 131681 },
+      { startEpisode: 29, endEpisode: 29, anilistMediaId: 146984 },
+      { startEpisode: 30, endEpisode: 30, anilistMediaId: 162314 },
+    ];
+    const episodes = Array.from({ length: 28 }, (_, index) => ({
+      id: index + 1,
+      name: `Episode ${index + 1}`,
+      overview: "",
+      episode_number: index + 1,
+      air_date: "",
+      still_path: null,
+      runtime: 24,
+      vote_average: 0,
+      vote_count: 0,
+    })) satisfies Episode[];
+
+    expect(episodesForSelectedCour(episodes, segments, 2)).toEqual([]);
+    expect(
+      episodesForSelectedCour(
+        [
+          ...episodes,
+          {
+            id: 29,
+            name: "The Final Chapters Special (1)",
+            overview: "",
+            episode_number: 29,
+            air_date: "",
+            still_path: null,
+            runtime: 61,
+            vote_average: 0,
+            vote_count: 0,
+          },
+        ],
+        segments,
+        2,
+      ).map((episode) => episode.episode_number),
+    ).toEqual([29]);
   });
 
   it("omits the episode count for open-ended cour segments", () => {

@@ -12,8 +12,8 @@ import {
   clampDiscoverTvLte,
   filterReleasedMovies,
   filterReleasedTvShows,
-  getTodayIsoDateUtc,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import { TMDB_WATCH_REGION } from "@/lib/constants";
 import { filterDiscoverParams, getUserTimezone } from "@/lib/utils";
 import { enrichLocalizedCatalogBackdrops } from "@/lib/server/enrich-catalog-backdrops";
@@ -42,12 +42,12 @@ export async function fetchCatalogNextPage(
   const region = TMDB_WATCH_REGION;
   const sp = toSearchParams(queryParams);
   const pageStr = String(page);
+  const today = await getCachedTodayIsoDateUtc();
 
   if (mediaType === "movie") {
     const view = parseMovieView(sp.view);
 
     if (view === "discover") {
-      const today = getTodayIsoDateUtc();
       const discoverParams = filterDiscoverParams(sp);
       const catalogUrlMerge = buildCatalogDiscoverUrlMerge(sp, "movie");
       const mergedDiscover = { ...discoverParams, ...catalogUrlMerge };
@@ -64,7 +64,7 @@ export async function fetchCatalogNextPage(
       });
       return toLocalizedPage(
         mapMediaListToCanonicalCardsValue(
-          filterReleasedMovies(data.results),
+          filterReleasedMovies(data.results, today),
           "movie",
         ),
         data.page,
@@ -76,7 +76,7 @@ export async function fetchCatalogNextPage(
       const data = await tmdb.trending.movie({ time, page: pageStr });
       return toLocalizedPage(
         mapMediaListToCanonicalCardsValue(
-          filterReleasedMovies(data.results),
+          filterReleasedMovies(data.results, today),
           "movie",
         ),
         data.page,
@@ -90,7 +90,7 @@ export async function fetchCatalogNextPage(
     });
     return toLocalizedPage(
       mapMediaListToCanonicalCardsValue(
-        filterReleasedMovies(data.results),
+        filterReleasedMovies(data.results, today),
         "movie",
       ),
       data.page,
@@ -101,7 +101,6 @@ export async function fetchCatalogNextPage(
   const timezone = getUserTimezone();
 
   if (view === "discover") {
-    const today = getTodayIsoDateUtc();
     const discoverParams = filterDiscoverParams(sp);
     const catalogUrlMerge = buildCatalogDiscoverUrlMerge(sp, "tv");
     const mergedDiscover = { ...discoverParams, ...catalogUrlMerge };
@@ -117,7 +116,7 @@ export async function fetchCatalogNextPage(
     });
     return toLocalizedPage(
       mapMediaListToCanonicalCardsValue(
-        filterReleasedTvShows(data.results),
+        filterReleasedTvShows(data.results, today),
         "tv",
       ),
       data.page,
@@ -129,7 +128,7 @@ export async function fetchCatalogNextPage(
     const data = await tmdb.trending.tv({ time, page: pageStr });
     return toLocalizedPage(
       mapMediaListToCanonicalCardsValue(
-        filterReleasedTvShows(data.results),
+        filterReleasedTvShows(data.results, today),
         "tv",
       ),
       data.page,
@@ -144,7 +143,7 @@ export async function fetchCatalogNextPage(
   });
   return toLocalizedPage(
     mapMediaListToCanonicalCardsValue(
-      filterReleasedTvShows(data.results),
+      filterReleasedTvShows(data.results, today),
       "tv",
     ),
     data.page,

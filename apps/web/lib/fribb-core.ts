@@ -1,5 +1,6 @@
 export type FribbMappingItem = {
   anilist_id?: number;
+  type?: string;
   themoviedb_id?:
     | number
     | { tv?: number | number[]; movie?: number | number[] };

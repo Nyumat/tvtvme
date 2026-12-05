@@ -1,5 +1,11 @@
+import {
+  readStorageItem,
+  removeStorageItem,
+  writeStorageItem,
+} from "@/lib/storage/legacy-key";
+
 export const CONTINUE_WATCHING_DISMISSALS_STORAGE_KEY =
-  "nyumatflix.continueWatching.dismissed";
+  "tvtvme.continueWatching.dismissed";
 
 export type ContinueWatchingMediaType = "movie" | "tv";
 
@@ -19,6 +25,82 @@ export type ContinueWatchingTitleRef = {
 };
 
 const guestDismissals: ContinueWatchingDismissalMap = {};
+let hydrated = false;
+
+const dismissalStorage = (): Storage | null => {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+};
+
+const isDismissalRecord = (
+  value: unknown,
+): value is ContinueWatchingDismissal =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as ContinueWatchingDismissal).dismissedAt === "number";
+
+const readPersistedDismissals = (): ContinueWatchingDismissalMap => {
+  const storage = dismissalStorage();
+  if (!storage) return {};
+
+  try {
+    const raw = readStorageItem(
+      storage,
+      CONTINUE_WATCHING_DISMISSALS_STORAGE_KEY,
+    );
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return {};
+
+    const map: ContinueWatchingDismissalMap = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!isDismissalRecord(value)) continue;
+      map[key] = { dismissedAt: value.dismissedAt };
+    }
+    return map;
+  } catch {
+    return {};
+  }
+};
+
+const ensureDismissalsHydrated = (): void => {
+  if (hydrated) return;
+  hydrated = true;
+  Object.assign(guestDismissals, readPersistedDismissals());
+};
+
+const persistDismissals = (): void => {
+  const storage = dismissalStorage();
+  if (!storage) return;
+
+  try {
+    writeStorageItem(
+      storage,
+      CONTINUE_WATCHING_DISMISSALS_STORAGE_KEY,
+      JSON.stringify(guestDismissals),
+    );
+  } catch {
+    void 0;
+  }
+};
+
+export const resetContinueWatchingDismissals = (): void => {
+  for (const key of Object.keys(guestDismissals)) {
+    delete guestDismissals[key];
+  }
+  hydrated = false;
+  const storage = dismissalStorage();
+  if (!storage) return;
+  try {
+    removeStorageItem(storage, CONTINUE_WATCHING_DISMISSALS_STORAGE_KEY);
+  } catch {
+    void 0;
+  }
+};
 
 export const continueWatchingTitleKey = (
   mediaType: ContinueWatchingMediaType,
@@ -26,24 +108,63 @@ export const continueWatchingTitleKey = (
 ): string => `${mediaType}:${contentId}`;
 
 export const readContinueWatchingDismissals =
-  (): ContinueWatchingDismissalMap => ({ ...guestDismissals });
+  (): ContinueWatchingDismissalMap => {
+    ensureDismissalsHydrated();
+    return { ...guestDismissals };
+  };
+
+export const isContinueWatchingDismissalActive = (
+  mediaType: ContinueWatchingMediaType,
+  contentId: number,
+): boolean =>
+  readContinueWatchingDismissals()[
+    continueWatchingTitleKey(mediaType, contentId)
+  ] != null;
+
+/** A different episode is a new watch. Same-episode heartbeats keep the hide. */
+export const progressShouldClearContinueWatchingDismissal = (input: {
+  dismissedAt: Date | null;
+  mediaType: ContinueWatchingMediaType;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  lastWatchedSeason: number | null;
+  lastWatchedEpisode: number | null;
+}): boolean => {
+  if (!input.dismissedAt || input.mediaType !== "tv") return false;
+  if (
+    input.lastWatchedSeason == null ||
+    input.lastWatchedEpisode == null ||
+    input.seasonNumber == null ||
+    input.episodeNumber == null
+  ) {
+    return false;
+  }
+
+  return (
+    input.seasonNumber !== input.lastWatchedSeason ||
+    input.episodeNumber !== input.lastWatchedEpisode
+  );
+};
 
 export const dismissContinueWatchingTitle = (
   mediaType: ContinueWatchingMediaType,
   contentId: number,
   dismissedAt: number = Date.now(),
-): void => {
+): Promise<boolean> => {
+  ensureDismissalsHydrated();
   guestDismissals[continueWatchingTitleKey(mediaType, contentId)] = {
     dismissedAt,
   };
+  persistDismissals();
 
-  void fetch("/api/watchlist/dismiss", {
+  return fetch("/api/watchlist/dismiss", {
     method: "POST",
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mediaType, contentId, dismissedAt }),
-  }).catch(() => {
-    void 0;
-  });
+  })
+    .then((response) => response.ok)
+    .catch(() => false);
 };
 
 export const isContinueWatchingTitleDismissed = (

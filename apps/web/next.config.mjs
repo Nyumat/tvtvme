@@ -1,14 +1,23 @@
 /** @type {import('next').NextConfig} */
 // assetPrefix must only point at the CDN in production builds. In dev, pointing
-// at cdn.nyumatflix.com loads prod chunk hashes and breaks HMR/static assets.
+// at cdn.tvtvme.com loads prod chunk hashes and breaks HMR/static assets.
 const CDN_ORIGIN = (
   process.env.NODE_ENV === "production"
-    ? (process.env.NEXT_PUBLIC_CDN_ORIGIN ?? "https://cdn.nyumatflix.com")
+    ? (process.env.NEXT_PUBLIC_CDN_ORIGIN ?? "https://cdn.tvtvme.com")
     : ""
 ).replace(/\/$/, "");
 
 const nextConfig = {
   cacheComponents: true,
+  // Next treats http://127.0.0.1 as a different origin from localhost and
+  // answers the dev HMR socket with 403. The page then stays an SSR shell
+  // and the hero Play button never hydrates.
+  allowedDevOrigins: ["127.0.0.1"],
+  // App Router defaults `reactStrictMode` to true. In dev that double-invokes
+  // effects, which fires duplicate network requests (AniList adult hint,
+  // user-settings PATCH, aborted video fetches). Effects are dev-only, so
+  // disabling it does not change production behavior.
+  reactStrictMode: false,
   reactCompiler: {
     compilationMode: "annotation",
     panicThreshold: "none",
@@ -21,6 +30,7 @@ const nextConfig = {
   outputFileTracingIncludes: {
     "/api/scrape": ["./node_modules/undici/**/*"],
     "/api/scrape/anime": ["./node_modules/undici/**/*"],
+    "/api/scrape/dolby/\\[asset\\]": ["./node_modules/@ffmpeg/core/dist/umd/*"],
   },
   redirects: async () => {
     return [
@@ -149,7 +159,17 @@ const nextConfig = {
     remotePatterns: [
       {
         protocol: "https",
-        hostname: "cdn.nyumatflix.com",
+        hostname: "cdn.tvtvme.com",
+        pathname: "/**",
+      },
+      {
+        protocol: "https",
+        hostname: "tvtvme.com",
+        pathname: "/**",
+      },
+      {
+        protocol: "https",
+        hostname: "www.tvtvme.com",
         pathname: "/**",
       },
       {
@@ -196,6 +216,8 @@ const nextConfig = {
       process.env.NODE_ENV !== "production",
   },
   experimental: {
+    // Reuse recently visited pages for ordinary repeat clicks, not only history.
+    staleTimes: { dynamic: 120, static: 300 },
     turbopackFileSystemCacheForDev: true,
     turbopackFileSystemCacheForBuild: true,
     taint: true,

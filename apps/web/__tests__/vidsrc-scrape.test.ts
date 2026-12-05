@@ -1,15 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import * as scrapeHttp from "@/lib/scrape/fetch";
+import * as playbackProbe from "@/lib/scrape/playback-probe";
 import {
   buildVidsrcMirrorApiUrl,
   parseVidsrcMirrorBody,
 } from "@/lib/scrape/providers/vidsrc-mirror";
 import {
   applyVidsrcStreamToken,
+  buildVidsrcDiscoveryUrl,
+  buildVidsrcGenerateUrl,
+  buildVidsrcShellReferer,
   buildVidsrcStreamApiUrl,
   collectVidsrcStreamUrlCandidates,
   extractIframeSrc,
+  extractVidsrcApiToken,
   parseVidsrcTokenResponse,
+  scrapeVidSrc,
+  vidsrcPlayerUrlFromDiscoverySrc,
 } from "@/lib/scrape/providers/vidsrc";
 
 const sampleEmbedHtml = `
@@ -23,6 +31,111 @@ const sampleNewEmbedHtml = `
 `;
 
 describe("vidsrc scrape helpers", () => {
+  it("reports browser verification when the player omits the API token", async () => {
+    const fetchText = vi.spyOn(scrapeHttp, "scrapeFetchText");
+    try {
+      fetchText
+        .mockResolvedValueOnce({
+          status: 200,
+          text: '{"src":"https://stellarconductornexus.com/embed/movie/550"}',
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          text: '<script>window.CONFIG = {"apiToken":"","turnstile":true};</script>',
+        });
+
+      expect(await scrapeVidSrc({ mediaType: "movie", tmdbId: 550 })).toEqual({
+        ok: false,
+        providerId: "vidsrc",
+        error: "VidSrc requires browser verification",
+      });
+      expect(fetchText).toHaveBeenCalledTimes(2);
+    } finally {
+      fetchText.mockRestore();
+    }
+  });
+  it("reports browser verification when the player shows the CST captcha gate", async () => {
+    const fetchText = vi.spyOn(scrapeHttp, "scrapeFetchText");
+    try {
+      fetchText
+        .mockResolvedValueOnce({
+          status: 200,
+          text: '{"src":"https://stellarconductornexus.com/embed/tv/1396?vs=abc"}',
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          text: '<script>window.CONFIG = {"cstCaptcha":true,"gateReason":"banned","apiToken":"","gateTicket":"abc.def"};</script>',
+        });
+
+      expect(
+        await scrapeVidSrc({
+          mediaType: "tv",
+          tmdbId: 1396,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        }),
+      ).toEqual({
+        ok: false,
+        providerId: "vidsrc",
+        error: "VidSrc requires browser verification",
+      });
+    } finally {
+      fetchText.mockRestore();
+    }
+  });
+  it("forwards the player api token to generate.php and the refresh metadata", async () => {
+    const fetchText = vi.spyOn(scrapeHttp, "scrapeFetchText");
+    const probe = vi
+      .spyOn(playbackProbe, "probeScrapePlaybackPath")
+      .mockResolvedValue(true);
+    try {
+      fetchText
+        .mockResolvedValueOnce({
+          status: 200,
+          text: '{"src":"https://stellarconductornexus.com/embed/movie/550?vs=abc"}',
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          text: '<script>window.CONFIG = {"apiToken":"eyJhcGkiOjF9.player-sig"};</script>',
+        })
+        .mockResolvedValueOnce({
+          status: 200,
+          text: '{"status_code":"200","data":{"stream_urls":["https://nectarandnectary.space/pl/abc/master.m3u8"]}}',
+        })
+        .mockResolvedValueOnce({ status: 200, text: "eyJjwt.segment-sig" });
+
+      const result = await scrapeVidSrc({ mediaType: "movie", tmdbId: 550 });
+
+      expect(fetchText.mock.calls[3]?.[0]).toBe(
+        "https://nectarandnectary.space/generate.php?api_token=eyJhcGkiOjF9.player-sig",
+      );
+      expect(result).toMatchObject({
+        ok: true,
+        providerId: "vidsrc",
+        streamUrl:
+          "https://nectarandnectary.space/pl/abc/master.m3u8?token=eyJjwt.segment-sig",
+        validated: true,
+        playbackRefresh: {
+          providerId: "vidsrc",
+          tokenHost: "nectarandnectary.space",
+          apiToken: "eyJhcGkiOjF9.player-sig",
+        },
+      });
+    } finally {
+      fetchText.mockRestore();
+      probe.mockRestore();
+    }
+  });
+
+  it("builds generate.php urls with and without the api token", () => {
+    expect(buildVidsrcGenerateUrl("cdn.example.space")).toBe(
+      "https://cdn.example.space/generate.php",
+    );
+    expect(buildVidsrcGenerateUrl("cdn.example.space", "a+b/c")).toBe(
+      "https://cdn.example.space/generate.php?api_token=a%2Bb%2Fc",
+    );
+  });
+
   it("extracts player_iframe src from embed HTML", () => {
     expect(extractIframeSrc(sampleEmbedHtml)).toBe(
       "https://cloudorchestranova.com/rcp/abc123",
@@ -35,20 +148,46 @@ describe("vidsrc scrape helpers", () => {
     );
   });
 
-  it("builds the data.vidsrcme.ru stream API urls", () => {
+  it("builds the data.vidsrc.sh stream API urls", () => {
     expect(buildVidsrcStreamApiUrl({ mediaType: "movie", tmdbId: 550 })).toBe(
-      "https://data.vidsrcme.ru/api.php?type=movie&tmdb=550&stream_urls",
+      "https://data.vidsrc.sh/api.php?type=movie&tmdb=550&stream_urls",
     );
     expect(
-      buildVidsrcStreamApiUrl({
-        mediaType: "tv",
-        tmdbId: 1396,
-        seasonNumber: 1,
-        episodeNumber: 1,
-      }),
+      buildVidsrcStreamApiUrl(
+        {
+          mediaType: "tv",
+          tmdbId: 1396,
+          seasonNumber: 1,
+          episodeNumber: 1,
+        },
+        "player-token",
+      ),
     ).toBe(
-      "https://data.vidsrcme.ru/api.php?type=tv&tmdb=1396&season=1&episode=1&stream_urls",
+      "https://data.vidsrc.sh/api.php?type=tv&tmdb=1396&season=1&episode=1&stream_urls&api_token=player-token",
     );
+  });
+
+  it("discovers the player from vidsrc.sh and reads the single-use api token", () => {
+    expect(buildVidsrcDiscoveryUrl({ mediaType: "movie", tmdbId: 550 })).toBe(
+      "https://vidsrc.sh/vs_src.php?type=movie&id=550",
+    );
+    expect(buildVidsrcShellReferer({ mediaType: "movie", tmdbId: 550 })).toBe(
+      "https://vidsrc.sh/embed/movie/550",
+    );
+    expect(
+      vidsrcPlayerUrlFromDiscoverySrc(
+        "https://stellarconductornexus.com/embed/movie/550?vs=abc",
+      ),
+    ).toBe("https://stellarconductornexus.com/embed/player/movie/550?vs=abc");
+    expect(
+      vidsrcPlayerUrlFromDiscoverySrc("https://evil.example/movie/550"),
+    ).toBeNull();
+    expect(
+      extractVidsrcApiToken(
+        '<script>window.CONFIG = {"apiToken":"eyJleHAiOjE3OTM2OTc2OTQ.signature"};</script>',
+      ),
+    ).toBe("eyJleHAiOjE3OTM2OTc2OTQ.signature");
+    expect(extractVidsrcApiToken("<html></html>")).toBeNull();
   });
 
   it("collects plaintext stream_urls arrays", () => {

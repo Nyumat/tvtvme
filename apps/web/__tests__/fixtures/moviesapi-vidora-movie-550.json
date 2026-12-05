@@ -1,0 +1,17 @@
+{
+  "result": true,
+  "type": "movie",
+  "title": "Fight Club",
+  "tmdb_id": "550",
+  "year": 1999,
+  "view_type": "movie",
+  "view_id": 7476,
+  "sources": [
+    {
+      "file_code": "194l842aw8ib",
+      "url": "https://north-man.kurututujohn.workers.dev/hls2/02/00006/194l842aw8ib_o/master.m3u8?t=example&s=1792381904&e=43200",
+      "source": "vidora",
+      "tracks": []
+    }
+  ]
+}

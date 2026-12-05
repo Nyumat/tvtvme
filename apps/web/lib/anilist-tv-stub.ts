@@ -1,7 +1,7 @@
 import type { TvShowDetails } from "@/lib/domain/typings";
 import type { FribbAnimeRow } from "@/lib/fribb-mapping";
 import type { AniListTvMedia } from "@/lib/anilist-tv-detail";
-import { isKnownTmdbZeroSeasonSpecial } from "@/lib/anime/special-sequel-appendix";
+import { isSpecialAnimeFormat } from "@/lib/anime/special-seasons";
 
 const fribbTmdbSeasonNumber = (row: FribbAnimeRow): number => {
   const season = row.season?.tmdb;
@@ -24,6 +24,9 @@ export const buildAniListTvMediaStubFromTmdb = (
   tmdbShow: TvShowDetails,
   fribbRow: FribbAnimeRow | undefined,
 ): AniListTvMedia => {
+  const rawTmdbSeason = fribbRow?.season?.tmdb;
+  const seasonUnspecified =
+    fribbRow != null && (rawTmdbSeason === undefined || rawTmdbSeason === null);
   const tmdbSeasonNumber = fribbRow ? fribbTmdbSeasonNumber(fribbRow) : null;
   const tmdbSeason =
     tmdbSeasonNumber === null
@@ -31,6 +34,9 @@ export const buildAniListTvMediaStubFromTmdb = (
       : tmdbShow.seasons?.find(
           (season) => season.season_number === tmdbSeasonNumber,
         );
+  const positiveSeasonEpisodeTotal = (tmdbShow.seasons ?? [])
+    .filter((season) => season.season_number > 0)
+    .reduce((total, season) => total + season.episode_count, 0);
   const showTitle =
     tmdbShow.name?.trim() || tmdbShow.original_name?.trim() || "";
   const seasonTitle =
@@ -43,7 +49,7 @@ export const buildAniListTvMediaStubFromTmdb = (
     parseYear(tmdbShow.first_air_date) ??
     parseYear(tmdbShow.last_air_date);
 
-  const isZeroSeasonSpecial = isKnownTmdbZeroSeasonSpecial(anilistId);
+  const isSpecial = isSpecialAnimeFormat(fribbRow?.type);
 
   return {
     id: anilistId,
@@ -53,7 +59,8 @@ export const buildAniListTvMediaStubFromTmdb = (
       romaji: tmdbShow.original_name ?? title,
       native: tmdbShow.original_name ?? null,
     },
-    description: tmdbSeason?.overview || tmdbShow.overview || null,
+    // A show/season synopsis is not an entry synopsis for every split cour.
+    description: null,
     coverImage:
       tmdbSeason?.poster_path || tmdbShow.poster_path
         ? {
@@ -69,14 +76,16 @@ export const buildAniListTvMediaStubFromTmdb = (
       : null,
     popularity: tmdbShow.popularity ?? null,
     favourites: tmdbShow.vote_count ?? null,
-    episodes: isZeroSeasonSpecial
+    episodes: isSpecial
       ? 1
-      : (tmdbSeason?.episode_count ?? tmdbShow.number_of_episodes ?? null),
+      : seasonUnspecified && positiveSeasonEpisodeTotal > 0
+        ? positiveSeasonEpisodeTotal
+        : (tmdbSeason?.episode_count ?? tmdbShow.number_of_episodes ?? null),
     duration: tmdbShow.episode_run_time?.[0] ?? null,
     status: "FINISHED",
-    format: isZeroSeasonSpecial ? "SPECIAL" : "TV",
+    format: isSpecial ? (fribbRow?.type ?? "SPECIAL") : "TV",
     seasonYear: year,
-    startDate: year ? { year, month: 1, day: 1 } : null,
+    startDate: null,
     characters: { edges: [] },
     relations: { edges: [] },
   };

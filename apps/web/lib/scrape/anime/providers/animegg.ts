@@ -6,7 +6,11 @@ import {
 } from "../audio-versions";
 import type { AnimeScrapeInput, AnimeScrapeResult } from "../types";
 import { cancelResponseBody, scrapeFetch, scrapeFetchText } from "../../fetch";
-import { flareSolverrGet } from "../../flaresolverr";
+import {
+  flareSolverrAcquireSession,
+  flareSolverrGetResult,
+  flareSolverrInvalidateSession,
+} from "../../flaresolverr";
 import {
   animeSearchLabelMatches,
   isExactAnimeTitleMatch,
@@ -62,9 +66,13 @@ const fetchAnimeggHtml = async (
     void 0;
   }
 
-  const flared = await flareSolverrGet(url, 45_000);
-  if (flared && isUsableAnimeggHtml(flared.status, flared.body)) {
+  const session = await flareSolverrAcquireSession();
+  const flared = await flareSolverrGetResult(url, 45_000, session ?? undefined);
+  if (flared.ok && isUsableAnimeggHtml(flared.status, flared.body)) {
     return { status: flared.status, text: flared.body };
+  }
+  if (!flared.ok && flared.reason === "challenge_failed") {
+    await flareSolverrInvalidateSession();
   }
 
   return page ?? { status: 0, text: "" };

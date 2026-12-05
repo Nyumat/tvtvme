@@ -18,21 +18,22 @@ import { getNavigationItems } from "@/lib/navigation";
 import { useDetailRouteParentOverride } from "@/lib/stores/detail-route-store";
 import { getNavIcon, isInNavGroup, toTitleCase } from "@/lib/nav/browse";
 import { cn } from "@/lib/utils";
-import { Check, LayoutGrid, Settings } from "lucide-react";
+import { Check, LayoutGrid, Settings, type LucideIcon } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef } from "react";
+import { Suspense, useCallback, useEffect, useRef } from "react";
 
 interface SiteNavDesktopProps {
   triggerClassName?: string;
 }
 
 const menuItemShellClassName =
-  "rounded-none p-0 focus:bg-transparent data-[highlighted]:bg-transparent";
+  "cursor-pointer rounded-none p-0 focus:bg-white/[0.06] focus:text-inherit focus-visible:underline focus-visible:underline-offset-4";
 
 const browseCellClassName = (isActive: boolean) =>
   cn(
-    "group relative flex h-20 w-full flex-col justify-between p-3.5 text-left text-white outline-hidden transition-colors duration-150",
+    "group relative flex h-20 w-full flex-col items-center justify-center gap-1.5 p-2 text-center text-white outline-hidden transition-colors duration-150",
     "hover:bg-white/[0.06] data-[highlighted]:bg-white/[0.06]",
     isActive && "bg-primary/10 text-primary",
   );
@@ -43,6 +44,45 @@ const browseWideClassName = (isActive: boolean) =>
     "hover:bg-white/[0.06] data-[highlighted]:bg-white/[0.06]",
     isActive && "bg-primary/10 text-primary",
   );
+
+const browseIconAssets: Partial<Record<string, string>> = {
+  Movies: "movies",
+  "TV Shows": "tv-shows",
+  Anime: "anime",
+  "Live TV": "live-tv",
+  People: "people",
+  Collections: "collections",
+  Trending: "trending",
+  Settings: "settings",
+};
+
+const BrowseIcon = ({
+  icon: Icon,
+  title,
+}: {
+  icon: LucideIcon;
+  title: string;
+}) => {
+  const asset = browseIconAssets[title];
+
+  return asset ? (
+    <Image
+      src={`/icons/browse-3d/${asset}.webp`}
+      alt=""
+      width={36}
+      height={36}
+      unoptimized
+      draggable={false}
+      className="size-9 shrink-0 object-contain"
+    />
+  ) : (
+    <Icon
+      aria-hidden="true"
+      className="size-9 shrink-0 text-white/80"
+      strokeWidth={1.8}
+    />
+  );
+};
 
 const useRoutePrefetchOnHover = () => {
   const router = useRouter();
@@ -90,7 +130,7 @@ const routePrefetchHandlers = (
   };
 };
 
-export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
+const SiteNavDesktopInner = ({ triggerClassName }: SiteNavDesktopProps) => {
   const flags = useFeatureFlags();
   const navigationItems = getNavigationItems(flags.liveTvEnabled);
   const pathname = usePathname();
@@ -101,7 +141,7 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
   const isSettingsActive = pathname.startsWith("/settings");
 
   const isWide = (title: string) =>
-    ["collections", "trending"].includes(title.toLowerCase());
+    ["people", "collections", "trending"].includes(title.toLowerCase());
   const gridItems = navigationItems.filter((item) => !isWide(item.title));
   const wideItems = navigationItems.filter((item) => isWide(item.title));
   const totalRows = Math.ceil(gridItems.length / 2);
@@ -145,6 +185,8 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
             const isActive = item.title === activeItem?.title;
             const col = index % 2;
             const row = Math.floor(index / 2);
+            const spansRow =
+              gridItems.length % 2 === 1 && index === gridItems.length - 1;
 
             return (
               <DropdownMenuItem
@@ -154,6 +196,7 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
               >
                 <Link
                   href={item.href}
+                  aria-current={isActive ? "page" : undefined}
                   prefetch={navLinkPrefetch(item.href)}
                   {...routePrefetchHandlers(
                     item.href,
@@ -162,23 +205,16 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
                   )}
                   className={cn(
                     browseCellClassName(isActive),
-                    col === 0 && "border-r border-white/10",
+                    spansRow && "col-span-2",
+                    col === 0 && !spansRow && "border-r border-white/10",
                     row < totalRows - 1 && "border-b border-white/10",
                   )}
                 >
-                  <div className="flex w-full items-center justify-between">
-                    <Icon
-                      className={cn(
-                        "size-4 shrink-0",
-                        isActive
-                          ? "text-primary"
-                          : "text-white/70 group-hover:text-white",
-                      )}
-                      strokeWidth={1.65}
-                    />
+                  <div className="flex items-center justify-center">
+                    <BrowseIcon icon={Icon} title={item.title} />
                     {isActive ? (
                       <Check
-                        className="size-3 shrink-0 text-primary"
+                        className="absolute right-3 top-3 size-3 shrink-0 text-primary"
                         strokeWidth={2}
                       />
                     ) : null}
@@ -209,6 +245,7 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
             >
               <Link
                 href={item.href}
+                aria-current={isActive ? "page" : undefined}
                 prefetch={navLinkPrefetch(item.href)}
                 {...routePrefetchHandlers(
                   item.href,
@@ -221,15 +258,7 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
                 )}
               >
                 <div className="flex items-center gap-2.5">
-                  <Icon
-                    className={cn(
-                      "size-4 shrink-0",
-                      item.title === "Trending"
-                        ? "text-amber-400"
-                        : "text-white/70",
-                    )}
-                    strokeWidth={1.75}
-                  />
+                  <BrowseIcon icon={Icon} title={item.title} />
                   <span
                     className={cn(
                       "text-sm font-medium",
@@ -255,6 +284,7 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
         <DropdownMenuItem asChild className={menuItemShellClassName}>
           <Link
             href="/settings"
+            aria-current={isSettingsActive ? "page" : undefined}
             prefetch={true}
             {...routePrefetchHandlers(
               "/settings",
@@ -262,18 +292,12 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
               cancelPrefetch,
             )}
             className={cn(
-              "flex h-10 w-full items-center gap-2.5 px-3.5 text-sm font-medium text-white/70 outline-hidden transition-colors duration-150",
+              "group flex h-12 w-full items-center gap-2.5 px-3.5 text-sm font-medium text-white/90 outline-hidden transition-colors duration-150",
               "hover:bg-white/[0.06] hover:text-white data-[highlighted]:bg-white/[0.06] data-[highlighted]:text-white",
               isSettingsActive && "bg-primary/10 font-semibold text-primary",
             )}
           >
-            <Settings
-              className={cn(
-                "size-3.5 shrink-0",
-                isSettingsActive ? "text-primary" : "text-white/60",
-              )}
-              strokeWidth={1.65}
-            />
+            <BrowseIcon icon={Settings} title="Settings" />
             <span>Settings</span>
           </Link>
         </DropdownMenuItem>
@@ -281,3 +305,9 @@ export const SiteNavDesktop = ({ triggerClassName }: SiteNavDesktopProps) => {
     </DropdownMenu>
   );
 };
+
+export const SiteNavDesktop = (props: SiteNavDesktopProps) => (
+  <Suspense fallback={null}>
+    <SiteNavDesktopInner {...props} />
+  </Suspense>
+);

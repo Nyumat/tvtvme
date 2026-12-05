@@ -1,4 +1,4 @@
-import type { PlayableManifest } from "@nyumatflix/playback";
+import type { PlayableManifest } from "@tvtvme/playback";
 
 export type LivePlaybackSnapshot<TResult> = {
   result: TResult;

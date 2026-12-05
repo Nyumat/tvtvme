@@ -62,7 +62,11 @@ export class SignalsmithStretcher {
   private _pitch = 1.0;
 
   readonly inputBuffer: {
-    putSamples: (samples: Float32Array, position?: number, numFrames?: number) => void;
+    putSamples: (
+      samples: Float32Array,
+      position?: number,
+      numFrames?: number,
+    ) => void;
   };
   readonly outputBuffer: {
     readonly frameCount: number;
@@ -88,7 +92,8 @@ export class SignalsmithStretcher {
       get frameCount() {
         return self.lastOutputFrames;
       },
-      receiveSamples: (output, numFrames) => self.runProcessIfNeeded(output, numFrames),
+      receiveSamples: (output, numFrames) =>
+        self.runProcessIfNeeded(output, numFrames),
     };
   }
 
@@ -122,7 +127,10 @@ export class SignalsmithStretcher {
       this.lastOutputFrames = 0;
       return;
     }
-    this.lastOutputFrames = Math.max(1, Math.ceil(this.pendingInputFrames / this._tempo));
+    this.lastOutputFrames = Math.max(
+      1,
+      Math.ceil(this.pendingInputFrames / this._tempo),
+    );
   }
 
   clear(): void {
@@ -142,7 +150,11 @@ export class SignalsmithStretcher {
     this.outPtr = 0;
   }
 
-  private stashInput(samples: Float32Array, position: number, numFrames: number): void {
+  private stashInput(
+    samples: Float32Array,
+    position: number,
+    numFrames: number,
+  ): void {
     if (!numFrames || numFrames <= 0) {
       numFrames = (samples.length - position * this.channels) / this.channels;
     }
@@ -191,7 +203,13 @@ export class SignalsmithStretcher {
     const inLen = inFrames * this.channels;
     heapF32.set(this.pendingInput.subarray(0, inLen), inOffset);
 
-    this.mod._movi_stretch_process(this.handle, inPtr, inFrames, outPtr, outFrames);
+    this.mod._movi_stretch_process(
+      this.handle,
+      inPtr,
+      inFrames,
+      outPtr,
+      outFrames,
+    );
 
     const outOffset = outPtr >> 2;
     const outLen = outFrames * this.channels;

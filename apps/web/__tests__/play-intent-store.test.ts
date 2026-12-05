@@ -18,7 +18,12 @@ describe("play intent store", () => {
       "@/lib/playback/detail-autoplay-href"
     );
     const pushed: string[] = [];
-    requestDetailPlay((href) => pushed.push(href), "/movies/123", {
+    const router = {
+      push: vi.fn((href: string) => {
+        pushed.push(href);
+      }),
+    };
+    requestDetailPlay(router, "/movies/123", {
       mediaType: "movie",
     });
 
@@ -35,7 +40,12 @@ describe("play intent store", () => {
       "@/lib/playback/detail-autoplay-href"
     );
     const pushed: string[] = [];
-    requestDetailPlay((href) => pushed.push(href), "/tvshows/1399", {
+    const router = {
+      push: vi.fn((href: string) => {
+        pushed.push(href);
+      }),
+    };
+    requestDetailPlay(router, "/tvshows/1399", {
       mediaType: "tv",
       localCoords: { seasonNumber: 1, episodeNumber: 3 },
     });

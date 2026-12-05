@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/command";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
+import { navigateToHref } from "@/lib/view-transitions";
 import { loginHref } from "@/lib/auth/callback-url";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
 import {
@@ -120,6 +121,13 @@ export function GlobalCommandMenu() {
     action();
   }, []);
 
+  const navigateCommand = useCallback(
+    (href: string) => {
+      navigateToHref(router, href);
+    },
+    [router],
+  );
+
   const hideAll = flags.locks.browseSettings;
   const hideNoAds = hideAll || flags.locks.playbackMode;
   const hideHero = hideAll || flags.locks.heroTrailers;
@@ -128,7 +136,7 @@ export function GlobalCommandMenu() {
     <CommandDialog open={open} onOpenChange={setOpen}>
       <DialogTitle className="sr-only">Command Menu</DialogTitle>
       <DialogDescription className="sr-only">
-        Search for pages and actions across NyumatFlix
+        Search for pages and actions across tvtvme
       </DialogDescription>
       <CommandInput placeholder="Type a command or search..." />
       <CommandList>
@@ -140,7 +148,7 @@ export function GlobalCommandMenu() {
               className={commandItemClassName}
               key={href}
               value={label}
-              onSelect={() => runCommand(() => router.push(href))}
+              onSelect={() => runCommand(() => navigateCommand(href))}
             >
               <Icon className="mr-2 h-4 w-4" />
               <span>{label}</span>
@@ -151,7 +159,9 @@ export function GlobalCommandMenu() {
               className={commandItemClassName}
               key={LIVE_TV_ITEM.href}
               value={LIVE_TV_ITEM.label}
-              onSelect={() => runCommand(() => router.push(LIVE_TV_ITEM.href))}
+              onSelect={() =>
+                runCommand(() => navigateCommand(LIVE_TV_ITEM.href))
+              }
             >
               <LIVE_TV_ITEM.icon className="mr-2 h-4 w-4" />
               <span>{LIVE_TV_ITEM.label}</span>
@@ -167,7 +177,7 @@ export function GlobalCommandMenu() {
               className={commandItemClassName}
               key={href}
               value={label}
-              onSelect={() => runCommand(() => router.push(href))}
+              onSelect={() => runCommand(() => navigateCommand(href))}
             >
               <Icon className="mr-2 h-4 w-4" />
               <span>{label}</span>
@@ -183,7 +193,7 @@ export function GlobalCommandMenu() {
               className={commandItemClassName}
               key={href}
               value={label}
-              onSelect={() => runCommand(() => router.push(href))}
+              onSelect={() => runCommand(() => navigateCommand(href))}
             >
               <Icon className="mr-2 h-4 w-4" />
               <span>{label}</span>
@@ -205,7 +215,7 @@ export function GlobalCommandMenu() {
               className={commandItemClassName}
               value="Sign in"
               onSelect={() =>
-                runCommand(() => router.push(loginHref(pathname)))
+                runCommand(() => navigateCommand(loginHref(pathname)))
               }
             >
               <LogIn className="mr-2 h-4 w-4" />

@@ -4,6 +4,7 @@ import { resolveWingsTmdbLookup } from "../tmdb-lookup";
 import { getKisskhKey } from "./kisskh-kkey";
 import {
   KISSKH_DETAIL_LOOKUP_LIMIT,
+  parseKisskhReleaseYear,
   pickKisskhDrama,
   pickKisskhEpisode,
   pickKisskhSearchHits,
@@ -75,6 +76,7 @@ const readDrama = (
     title,
     type,
     episodes: readEpisodes(value.episodes),
+    releaseYear: parseKisskhReleaseYear(value.releaseDate),
   };
 };
 
@@ -126,11 +128,20 @@ export async function scrapeKisskh(
       };
     }
 
-    const searchUrl = `${KISSKH_ORIGIN}/api/DramaList/Search?q=${encodeURIComponent(lookup.title)}&type=0`;
-    const hits = pickKisskhSearchHits(
-      readSearchHits(await fetchKisskhJson(searchUrl, input.signal)),
-      lookup.title,
-    ).slice(0, KISSKH_DETAIL_LOOKUP_LIMIT);
+    const seasonNumber =
+      input.mediaType === "tv" ? (input.seasonNumber ?? 1) : 1;
+    const search = async (query: string) => {
+      const searchUrl = `${KISSKH_ORIGIN}/api/DramaList/Search?q=${encodeURIComponent(query)}&type=0`;
+      return pickKisskhSearchHits(
+        readSearchHits(await fetchKisskhJson(searchUrl, input.signal)),
+        lookup.title,
+        seasonNumber,
+      ).slice(0, KISSKH_DETAIL_LOOKUP_LIMIT);
+    };
+    const hits = await search(lookup.title);
+    if (hits.length === 0 && seasonNumber > 1) {
+      hits.push(...(await search(`${lookup.title} Season ${seasonNumber}`)));
+    }
 
     if (hits.length === 0) {
       return {
@@ -152,7 +163,9 @@ export async function scrapeKisskh(
       )
     ).filter((drama): drama is KisskhDramaCandidate => drama !== null);
 
-    const drama = pickKisskhDrama(dramas, input.mediaType);
+    const drama = pickKisskhDrama(dramas, input.mediaType, {
+      year: seasonNumber > 1 ? lookup.seasonYears?.[seasonNumber] : lookup.year,
+    });
     const episode = drama
       ? pickKisskhEpisode(drama.episodes, {
           mediaType: input.mediaType,

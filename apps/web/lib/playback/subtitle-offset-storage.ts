@@ -4,42 +4,14 @@ import {
 } from "@/lib/playback/progress-storage";
 import { clampSubtitleOffset } from "@/lib/playback/subtitle-offset";
 
-export const SUBTITLE_OFFSET_STORAGE_KEY =
-  "nyumatflix.playback.subtitle-offset";
+export const SUBTITLE_OFFSET_STORAGE_KEY = "tvtvme.playback.subtitle-offset";
 
 export type SubtitleOffsetMap = Record<string, Record<string, number>>;
 
-const readMap = (): SubtitleOffsetMap => {
-  if (typeof window === "undefined") {
-    return {};
-  }
-
-  try {
-    const raw = window.localStorage.getItem(SUBTITLE_OFFSET_STORAGE_KEY);
-    if (!raw) {
-      return {};
-    }
-
-    const parsed = JSON.parse(raw) as SubtitleOffsetMap;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-};
-
+let sessionOffsets: SubtitleOffsetMap = {};
+const readMap = (): SubtitleOffsetMap => sessionOffsets;
 const writeMap = (map: SubtitleOffsetMap): void => {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  try {
-    window.localStorage.setItem(
-      SUBTITLE_OFFSET_STORAGE_KEY,
-      JSON.stringify(map),
-    );
-  } catch {
-    void 0;
-  }
+  sessionOffsets = map;
 };
 
 export const subtitleOffsetScopeKey = (key: PlaybackProgressKey): string =>

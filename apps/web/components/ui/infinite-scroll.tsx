@@ -33,6 +33,8 @@ type UnifiedGridProps = {
   unifiedGrid: true;
   gridType: "movie" | "tv" | "multi";
   gridItemsPerRow?: number;
+  gridColumns?: "auto" | 1 | 2 | 3 | 4 | 5 | 6;
+  gridPresentation?: "showcase" | "catalog";
   initialItems: MediaItem[];
   initialOffset?: number | null;
   className?: string;
@@ -50,6 +52,8 @@ type GenericInfiniteScrollProps<T extends { id?: number | string }> = {
   unifiedGrid?: false;
   gridType?: never;
   gridItemsPerRow?: never;
+  gridColumns?: never;
+  gridPresentation?: never;
   initialItems?: T[];
   initialOffset?: number | null;
   itemsPerRow?: number;
@@ -85,6 +89,8 @@ export function InfiniteScroll<T extends { id?: number | string }>(
     initialSeenIds,
     gridType,
     gridItemsPerRow,
+    gridColumns,
+    gridPresentation,
     renderContent,
     children,
   } = props;
@@ -182,6 +188,8 @@ export function InfiniteScroll<T extends { id?: number | string }>(
           items={allItems}
           type={gridType}
           itemsPerRow={gridItemsPerRow}
+          gridColumns={gridColumns}
+          presentation={gridPresentation}
         />
       );
     }
@@ -201,6 +209,8 @@ export function InfiniteScroll<T extends { id?: number | string }>(
     gridType,
     allItems,
     gridItemsPerRow,
+    gridColumns,
+    gridPresentation,
     renderContent,
     genericItems,
     isPending,

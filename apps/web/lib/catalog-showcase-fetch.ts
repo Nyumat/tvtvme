@@ -3,8 +3,8 @@ import { runInChunks } from "@/lib/server/chunked-parallel";
 import {
   filterReleasedMovies,
   filterReleasedTvShows,
-  getTodayIsoDateUtc,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import { makeEntityKey } from "@/lib/catalog-page-dedupe";
 import { filterFamilySafeCatalogShowcaseItems } from "@/lib/catalog-showcase-family-safe";
 import { filterWithPosterPath } from "@/lib/media-poster-path";
@@ -136,7 +136,7 @@ const fetchShowcaseRowsForDefs = async (
 ): Promise<
   Array<{ rowId: string; title: string; href: string; items: MediaItem[] }>
 > => {
-  const latestReleaseDate = getTodayIsoDateUtc();
+  const latestReleaseDate = await getCachedTodayIsoDateUtc();
   const globalSeen = new Set<string>(
     excludeIds.map((id) => makeEntityKey(id, mediaType)),
   );
@@ -163,8 +163,8 @@ const fetchShowcaseRowsForDefs = async (
         const base = raw.results.map((r) => def.mapItem(r));
         const released =
           mediaType === "movie"
-            ? filterReleasedMovies(base)
-            : filterReleasedTvShows(base);
+            ? filterReleasedMovies(base, latestReleaseDate)
+            : filterReleasedTvShows(base, latestReleaseDate);
         const withPoster = filterWithPosterPath(released);
         const familySafe = filterFamilySafeCatalogShowcaseItems(
           withPoster.map((item) => ({
@@ -227,12 +227,26 @@ export const fetchCatalogShowcaseRows = async (
   pageKey: "movies" | "tv",
   region: string,
   excludeIds: number[],
+  selectedGenre?: string,
 ): Promise<
   Array<{ rowId: string; title: string; href: string; items: MediaItem[] }>
 > => {
   const mediaType = pageKey === "movies" ? "movie" : "tv";
   const defs = pageKey === "movies" ? movieShowcase : tvShowcase;
-  return fetchShowcaseRowsForDefs(defs, mediaType, region, excludeIds);
+  const selected = defs.find((def) => def.title === selectedGenre) ?? defs[0];
+  const rows = await fetchShowcaseRowsForDefs(
+    [selected],
+    mediaType,
+    region,
+    excludeIds,
+  );
+  // Keep every genre selectable without fetching or enriching hidden titles.
+  return defs.map((def) => ({
+    rowId: def.id,
+    title: def.title,
+    href: def.href,
+    items: def.id === selected.id ? (rows[0]?.items ?? []) : [],
+  }));
 };
 
 export const fetchProviderCatalogShowcaseRows = async (

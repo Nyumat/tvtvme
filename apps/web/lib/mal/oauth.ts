@@ -184,6 +184,7 @@ export async function handleMalAuthSuccess(
     .limit(1);
 
   let targetUserId: string;
+  let isNewUser = false;
 
   if (
     existingMalAccount &&
@@ -225,7 +226,7 @@ export async function handleMalAuthSuccess(
     });
   } else {
     // No one owns this MAL account, and there's no active session — create
-    // a brand-new NyumatFlix account for it (sign-up via MAL).
+    // a brand-new tvtvme account for it (sign-up via MAL).
     const newUserId = crypto.randomUUID();
     await db.insert(users).values({
       id: newUserId,
@@ -246,6 +247,7 @@ export async function handleMalAuthSuccess(
     });
 
     targetUserId = newUserId;
+    isNewUser = true;
   }
 
   // auth.ts uses `session: { strategy: "jwt" }`, so the session cookie must
@@ -284,9 +286,9 @@ export async function handleMalAuthSuccess(
     expires: sessionExpires,
   });
 
-  const returnUrl = safeAuthCallbackPath(
-    cookieStore.get(REDIRECT_COOKIE_NAME)?.value,
-  );
+  const returnUrl = isNewUser
+    ? "/settings"
+    : safeAuthCallbackPath(cookieStore.get(REDIRECT_COOKIE_NAME)?.value);
 
   await clearMalOAuthCookies();
 

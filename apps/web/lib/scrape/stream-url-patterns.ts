@@ -11,6 +11,7 @@ export const looksLikeHlsStreamUrl = (url: string): boolean =>
   /(?:vixsrc\.to|vixcloud\.co)\/playlist\//i.test(url) ||
   /wormhole\.filmu\.in\/proxy\/m3u8/i.test(url) ||
   /ani\.pm\/api\/anime\/src\/hls(?:[?#].*|$)/i.test(url) ||
+  /anikino\.net\/api\/m3u8-proxy(?:[?#].*|$)/i.test(url) ||
   /\/pl\/[A-Za-z0-9._-]{20,}/i.test(url);
 
 /** Tokenized masters often block child playlist probes from datacenter IPs. */

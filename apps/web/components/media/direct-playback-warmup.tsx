@@ -2,6 +2,9 @@
 
 import { useCallback, useState } from "react";
 
+import { usePlayerEngine } from "@/hooks/use-movi-preview";
+import { notifyPlaybackPrefetchIntent } from "@/lib/player/prefetch-policy";
+
 import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
 import { prefetchDirectPlayerModules } from "@/lib/direct/prefetch-playback-player";
 import { loadMoviPlayer, MOVI_PLAYER_SCRIPT } from "@/lib/player/load-player";
@@ -14,6 +17,7 @@ export const DETAIL_PAGE_PATTERN = /^\/(movies|tvshows|anime)\/[^/]+/;
 
 type WarmDirectPlaybackOptions = {
   usesDirectPlayback?: boolean;
+  warmMovi?: boolean;
 };
 
 export function warmDirectPlaybackOnPlayIntent(
@@ -23,6 +27,7 @@ export function warmDirectPlaybackOnPlayIntent(
     return;
   }
 
+  notifyPlaybackPrefetchIntent();
   prefetchDirectPlayerModules();
 
   if ("serviceWorker" in navigator) {
@@ -31,12 +36,13 @@ export function warmDirectPlaybackOnPlayIntent(
       .catch(() => undefined);
   }
 
-  if (options.usesDirectPlayback) {
-    void loadMoviPlayer();
+  if (options.usesDirectPlayback && options.warmMovi) {
+    void loadMoviPlayer().catch(() => undefined);
   }
 }
 
 export function usePlayIntentDirectPlaybackWarmup() {
+  const { isMovi } = usePlayerEngine();
   const selectedServer = usePlaybackModeStore((state) => state.selectedServer);
   const { directScrapeProviderAvailable } = useFeatureFlags();
   const [shouldPreloadMovi, setShouldPreloadMovi] = useState(false);
@@ -45,14 +51,14 @@ export function usePlayIntentDirectPlaybackWarmup() {
     directScrapeProviderAvailable && isScrapeServer(selectedServer);
 
   const warmPlayback = useCallback(() => {
-    warmDirectPlaybackOnPlayIntent({ usesDirectPlayback });
-    if (usesDirectPlayback) {
+    warmDirectPlaybackOnPlayIntent({ usesDirectPlayback, warmMovi: isMovi });
+    if (usesDirectPlayback && isMovi) {
       setShouldPreloadMovi(true);
     }
-  }, [usesDirectPlayback]);
+  }, [isMovi, usesDirectPlayback]);
 
   const preloadLink =
-    shouldPreloadMovi && usesDirectPlayback ? (
+    shouldPreloadMovi && usesDirectPlayback && isMovi ? (
       <link rel="modulepreload" href={MOVI_PLAYER_SCRIPT} />
     ) : null;
 

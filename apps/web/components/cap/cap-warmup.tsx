@@ -3,14 +3,14 @@
 import { isCapDevBypassEnabled } from "@/lib/cap/constants";
 import { warmCapWidgetAssets } from "@/lib/cap/warmup-client";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 
 const CAP_WARMUP_ROUTE =
   /^\/(?:movies|tvshows|anime)\/[^/]+(?:\/.*)?$|^\/live(?:\/|$)/;
 
 const isCapWarmupRoute = (pathname: string) => CAP_WARMUP_ROUTE.test(pathname);
 
-export function CapWarmup() {
+function CapWarmupInner() {
   const pathname = usePathname();
 
   useEffect(() => {
@@ -19,4 +19,12 @@ export function CapWarmup() {
   }, [pathname]);
 
   return null;
+}
+
+export function CapWarmup() {
+  return (
+    <Suspense fallback={null}>
+      <CapWarmupInner />
+    </Suspense>
+  );
 }

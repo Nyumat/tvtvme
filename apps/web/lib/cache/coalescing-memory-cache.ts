@@ -1,3 +1,5 @@
+import { readMemoryCacheClock } from "@/lib/cache/memory-cache-clock";
+
 type CacheEntry = {
   value: unknown;
   expiresAt: number;
@@ -28,7 +30,7 @@ export class CoalescingMemoryCache {
       return undefined;
     }
 
-    if (Date.now() >= entry.expiresAt) {
+    if (readMemoryCacheClock() >= entry.expiresAt) {
       this.storage.delete(key);
       return undefined;
     }
@@ -39,7 +41,7 @@ export class CoalescingMemoryCache {
   set<T>(key: string, value: T): void {
     this.storage.set(key, {
       value,
-      expiresAt: Date.now() + this.ttlMs,
+      expiresAt: readMemoryCacheClock() + this.ttlMs,
     });
 
     if (this.storage.size <= this.maxEntries) {

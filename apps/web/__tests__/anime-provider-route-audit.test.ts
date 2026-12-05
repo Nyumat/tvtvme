@@ -89,7 +89,7 @@ describe("anime provider route audit", () => {
           `kitsu-${kitsuId} (anilist-${anilistId}) resolved to ${href}`,
         );
       }
-      if (!href.includes(`/anime/anilist-${anilistId}`)) {
+      if (href.split("?")[0] !== `/anime/${anilistId}`) {
         failures.push(
           `kitsu-${kitsuId} (anilist-${anilistId}) expected anilist href, got ${href}`,
         );

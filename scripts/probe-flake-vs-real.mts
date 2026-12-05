@@ -269,18 +269,6 @@ printSection(
 console.log("\n=== Verdict ===");
 const verdicts: string[] = [];
 
-const vkFails = TMDB_CASES.filter((t) => {
-  const c = tmdbGrid.get(tmdbKey(t.label, "vidking"))!;
-  return classify(c) === "stable-fail";
-}).map((t) => t.label);
-const vkFlake = TMDB_CASES.filter((t) => {
-  const c = tmdbGrid.get(tmdbKey(t.label, "vidking"))!;
-  return classify(c) === "flake";
-}).map((t) => t.label);
-if (vkFails.length)
-  verdicts.push(`vidking stable-fail on: ${vkFails.join(", ")}`);
-if (vkFlake.length) verdicts.push(`vidking flaky on: ${vkFlake.join(", ")}`);
-
 const vxFails = TMDB_CASES.filter((t) => {
   const c = tmdbGrid.get(tmdbKey(t.label, "vixsrc"))!;
   return classify(c) === "stable-fail";

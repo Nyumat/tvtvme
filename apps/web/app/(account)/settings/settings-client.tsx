@@ -1,15 +1,11 @@
 "use client";
 
-import {
-  useFeatureFlags,
-  useFeatureFlagsReady,
-} from "@/components/providers/feature-flags-provider";
-import { useAmbientGlowEnabled } from "@/hooks/use-ambient-glow-enabled";
+import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
 import { usePasskeysEnabled } from "@/hooks/use-passkeys-enabled";
+import { DevelopmentAccountSwitcher } from "@/components/auth/development-account-switcher";
 import { AvatarAccentPicker } from "@/components/settings/avatar-accent-picker";
 import { PasskeysPanel } from "@/components/settings/passkeys-panel";
 import { MalSyncPanel } from "@/components/settings/mal-sync-panel";
-import { PlaybackPreferencesPanel } from "@/components/settings/playback-preferences-panel";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -23,14 +19,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { ProfileAvatar } from "@/components/user/profile-avatar";
 import { loginHref } from "@/lib/auth/callback-url";
 import { resolveAuthSession } from "@/lib/auth/session-state";
-import { useCatalogCardStyle } from "@/lib/catalog-card-presentation";
 import type { MalSyncStatusResponse } from "@/lib/mal/types";
-import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
-import { scrapeServer, useServerStore } from "@/lib/stores/server-store";
 import {
   AVATAR_PRESETS,
   AVATAR_VARIANT_LABELS,
@@ -47,16 +39,11 @@ import { cn } from "@/lib/utils";
 import {
   ChevronLeft,
   ChevronRight,
-  ImageIcon,
-  LayoutGrid,
   Loader2,
   LogIn,
   LogOut,
-  ShieldOff,
   Shuffle,
-  Sparkles,
   Trash2,
-  Volume2,
 } from "lucide-react";
 import type { Session } from "next-auth";
 import { signOut, useSession } from "next-auth/react";
@@ -71,49 +58,12 @@ interface SettingsClientProps {
 
 export function SettingsClient({ session }: SettingsClientProps) {
   const flags = useFeatureFlags();
-  const flagsReady = useFeatureFlagsReady();
   const { data: clientSession, status, update: updateSession } = useSession();
   const activeSession = resolveAuthSession(clientSession, status, session);
   const isSignedIn = Boolean(activeSession?.user?.id);
 
-  const noAdsMode = useAppSettingsStore((state) => state.noAdsMode);
-  const disableHeroTrailers = useAppSettingsStore(
-    (state) => state.disableHeroTrailers,
-  );
-  const disableHoverSound = useAppSettingsStore(
-    (state) => state.disableHoverSound,
-  );
-  const ambientGlow = useAppSettingsStore((state) => state.ambientGlow);
-  const setNoAdsMode = useAppSettingsStore((state) => state.setNoAdsMode);
-  const setDisableHeroTrailers = useAppSettingsStore(
-    (state) => state.setDisableHeroTrailers,
-  );
-  const setDisableHoverSound = useAppSettingsStore(
-    (state) => state.setDisableHoverSound,
-  );
-  const setAmbientGlow = useAppSettingsStore((state) => state.setAmbientGlow);
-  const catalogCardStyle = useCatalogCardStyle();
-  const setCatalogCardStyle = useAppSettingsStore(
-    (state) => state.setCatalogCardStyle,
-  );
-  const setSelectedServer = useServerStore((state) => state.setSelectedServer);
-
   const passkeysEnabled = usePasskeysEnabled();
-  const ambientGlowEnabled = useAmbientGlowEnabled();
-  const hideAll = flags?.locks.browseSettings ?? false;
-  const hideNoAds = hideAll || !flagsReady || flags?.locks.playbackMode;
-  const hideHero = hideAll || flags?.locks.heroTrailers;
-  const lockCatalogCards =
-    flags?.experienceDefaults.lockCatalogCardStyle ?? false;
   const malSyncEnabled = flags?.malSync ?? true;
-  const showPreferences = !(hideNoAds && hideHero);
-
-  const handleNoAdsModeChange = (enabled: boolean) => {
-    setNoAdsMode(enabled);
-    if (enabled) {
-      setSelectedServer(scrapeServer, { userInitiated: true });
-    }
-  };
 
   const userEmail = activeSession?.user?.email ?? "";
   const userName = activeSession?.user?.name ?? "";
@@ -137,94 +87,11 @@ export function SettingsClient({ session }: SettingsClientProps) {
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [malPicture, setMalPicture] = useState<string | null>(null);
   const avatarCarouselRef = useRef<HTMLDivElement>(null);
-  const avatarCarouselPaused = useRef(false);
-  const avatarCarouselResumeTimeout = useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null);
-
-  const avatarCarouselSeeds = useMemo(
-    () => [...AVATAR_PRESETS, ...AVATAR_PRESETS, ...AVATAR_PRESETS],
-    [],
-  );
-
-  const handleAvatarCarouselScroll = () => {
-    const el = avatarCarouselRef.current;
-    if (!el) return;
-    const third = el.scrollWidth / 3;
-    if (!(third > 0)) return;
-    if (el.scrollLeft >= third * 2) {
-      el.scrollLeft -= third;
-    } else if (el.scrollLeft <= 0) {
-      el.scrollLeft += third;
-    }
-  };
-
-  const pauseAvatarCarouselTemporarily = (
-    resumeAfterMs: number | null = null,
-  ) => {
-    avatarCarouselPaused.current = true;
-    if (avatarCarouselResumeTimeout.current) {
-      clearTimeout(avatarCarouselResumeTimeout.current);
-      avatarCarouselResumeTimeout.current = null;
-    }
-    if (resumeAfterMs !== null) {
-      avatarCarouselResumeTimeout.current = setTimeout(() => {
-        avatarCarouselPaused.current = false;
-      }, resumeAfterMs);
-    }
-  };
-
-  const resumeAvatarCarousel = () => {
-    if (avatarCarouselResumeTimeout.current) {
-      clearTimeout(avatarCarouselResumeTimeout.current);
-      avatarCarouselResumeTimeout.current = null;
-    }
-    avatarCarouselPaused.current = false;
-  };
-
   const scrollAvatarCarousel = (direction: 1 | -1) => {
     const el = avatarCarouselRef.current;
     if (!el) return;
-    pauseAvatarCarouselTemporarily(3000);
     el.scrollBy({ left: direction * el.clientWidth * 0.6, behavior: "smooth" });
   };
-
-  useEffect(() => {
-    const el = avatarCarouselRef.current;
-    if (!el) return;
-    const third = el.scrollWidth / 3;
-    if (third > 0) {
-      el.scrollLeft = third;
-    }
-    const reduceMotion = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    if (reduceMotion) return;
-    let raf = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const deltaMs = Math.min(now - last, 50);
-      last = now;
-      if (
-        !avatarCarouselPaused.current &&
-        document.visibilityState === "visible"
-      ) {
-        el.scrollLeft += (deltaMs / 1000) * 28;
-        const loopThird = el.scrollWidth / 3;
-        if (loopThird > 0 && el.scrollLeft >= loopThird * 2) {
-          el.scrollLeft -= loopThird;
-        }
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      if (avatarCarouselResumeTimeout.current) {
-        clearTimeout(avatarCarouselResumeTimeout.current);
-      }
-    };
-  }, []);
 
   const handleMalStatusChange = (status: MalSyncStatusResponse | null) => {
     setMalPicture(status?.connected ? (status.malPicture ?? null) : null);
@@ -328,10 +195,18 @@ export function SettingsClient({ session }: SettingsClientProps) {
         );
       }
 
-      await updateSession({
-        name: trimmedName,
-        image: avatarToken,
-      });
+      // Only send fields that actually changed; `profileDirty` already guards
+      // the nothing-changed case above, this avoids redundant JWT rewrites.
+      const sessionUpdate: { name?: string; image?: string } = {};
+      if (trimmedName !== (userName ?? "").trim()) {
+        sessionUpdate.name = trimmedName;
+      }
+      if (avatarSelectionChanged) {
+        sessionUpdate.image = avatarToken;
+      }
+      if (Object.keys(sessionUpdate).length > 0) {
+        await updateSession(sessionUpdate);
+      }
       toast.success("Profile updated");
     } catch (error) {
       console.error("Error saving profile:", error);
@@ -363,7 +238,7 @@ export function SettingsClient({ session }: SettingsClientProps) {
   };
 
   return (
-    <div className="relative mx-auto min-h-[calc(100vh-7rem)] w-full max-w-7xl px-4 pt-16 pb-14 md:pt-20 lg:pt-24">
+    <div className="relative mx-auto min-h-[calc(100vh-7rem)] w-full max-w-6xl px-4 pt-16 pb-14 md:pt-20 lg:pt-24">
       <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/55 shadow-xl shadow-black/20 backdrop-blur-xl">
         <div className="border-b border-white/10 px-4 py-5 md:px-6">
           <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl">
@@ -371,10 +246,10 @@ export function SettingsClient({ session }: SettingsClientProps) {
           </h1>
         </div>
 
-        <section className="space-y-5 border-b border-white/10 px-4 py-5 md:px-6">
+        <section className="min-w-0 space-y-4 border-b border-white/10 px-4 py-5 md:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold tracking-tight text-foreground">
+              <h2 className="text-lg font-semibold tracking-tight text-foreground">
                 Account
               </h2>
               {isSignedIn && isSetupName && !userName ? (
@@ -427,7 +302,7 @@ export function SettingsClient({ session }: SettingsClientProps) {
 
           {isSignedIn ? (
             <div className="space-y-4">
-              <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+              <div className="pb-4">
                 <div className="flex flex-col gap-5 lg:flex-row lg:items-center">
                   <div className="flex shrink-0 flex-col items-center">
                     <div className="relative size-24 overflow-hidden rounded-full border border-white/15 bg-white/5 p-0.5 ring-2 ring-primary/20">
@@ -477,7 +352,7 @@ export function SettingsClient({ session }: SettingsClientProps) {
                 </div>
               </div>
 
-              <div className="space-y-4 rounded-xl border border-white/10 bg-black/20 p-4">
+              <div className="space-y-4 border-t border-white/10 pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Label>Avatar</Label>
                   <Button
@@ -522,23 +397,12 @@ export function SettingsClient({ session }: SettingsClientProps) {
                   />
                 </div>
 
-                <div
-                  className="group/carousel relative"
-                  onMouseEnter={() => pauseAvatarCarouselTemporarily()}
-                  onMouseLeave={resumeAvatarCarousel}
-                  onFocus={() => pauseAvatarCarouselTemporarily()}
-                  onBlur={resumeAvatarCarousel}
-                >
+                <div className="group/carousel relative">
                   <div
                     ref={avatarCarouselRef}
-                    onScroll={handleAvatarCarouselScroll}
-                    onTouchStart={() => pauseAvatarCarouselTemporarily()}
-                    onTouchEnd={() => pauseAvatarCarouselTemporarily(2500)}
-                    onPointerDown={() => pauseAvatarCarouselTemporarily()}
-                    onPointerUp={() => pauseAvatarCarouselTemporarily(2500)}
                     className="flex gap-2 overflow-x-auto pb-1 scrollbar-none"
                   >
-                    {avatarCarouselSeeds.map((seed, index) => {
+                    {AVATAR_PRESETS.map((seed) => {
                       const token = encodeAvatarToken(
                         selectedAvatarVariant,
                         seed,
@@ -547,15 +411,12 @@ export function SettingsClient({ session }: SettingsClientProps) {
 
                       return (
                         <button
-                          key={`${seed}-${index}`}
+                          key={seed}
                           type="button"
-                          tabIndex={index < AVATAR_PRESETS.length ? 0 : -1}
-                          aria-hidden={index >= AVATAR_PRESETS.length}
                           aria-label={`Select ${AVATAR_VARIANT_LABELS[selectedAvatarVariant]} avatar ${seed}`}
                           aria-pressed={selectedAvatarSeed === seed}
                           onClick={() => {
                             setSelectedAvatarSeed(seed);
-                            pauseAvatarCarouselTemporarily(2500);
                           }}
                           className={cn(
                             "group w-24 shrink-0 snap-start flex-col items-center gap-1 rounded-xl border p-1.5 transition flex",
@@ -613,101 +474,24 @@ export function SettingsClient({ session }: SettingsClientProps) {
               </Link>
             </Button>
           )}
-        </section>
-
-        <div
-          className={cn(
-            "grid lg:items-start",
-            showPreferences && "lg:grid-cols-2",
-          )}
-        >
-          {showPreferences ? (
-            <div className="min-w-0 lg:border-r lg:border-white/10">
-              <section className="px-4 py-5 md:px-6">
-                <h2 className="text-sm font-bold tracking-tight text-foreground">
-                  Playback
-                </h2>
-
-                <div className="divide-y divide-white/8">
-                  <div className="py-3.5">
-                    <PlaybackPreferencesPanel />
-                  </div>
-                  {!hideNoAds ? (
-                    <SettingSwitchRow
-                      icon={ShieldOff}
-                      title="No ads mode"
-                      description="Hides iframe at server selection and skips embed fallback"
-                      checked={noAdsMode}
-                      onCheckedChange={handleNoAdsModeChange}
-                    />
-                  ) : null}
-                  {!hideHero ? (
-                    <SettingSwitchRow
-                      icon={ImageIcon}
-                      title="Static hero"
-                      description="See backdrop image instead of autoplay trailers on detail pages"
-                      checked={disableHeroTrailers}
-                      onCheckedChange={setDisableHeroTrailers}
-                    />
-                  ) : null}
-                  <SettingSwitchRow
-                    icon={Volume2}
-                    title="Card hover sounds"
-                    description="Play sounds when hovering posters and cards"
-                    checked={!disableHoverSound}
-                    onCheckedChange={(enabled) =>
-                      setDisableHoverSound(!enabled)
-                    }
-                  />
-                  {!lockCatalogCards ? (
-                    <SettingSwitchRow
-                      icon={LayoutGrid}
-                      title="Wide catalog cards"
-                      description="Wide cards with trailer preview on hover when available"
-                      checked={catalogCardStyle === "backdrop"}
-                      onCheckedChange={(enabled) =>
-                        setCatalogCardStyle(enabled ? "backdrop" : "poster")
-                      }
-                    />
-                  ) : null}
-                  {ambientGlowEnabled ? (
-                    <SettingSwitchRow
-                      icon={Sparkles}
-                      title="Ambient glow"
-                      description="Bloom the player with colors from the video"
-                      checked={ambientGlow}
-                      onCheckedChange={setAmbientGlow}
-                    />
-                  ) : null}
-                </div>
-              </section>
+          {isSignedIn && passkeysEnabled ? (
+            <div className="border-t border-white/10 pt-5">
+              <PasskeysPanel />
             </div>
           ) : null}
+          {malSyncEnabled ? (
+            <div className="border-t border-white/10 pt-5">
+              <MalSyncPanel
+                isSignedIn={isSignedIn}
+                onStatusChange={handleMalStatusChange}
+              />
+            </div>
+          ) : null}
+        </section>
 
-          <div className="min-w-0">
-            {isSignedIn && passkeysEnabled ? (
-              <section className="space-y-3 border-t border-white/10 px-4 py-5 md:px-6 lg:border-t-0">
-                <PasskeysPanel />
-              </section>
-            ) : null}
-
-            {malSyncEnabled ? (
-              <section
-                className={cn(
-                  "space-y-2 border-t border-white/10 px-4 py-5 md:px-6",
-                )}
-              >
-                <h2 className="text-sm font-bold tracking-tight text-foreground">
-                  Integrations
-                </h2>
-                <MalSyncPanel
-                  isSignedIn={isSignedIn}
-                  onStatusChange={handleMalStatusChange}
-                />
-              </section>
-            ) : null}
-          </div>
-        </div>
+        {process.env.NODE_ENV === "development" ? (
+          <DevelopmentAccountSwitcher />
+        ) : null}
       </div>
 
       <AlertDialog
@@ -744,43 +528,6 @@ export function SettingsClient({ session }: SettingsClientProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
-  );
-}
-
-function SettingSwitchRow({
-  icon: Icon,
-  title,
-  description,
-  checked,
-  onCheckedChange,
-  disabled = false,
-}: {
-  icon: typeof ShieldOff;
-  title: string;
-  description: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-3.5">
-      <div className="flex min-w-0 items-start gap-3">
-        <Icon
-          className="mt-0.5 size-4 shrink-0 text-zinc-300"
-          strokeWidth={1.65}
-        />
-        <div className="min-w-0 space-y-0.5">
-          <p className="text-sm font-medium text-foreground">{title}</p>
-          <p className="text-xs text-zinc-400">{description}</p>
-        </div>
-      </div>
-      <Switch
-        checked={checked}
-        onCheckedChange={onCheckedChange}
-        disabled={disabled}
-        aria-label={title}
-      />
     </div>
   );
 }

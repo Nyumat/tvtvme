@@ -8,7 +8,7 @@ type RegistryState = {
   allowedHosts: Set<string>;
 };
 
-const REGISTRY_KEY = "__nyumatflixOpenStreamRegistry";
+const REGISTRY_KEY = "__tvtvmeOpenStreamRegistry";
 
 const getRegistryState = (): RegistryState => {
   const globalStore = globalThis as typeof globalThis & {
@@ -37,7 +37,7 @@ const hostMatchesSuffix = (hostname: string, suffix: string) =>
   hostname === suffix || hostname.endsWith(`.${suffix}`);
 
 const isStreamAssetPath = (pathname: string, search: string) =>
-  /\.(?:m3u8|ts)(?:[?#].*|$)/i.test(`${pathname}${search}`);
+  /\.(?:m3u8|ts|key|m4s|mp4|vtt)(?:[?#].*|$)/i.test(`${pathname}${search}`);
 
 const isTrustedOpenStreamSourceHost = (hostname: string) =>
   TRUSTED_OPEN_STREAM_SOURCE_HOSTS.has(hostname);

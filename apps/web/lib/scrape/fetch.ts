@@ -1,4 +1,8 @@
 import "server-only";
+import { fetchEffect, runEffect, type EffectFetch } from "@/lib/effect";
+import { readBoundedBody } from "@/lib/http/read-bounded-body";
+
+import { fetchCurlResponse } from "./curl-response";
 
 import type { Dispatcher } from "undici";
 import {
@@ -7,8 +11,6 @@ import {
   scrapeProxyUrl,
 } from "./proxy";
 import { scrapeUpstreamHeaders } from "./upstream-headers";
-import { isVidKingCdnHostname, isVidKingCdnUrl } from "./vidking-cdn-url";
-import { isWingsApiHostname } from "./vidking-constants";
 import {
   rotateScrapeVpnEgress,
   scrapeRateLimitRotateHostname,
@@ -21,15 +23,17 @@ import {
 } from "./abort";
 import { getCachedRawFlagsSync } from "@/lib/flags/flipt-client";
 import { scrapePreferProxyHostname as scrapeEmbedProxyHostname } from "./proxy-hosts";
+import { isScrapeDirectOnlyShellHostname } from "./scrape-direct-only-hosts";
+import { isMoviesapiStreamHostname } from "./providers/moviesapi-shared";
 
 const FETCH_TIMEOUT_MS = 30_000;
 const FETCH_RETRY_ATTEMPTS = 3;
 const FETCH_RETRY_DELAY_MS = 750;
 const CURL_FALLBACK_HOSTS =
-  /(?:^kwik\.[a-z]+$|^api\.speedracelight\.com$|^cloudorchestranova\.com$|^data\.vidsrcme\.ru$|(?:^|\.)(?:uwucdn\.top|owocdn\.top|opstream11\.com|opstream16\.com|goodstream\.cc|astroliteonline\.online|tripplestream\.online|glowhavenmedia\.cyou|1x2\.space|peregrinepalaver\.space|meadowlaneeducation\.cfd|tiktokcdn\.com|\.space|\.site|\.website)$)/i;
+  /(?:^kwik\.[a-z]+$|^cloudorchestranova\.com$|^stellarconductornexus\.com$|^vidsrc\.sh$|^data\.vidsrc(?:me\.ru|\.sh)$|(?:^|\.)(?:uwucdn\.top|owocdn\.top|opstream11\.com|opstream16\.com|goodstream\.cc|astroliteonline\.online|tripplestream\.online|glowhavenmedia\.cyou|1x2\.space|peregrinepalaver\.space|meadowlaneeducation\.cfd|tiktokcdn\.com|\.space|\.site|\.website)$)/i;
 
 const VIDSRC_SCRAPE_HOST_PATTERN =
-  /(?:^|\.)vsembed\.ru$|(?:^|\.)vidsrc-embed\.ru$|(?:^|\.)data\.vidsrcme\.ru$|^cloudorchestranova\.com$|\.(?:space|site|website)$/i;
+  /(?:^|\.)vsembed\.ru$|(?:^|\.)vidsrc-embed\.ru$|(?:^|\.)data\.vidsrcme\.ru$|^data\.vidsrc\.sh$|^vidsrc\.sh$|^stellarconductornexus\.com$|^cloudorchestranova\.com$|\.(?:space|site|website)$/i;
 
 const BLOCKED_STATUSES = new Set([403, 429, 503]);
 
@@ -37,24 +41,34 @@ const BLOCKED_STATUSES = new Set([403, 429, 503]);
 export const isVidsrcScrapeHostname = (hostname: string): boolean =>
   VIDSRC_SCRAPE_HOST_PATTERN.test(hostname);
 
+const isCineruvFamilyHostname = (hostname: string): boolean =>
+  hostname === "cineruv.website" ||
+  hostname === "www.cineruv.website" ||
+  hostname === "api.cineruv.website" ||
+  hostname === "movenerds.space" ||
+  hostname === "www.movenerds.space" ||
+  hostname === "api.movenerds.space";
+
 export const scrapePreferProxyHostname = (hostname: string): boolean =>
-  isWingsApiHostname(hostname) ||
-  isVidKingCdnHostname(hostname) ||
-  hostname === "api.mkissa.net" ||
-  hostname === "api.allanime.day" ||
-  scrapeEmbedProxyHostname(hostname) ||
-  (Boolean(scrapeProxyUrl()) && isVidsrcScrapeHostname(hostname));
+  !isCineruvFamilyHostname(hostname) &&
+  (hostname === "api.mkissa.net" ||
+    hostname === "api.allanime.day" ||
+    scrapeEmbedProxyHostname(hostname) ||
+    (Boolean(scrapeProxyUrl()) && isVidsrcScrapeHostname(hostname)));
 
 export const scrapeBypassesProxyHostname = (
   hostname: string,
-  url?: string,
+  _url?: string,
 ): boolean => {
-  // VidEasy/VidKing CDN tokens are minted on VPN egress — never bypass gluetun.
-  if (url && isVidKingCdnUrl(url)) {
+  // MoviesAPI Vidora CDNs should use gluetun when configured (not blanket workers.dev direct).
+  if (isMoviesapiStreamHostname(hostname)) {
     return false;
   }
-  if (isVidKingCdnHostname(hostname)) {
-    return false;
+
+  // Cineruv / MovieNerds JSON and their HLS proxy live on *.website / *.space.
+  // Those suffixes match the VidSrc proxy rule, but these hosts play from direct egress.
+  if (isCineruvFamilyHostname(hostname)) {
+    return true;
   }
 
   // Softsub CDN — must bypass before the VidSrc `*.space` host pattern.
@@ -67,6 +81,16 @@ export const scrapeBypassesProxyHostname = (
     return true;
   }
 
+  // Megaplay mirror CDNs (kotocdn.site, nekostream, etc.) — segment fanout
+  // must not share one gluetun IP via the VidSrc `*.site` proxy rule.
+  if (
+    /^megap\./i.test(hostname) ||
+    hostname === "cdn.watching.onl" ||
+    /^(?:kotocdn|nekostream|mikora|norami|akirax|shiora)\./i.test(hostname)
+  ) {
+    return true;
+  }
+
   // Local dev has no VPN proxy — direct egress is fine. Prod must use gluetun so
   // JWT mint + playback share the same residential exit IP, not the VPS IP.
   if (isVidsrcScrapeHostname(hostname)) {
@@ -74,9 +98,17 @@ export const scrapeBypassesProxyHostname = (
   }
 
   return (
+    isScrapeDirectOnlyShellHostname(hostname) ||
     hostname === "graphql.anilist.co" ||
+    hostname === "www.wco.tv" ||
+    hostname === "wcostream.com" ||
+    hostname.endsWith(".wcostream.com") ||
+    hostname === "cdn.animeonsen.xyz" ||
     hostname === "cdn.allanime.day" ||
     hostname === "mkissa.to" ||
+    hostname === "vidnest.fun" ||
+    hostname === "new.vidnest.fun" ||
+    hostname === "promox.vidnest.fun" ||
     hostname === "api.kyren.moe" ||
     hostname === "kyren.moe" ||
     /(?:^|\.)(?:vivibebe\.site|megaplay\.buzz)$/.test(hostname) ||
@@ -89,7 +121,44 @@ export const scrapeBypassesProxyHostname = (
 
 type HostEgressPreference = "direct" | "proxy";
 
-const hostEgressPreference = new Map<string, HostEgressPreference>();
+const HOST_EGRESS_TTL_MS = 5 * 60_000;
+const MAX_HOST_EGRESS_ENTRIES = 128;
+const hostEgressPreference = new Map<
+  string,
+  { preference: HostEgressPreference; expiresAt: number }
+>();
+
+const preferredEgressForHost = (
+  hostname: string,
+): HostEgressPreference | undefined => {
+  const entry = hostEgressPreference.get(hostname);
+  if (!entry) return;
+  if (entry.expiresAt <= Date.now()) {
+    hostEgressPreference.delete(hostname);
+    return;
+  }
+  return entry.preference;
+};
+
+const rememberHostEgress = (
+  hostname: string,
+  preference: HostEgressPreference,
+): void => {
+  const now = Date.now();
+  for (const [host, entry] of hostEgressPreference) {
+    if (entry.expiresAt <= now) hostEgressPreference.delete(host);
+  }
+  hostEgressPreference.delete(hostname);
+  while (hostEgressPreference.size >= MAX_HOST_EGRESS_ENTRIES) {
+    const oldest = hostEgressPreference.keys().next().value;
+    if (oldest === undefined) break;
+    hostEgressPreference.delete(oldest);
+  }
+  hostEgressPreference.set(hostname, {
+    preference,
+    expiresAt: now + HOST_EGRESS_TTL_MS,
+  });
+};
 
 export const resetScrapeHostEgressPreferences = (): void => {
   hostEgressPreference.clear();
@@ -107,7 +176,7 @@ type ScrapeFetchInit = RequestInit & {
   headers?: Record<string, string>;
   curlFallback?: boolean;
   timeoutMs?: number;
-  /** Override default 3-attempt retry loop (e.g. speedracelight hangs on miss). */
+  /** Override default 3-attempt retry loop for hosts that hang on miss. */
   retryAttempts?: number;
   /** Skip preferDirect and send this request through SCRAPE_PROXY_URL. */
   forceProxy?: boolean;
@@ -121,10 +190,36 @@ const hostnameOf = (url: string): string => {
   }
 };
 
+/** Retry backoff must end when the caller aborts. Timeout stays on the attempt signal. */
+const waitScrapeRetryDelay = (
+  delayMs: number,
+  signal?: AbortSignal | null,
+): Promise<void> =>
+  new Promise((resolve) => {
+    if (delayMs <= 0 || signal?.aborted) {
+      resolve();
+      return;
+    }
+
+    let timer: ReturnType<typeof setTimeout>;
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+  });
+
 const scrapeCurlFallback = async (
   url: string,
   headers: Record<string, string>,
+  signal: AbortSignal,
   proxyUrl?: string,
+  method = "GET",
 ): Promise<Response | null> => {
   let parsed: URL;
   try {
@@ -135,45 +230,12 @@ const scrapeCurlFallback = async (
 
   if (
     parsed.protocol !== "https:" ||
-    (!CURL_FALLBACK_HOSTS.test(parsed.hostname) &&
-      !isWingsApiHostname(parsed.hostname) &&
-      !isVidKingCdnUrl(url))
+    !CURL_FALLBACK_HOSTS.test(parsed.hostname)
   ) {
     return null;
   }
 
-  try {
-    const { execFile } = await import("node:child_process");
-    const { promisify } = await import("node:util");
-    const execute = promisify(execFile);
-    const args = [
-      "--fail-with-body",
-      "--location",
-      "--silent",
-      "--show-error",
-      "--max-time",
-      "30",
-    ];
-
-    if (proxyUrl) {
-      args.push("--proxy", proxyUrl);
-    }
-
-    for (const [name, value] of Object.entries(headers)) {
-      args.push("--header", `${name}: ${value}`);
-    }
-    args.push(url);
-
-    const { stdout } = await execute("curl", args, {
-      encoding: "buffer",
-      maxBuffer: 32 * 1024 * 1024,
-      timeout: 35_000,
-    });
-
-    return new Response(stdout, { status: 200 });
-  } catch {
-    return null;
-  }
+  return fetchCurlResponse(url, headers, signal, proxyUrl, method);
 };
 
 export { DEFAULT_USER_AGENT, scrapeUpstreamHeaders } from "./upstream-headers";
@@ -198,8 +260,9 @@ export async function scrapeFetch(
   for (let attempt = 0; attempt < retryAttempts; attempt++) {
     throwIfScrapeAborted(fetchInit.signal);
     if (attempt > 0) {
-      await new Promise((resolve) =>
-        setTimeout(resolve, FETCH_RETRY_DELAY_MS * attempt),
+      await waitScrapeRetryDelay(
+        FETCH_RETRY_DELAY_MS * attempt,
+        fetchInit.signal,
       );
       throwIfScrapeAborted(fetchInit.signal);
     }
@@ -233,14 +296,21 @@ async function undiciRequest(
   dispatcher: Dispatcher,
 ): Promise<Response> {
   const { fetch: undiciFetch } = await import("undici");
-  return (await undiciFetch(url, {
-    method: requestInit.method ?? "GET",
-    headers: requestInit.headers,
-    body: requestInit.body as import("undici").BodyInit | undefined,
-    signal: requestInit.signal,
-    redirect: requestInit.redirect,
-    dispatcher,
-  })) as unknown as Response;
+  return (await runEffect(
+    fetchEffect({
+      service: "scrape",
+      input: url,
+      fetchImpl: undiciFetch as unknown as EffectFetch,
+      init: {
+        method: requestInit.method ?? "GET",
+        headers: requestInit.headers,
+        body: requestInit.body,
+        signal: requestInit.signal,
+        redirect: requestInit.redirect,
+        dispatcher,
+      },
+    }),
+  )) as unknown as Response;
 }
 
 async function scrapeFetchOnce(
@@ -288,20 +358,27 @@ async function scrapeFetchOnce(
     Boolean(proxyUrl) &&
     Boolean(proxyDispatcher) &&
     scrapePreferDirectEgress() &&
-    hostEgressPreference.get(hostname) !== "proxy";
+    preferredEgressForHost(hostname) !== "proxy";
 
   const tryCurlFallback = async (
     egressProxyUrl: string | undefined,
     failed?: Response,
   ) => {
-    if (!curlFallback || isScrapeAborted(fetchInit.signal)) {
+    // Combined `signal` also aborts on the 30s timeout. Only the caller stops the request.
+    if (isScrapeAborted(fetchInit.signal)) {
+      if (failed) await cancelResponseBody(failed);
+      throwIfScrapeAborted(fetchInit.signal);
+    }
+    if (!curlFallback || isScrapeAborted(signal)) {
       return failed ?? null;
     }
 
     const fallback = await scrapeCurlFallback(
       url,
       requestInit.headers,
+      signal,
       egressProxyUrl,
+      requestInit.method,
     );
     if (!fallback) {
       return failed ?? null;
@@ -326,7 +403,7 @@ async function scrapeFetchOnce(
         const fallback = await tryCurlFallback(egressProxyUrl, response);
         if (fallback && fallback !== response) {
           if (hostname && !scrapeBypassesProxyHostname(hostname, url)) {
-            hostEgressPreference.set(hostname, preference);
+            rememberHostEgress(hostname, preference);
           }
           return fallback;
         }
@@ -334,17 +411,20 @@ async function scrapeFetchOnce(
       }
 
       if (hostname && !scrapeBypassesProxyHostname(hostname, url)) {
-        hostEgressPreference.set(hostname, preference);
+        rememberHostEgress(hostname, preference);
       }
       return response;
     } catch {
       if (isScrapeAborted(fetchInit.signal)) {
+        throwIfScrapeAborted(fetchInit.signal);
+      }
+      if (isScrapeAborted(signal)) {
         return "error";
       }
       const fallback = await tryCurlFallback(egressProxyUrl);
       if (fallback) {
         if (hostname && !scrapeBypassesProxyHostname(hostname, url)) {
-          hostEgressPreference.set(hostname, preference);
+          rememberHostEgress(hostname, preference);
         }
         return fallback;
       }
@@ -365,6 +445,7 @@ async function scrapeFetchOnce(
     if (directOnly !== "error") {
       return directOnly;
     }
+    throwIfScrapeAborted(fetchInit.signal);
     throw new Error(`scrapeFetch failed for ${url}`);
   }
 
@@ -374,6 +455,7 @@ async function scrapeFetchOnce(
       undefined,
       "direct",
     );
+    throwIfScrapeAborted(fetchInit.signal);
     if (
       directResult !== "error" &&
       !BLOCKED_STATUSES.has(directResult.status)
@@ -381,7 +463,7 @@ async function scrapeFetchOnce(
       return directResult;
     }
     if (hostname && !scrapeBypassesProxyHostname(hostname, url)) {
-      hostEgressPreference.set(hostname, "proxy");
+      rememberHostEgress(hostname, "proxy");
     }
     if (directResult !== "error") {
       await cancelResponseBody(directResult);
@@ -389,7 +471,9 @@ async function scrapeFetchOnce(
   }
 
   if (proxyDispatcher && proxyUrl) {
+    throwIfScrapeAborted(fetchInit.signal);
     let proxyResult = await attemptEgress(proxyDispatcher, proxyUrl, "proxy");
+    throwIfScrapeAborted(fetchInit.signal);
 
     if (
       proxyResult !== "error" &&
@@ -399,15 +483,18 @@ async function scrapeFetchOnce(
       (await rotateScrapeVpnEgress()).ok
     ) {
       await cancelResponseBody(proxyResult);
+      throwIfScrapeAborted(fetchInit.signal);
       proxyResult = await attemptEgress(proxyDispatcher, proxyUrl, "proxy");
     }
 
     if (proxyResult !== "error") {
       return proxyResult;
     }
+    throwIfScrapeAborted(fetchInit.signal);
     throw new Error(`scrapeFetch failed for ${url}`);
   }
 
+  throwIfScrapeAborted(fetchInit.signal);
   const directOnly = await attemptEgress(
     scrapeDirectDispatcher(),
     undefined,
@@ -417,6 +504,7 @@ async function scrapeFetchOnce(
     return directOnly;
   }
 
+  throwIfScrapeAborted(fetchInit.signal);
   throw new Error(`scrapeFetch failed for ${url}`);
 }
 
@@ -427,6 +515,8 @@ export async function scrapeFetchText(
     timeoutMs?: number;
     retryAttempts?: number;
     forceProxy?: boolean;
+    signal?: AbortSignal;
+    maxBytes?: number;
   } = {},
 ): Promise<{ status: number; text: string }> {
   const response = await scrapeFetch(url, {
@@ -434,9 +524,15 @@ export async function scrapeFetchText(
     timeoutMs: options.timeoutMs,
     retryAttempts: options.retryAttempts,
     forceProxy: options.forceProxy,
+    signal: options.signal,
   });
   return {
     status: response.status,
-    text: await response.text(),
+    text:
+      options.maxBytes === undefined
+        ? await response.text()
+        : new TextDecoder().decode(
+            await readBoundedBody(response, options.maxBytes, true),
+          ),
   };
 }

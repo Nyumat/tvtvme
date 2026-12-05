@@ -1,17 +1,47 @@
 import { useCallback, useSyncExternalStore } from "react";
 
+type MediaSubscription = {
+  media: MediaQueryList;
+  listeners: Set<() => void>;
+  notify: () => void;
+};
+const subscriptions = new Map<string, MediaSubscription>();
+
+function getSubscription(query: string): MediaSubscription {
+  const existing = subscriptions.get(query);
+  if (existing) return existing;
+  const listeners = new Set<() => void>();
+  const entry = {
+    media: window.matchMedia(query),
+    listeners,
+    notify: () => {
+      for (const listener of listeners) listener();
+    },
+  };
+  subscriptions.set(query, entry);
+  return entry;
+}
+
 const useMedia = (query: string, defaultState?: boolean) => {
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
-      const mediaQueryList = window.matchMedia(query);
-      mediaQueryList.addEventListener("change", onStoreChange);
-      return () => mediaQueryList.removeEventListener("change", onStoreChange);
+      const entry = getSubscription(query);
+      if (entry.listeners.size === 0)
+        entry.media.addEventListener("change", entry.notify);
+      entry.listeners.add(onStoreChange);
+      return () => {
+        entry.listeners.delete(onStoreChange);
+        if (entry.listeners.size === 0) {
+          entry.media.removeEventListener("change", entry.notify);
+          if (subscriptions.get(query) === entry) subscriptions.delete(query);
+        }
+      };
     },
     [query],
   );
 
   const getSnapshot = useCallback(
-    () => window.matchMedia(query).matches,
+    () => getSubscription(query).media.matches,
     [query],
   );
 

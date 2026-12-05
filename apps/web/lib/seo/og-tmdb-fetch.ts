@@ -1,5 +1,6 @@
 import "server-only";
 
+import { fetchJsonEffect, runEffectOrNull } from "@/lib/effect";
 import { applyDataRevalidateCacheLife } from "@/lib/server/route-cache-life";
 
 const TMDB_BASE = "https://api.themoviedb.org/3";
@@ -32,16 +33,16 @@ async function tmdbOgFetch<T>(path: string): Promise<T | null> {
   const apiKey = process.env.TMDB_API_KEY;
   if (!apiKey) return null;
 
-  try {
-    const url = `${TMDB_BASE}${path}?api_key=${apiKey}&language=en-US`;
-    const response = await fetch(url, {
-      next: { revalidate: OG_TMDB_REVALIDATE_SECONDS },
-    });
-    if (!response.ok) return null;
-    return (await response.json()) as T;
-  } catch {
-    return null;
-  }
+  const url = `${TMDB_BASE}${path}?api_key=${apiKey}&language=en-US`;
+  return runEffectOrNull(
+    fetchJsonEffect<T>({
+      service: "tmdb",
+      input: url,
+      init: {
+        next: { revalidate: OG_TMDB_REVALIDATE_SECONDS },
+      },
+    }),
+  );
 }
 
 export const fetchOgMovieDetail = (id: string) =>
@@ -65,18 +66,17 @@ const fetchOgPersonCastCreditsUncached = async (
   const apiKey = process.env.TMDB_API_KEY;
   if (!apiKey) return [];
 
-  try {
-    const url = `${TMDB_BASE}/person/${personId}/combined_credits?api_key=${apiKey}&language=en-US`;
-    const response = await fetch(url, {
-      next: { revalidate: OG_TMDB_REVALIDATE_SECONDS },
-    });
-    if (!response.ok) return [];
-
-    const data = (await response.json()) as { cast?: OgPersonCastCredit[] };
-    return data.cast ?? [];
-  } catch {
-    return [];
-  }
+  const url = `${TMDB_BASE}/person/${personId}/combined_credits?api_key=${apiKey}&language=en-US`;
+  const data = await runEffectOrNull(
+    fetchJsonEffect<{ cast?: OgPersonCastCredit[] }>({
+      service: "tmdb",
+      input: url,
+      init: {
+        next: { revalidate: OG_TMDB_REVALIDATE_SECONDS },
+      },
+    }),
+  );
+  return data?.cast ?? [];
 };
 
 export async function fetchOgPersonCastCredits(

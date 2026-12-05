@@ -47,24 +47,5 @@ export const useTvDetailBootstrap = (): TvDetailBootstrapValue => {
   return value;
 };
 
-export const TvEpisodesPanelSkeleton = () => (
-  <div className="flex h-[min(680px,72vh)] w-full flex-col gap-5">
-    <div>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="h-12 w-full rounded-lg border border-border/80 bg-card/50 sm:w-56" />
-        <div className="h-12 min-w-0 flex-1 rounded-lg border border-border/80 bg-card/50" />
-        <div className="h-12 w-12 shrink-0 rounded-lg border border-border/80 bg-card/50" />
-      </div>
-    </div>
-    <div className="min-h-0 flex-1 pr-1">
-      <div className="space-y-3 pb-1 pt-0.5">
-        {Array.from({ length: 4 }).map((_, index) => (
-          <div
-            key={index}
-            className="h-28 rounded-xl border border-border/70 bg-card/25"
-          />
-        ))}
-      </div>
-    </div>
-  </div>
-);
+/** Episodes arrive independently of the hero, without placeholder tiles. */
+export const TvEpisodesPanelSkeleton = () => null;

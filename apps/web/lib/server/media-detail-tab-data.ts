@@ -8,14 +8,26 @@ import {
   getCachedTmdbResponse,
   tmdbTvCacheTag,
 } from "@/lib/server/tmdb-response-cache";
+import {
+  getCachedAnilistTvCredits,
+  getCachedAnilistTvRecommendations,
+} from "@/lib/anilist-tv-detail";
+import { enrichLocalizedCatalogBackdrops } from "@/lib/server/enrich-catalog-backdrops";
 import { unwrapTmdbLookupId } from "@/lib/tmdb-anime-route-id";
 import {
   getCachedMovieDetail,
   getCachedTvShowDetail,
 } from "@/lib/media-detail-cache";
-import type { TvDetailCatalog } from "@/lib/tv-detail-catalog";
+import {
+  isAnilistBackedTvRouteId,
+  type TvDetailCatalog,
+} from "@/lib/tv-detail-catalog";
 import type { TvShowDetails } from "@/lib/domain/typings";
+import type { Credits } from "@/tmdb/models";
 import { tmdb } from "@/tmdb/api";
+
+const anilistResolveOptions = (catalog: TvDetailCatalog | null) =>
+  catalog === "anime" ? { acceptBareNumeric: true as const } : undefined;
 
 export async function fetchCollectionDetails(collectionId: number) {
   return tmdb.collection.details({ id: collectionId });
@@ -65,6 +77,46 @@ export async function getTvAllSeasonsForQuery(
   }
 
   return getCachedAllSeasonDetailsForShow(id, details.seasons, { catalog });
+}
+
+export async function getTvShowCreditsForQuery(
+  id: string,
+  catalog: TvDetailCatalog | null = null,
+): Promise<Credits> {
+  if (isAnilistBackedTvRouteId(id, catalog)) {
+    return (await getCachedAnilistTvCredits(
+      id,
+      anilistResolveOptions(catalog),
+    )) as unknown as Credits;
+  }
+
+  return tmdb.tv.credits({ id: unwrapTmdbLookupId(id) });
+}
+
+export async function getTvShowRecommendationsForQuery(
+  id: string,
+  page: string,
+  catalog: TvDetailCatalog | null = null,
+) {
+  if (isAnilistBackedTvRouteId(id, catalog)) {
+    return getCachedAnilistTvRecommendations(
+      id,
+      anilistResolveOptions(catalog),
+    );
+  }
+
+  const result = await tmdb.tv.recommendations({
+    id: unwrapTmdbLookupId(id),
+    page,
+  });
+  const results = await enrichLocalizedCatalogBackdrops(
+    (result.results ?? []).map((item) => ({
+      ...item,
+      media_type: "tv" as const,
+    })),
+  );
+
+  return { ...result, results };
 }
 
 export async function getMovieDetailsForQuery(id: string) {

@@ -1,5 +1,7 @@
 import "server-only";
 
+import type { StoredContentRef } from "@/lib/content/content-catalog";
+import { readMemoryCacheClock } from "@/lib/cache/memory-cache-clock";
 import type { EpisodeInfo } from "@/lib/domain/episodes";
 import { checkEpisodesForShow } from "@/lib/server/episode-check-service";
 
@@ -30,7 +32,7 @@ export function makeEpisodeCheckCacheKey(
 
 export function getCachedEpisodeInfo(key: string): EpisodeInfo | null {
   const cached = cache.get(key);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+  if (cached && readMemoryCacheClock() - cached.timestamp < CACHE_TTL) {
     return cached.data;
   }
 
@@ -39,7 +41,7 @@ export function getCachedEpisodeInfo(key: string): EpisodeInfo | null {
 }
 
 export function setCachedEpisodeInfo(key: string, data: EpisodeInfo): void {
-  cache.set(key, { data, timestamp: Date.now() });
+  cache.set(key, { data, timestamp: readMemoryCacheClock() });
 
   if (cache.size <= MAX_CACHE_ENTRIES) {
     return;
@@ -81,20 +83,16 @@ export async function resolveEpisodeInfoWithCache(
 }
 
 export async function resolveEpisodeCheckForShow(
-  contentId: number,
+  ref: StoredContentRef,
   lastWatchedSeason: number | null,
   lastWatchedEpisode: number | null,
   cacheKey?: string,
 ): Promise<EpisodeInfo | null> {
   if (!cacheKey) {
-    return checkEpisodesForShow(
-      contentId,
-      lastWatchedSeason,
-      lastWatchedEpisode,
-    );
+    return checkEpisodesForShow(ref, lastWatchedSeason, lastWatchedEpisode);
   }
 
   return resolveEpisodeInfoWithCache(cacheKey, () =>
-    checkEpisodesForShow(contentId, lastWatchedSeason, lastWatchedEpisode),
+    checkEpisodesForShow(ref, lastWatchedSeason, lastWatchedEpisode),
   );
 }

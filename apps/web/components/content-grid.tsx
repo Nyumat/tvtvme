@@ -1,48 +1,15 @@
 "use client";
 
 import { CatalogGridTileSkeleton } from "@/components/catalog/catalog-card-skeletons";
+import { WindowedContentGrid } from "@/components/content/windowed-content-grid";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { Grid2X2, List } from "lucide-react";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 
-const GridSkeleton = ({ count = 8 }: { count?: number }) => (
-  <div className="grid-list" aria-hidden data-catalog-grid-skeleton>
-    {Array.from({ length: count }).map((_, i) => (
-      <div key={i} className="min-w-0">
-        <CatalogGridTileSkeleton />
-      </div>
-    ))}
-  </div>
-);
-
-const ListSkeleton = ({ count = 8 }: { count?: number }) => (
-  <div className="space-y-4">
-    {Array.from({ length: count }).map((_, i) => (
-      <div
-        key={i}
-        className="flex gap-6 p-6 bg-card/40 backdrop-blur-md border border-white/10 rounded-xl shadow-2xl animate-pulse"
-      >
-        <Skeleton className="w-24 sm:w-28 md:w-32 lg:w-36 aspect-2/3 rounded-xl shrink-0 bg-muted/20" />
-        <div className="flex-1 space-y-4 py-2">
-          <div className="space-y-2">
-            <Skeleton className="h-8 w-1/2 bg-muted/20" />
-            <Skeleton className="h-4 w-1/4 bg-muted/10" />
-          </div>
-          <div className="flex gap-2">
-            <Skeleton className="h-5 w-20 rounded-md bg-muted/10" />
-            <Skeleton className="h-5 w-16 rounded-md bg-muted/10" />
-          </div>
-          <div className="space-y-2 hidden sm:block">
-            <Skeleton className="h-4 w-full bg-muted/5" />
-            <Skeleton className="h-4 w-2/3 bg-muted/5" />
-          </div>
-        </div>
-      </div>
-    ))}
-  </div>
-);
+const GridSkeleton = (_props: { count?: number }) => null;
+const ListSkeleton = (_props: { count?: number }) => null;
 
 export interface ContentItem {
   id: string | number;
@@ -79,6 +46,7 @@ export interface BaseContentGridProps {
   gridMinItemWidth?: string;
   /** Extra skeleton tiles appended inside the grid (infinite scroll). */
   trailingGridSkeletonCount?: number;
+  layoutKey?: string;
 }
 
 export function BaseContentGrid({
@@ -92,21 +60,15 @@ export function BaseContentGrid({
   showViewModeControls = true,
   hideViewModeControlsOnMobile = false,
   showDock = false,
-  itemsPerRow = 4,
   gridMinItemWidth,
   trailingGridSkeletonCount = 0,
+  layoutKey = "",
 }: BaseContentGridProps) {
   const [viewMode, setViewMode] = useState<ViewMode>(defaultViewMode);
   const [isLoading, setIsLoading] = useState(() => items.length === 0);
-  const isFirstMount = useRef(true);
 
   useEffect(() => {
-    if (isFirstMount.current) {
-      setViewMode(defaultViewMode);
-      isFirstMount.current = false;
-    } else {
-      setViewMode(defaultViewMode);
-    }
+    setViewMode(defaultViewMode);
     if (items.length === 0) {
       const timer = setTimeout(() => {
         setIsLoading(false);
@@ -116,15 +78,7 @@ export function BaseContentGrid({
     setIsLoading(false);
   }, [defaultViewMode, items.length]);
 
-  const _completeRows = Math.floor(items.length / itemsPerRow);
-  const _itemsInLastRow = items.length % itemsPerRow;
-  const _hasPartialRow = _itemsInLastRow > 0 && _itemsInLastRow < itemsPerRow;
-
-  const shouldHidePartialRow = false;
-
-  const itemsToDisplay = shouldHidePartialRow
-    ? items.slice(0, _completeRows * itemsPerRow)
-    : items;
+  const itemsToDisplay = items;
 
   const handleViewModeChange = (mode: ViewMode) => {
     setViewMode(mode);
@@ -135,20 +89,20 @@ export function BaseContentGrid({
     if (viewMode !== "grid") return "";
 
     if (gridMinItemWidth) {
-      return "grid gap-4 transition-all duration-200 [grid-template-columns:repeat(auto-fill,minmax(var(--grid-min-item-width),1fr))]";
+      return "grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(var(--grid-min-item-width),1fr))]";
     }
 
     if (gridColumns === "auto") {
-      return "grid-list transition-all duration-200";
+      return "grid-list";
     }
 
     const gridClasses = {
-      1: "grid grid-cols-1 gap-4 transition-all duration-200",
-      2: "grid grid-cols-2 gap-4 transition-all duration-200",
-      3: "grid grid-cols-2 gap-4 transition-all duration-200 md:grid-cols-3",
-      4: "grid grid-cols-2 gap-4 transition-all duration-200 md:grid-cols-3 lg:grid-cols-4",
-      5: "grid grid-cols-2 gap-4 transition-all duration-200 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5",
-      6: "grid grid-cols-2 gap-4 transition-all duration-200 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6",
+      1: "grid grid-cols-1 gap-4",
+      2: "grid grid-cols-2 gap-4",
+      3: "grid grid-cols-2 gap-4 md:grid-cols-3",
+      4: "grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4",
+      5: "grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5",
+      6: "grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6",
     } as const;
 
     return gridClasses[gridColumns];
@@ -162,7 +116,7 @@ export function BaseContentGrid({
 
   const getListClasses = () => {
     if (viewMode !== "list") return "";
-    return "space-y-4 transition-all duration-200";
+    return "grid grid-cols-1 gap-4";
   };
 
   if (isLoading) {
@@ -225,6 +179,8 @@ export function BaseContentGrid({
                 size="sm"
                 onClick={() => handleViewModeChange("grid")}
                 className="px-3"
+                aria-label="Grid view"
+                aria-pressed={viewMode === "grid"}
               >
                 <Grid2X2 className="h-4 w-4" />
               </Button>
@@ -233,6 +189,8 @@ export function BaseContentGrid({
                 size="sm"
                 onClick={() => handleViewModeChange("list")}
                 className="px-3"
+                aria-label="List view"
+                aria-pressed={viewMode === "list"}
               >
                 <List className="h-4 w-4" />
               </Button>
@@ -241,7 +199,13 @@ export function BaseContentGrid({
         </div>
       )}
 
-      <div
+      <WindowedContentGrid
+        count={
+          itemsToDisplay.length +
+          (viewMode === "grid" ? trailingGridSkeletonCount : 0)
+        }
+        accessibleCount={itemsToDisplay.length}
+        layoutKey={`${layoutKey}-${viewMode}-${gridColumns}-${gridMinItemWidth ?? ""}`}
         style={
           gridMinItemWidth
             ? ({
@@ -252,35 +216,22 @@ export function BaseContentGrid({
         className={cn(
           viewMode === "grid" ? getGridClasses() : getListClasses(),
         )}
-      >
-        {itemsToDisplay.map((item, index) => {
-          const card = renderCard(item, viewMode);
-          if (viewMode === "grid") {
-            return (
-              <div
-                key={getContentItemKey(item, index)}
-                className={getItemClasses()}
-              >
-                {card}
-              </div>
-            );
-          }
-          return card;
-        })}
-        {viewMode === "grid" && trailingGridSkeletonCount > 0
-          ? Array.from({ length: trailingGridSkeletonCount }).map(
-              (_, index) => (
-                <div
-                  key={`grid-skeleton-${index}`}
-                  className={getItemClasses()}
-                  aria-hidden
-                >
-                  <CatalogGridTileSkeleton />
-                </div>
-              ),
-            )
-          : null}
-      </div>
+        itemClassName={getItemClasses()}
+        getItemKey={(index) => {
+          const item = itemsToDisplay[index];
+          return item
+            ? getContentItemKey(item, index)
+            : `grid-skeleton-${index}`;
+        }}
+        renderItem={(index) => {
+          const item = itemsToDisplay[index];
+          return item ? (
+            renderCard(item, viewMode)
+          ) : (
+            <CatalogGridTileSkeleton />
+          );
+        }}
+      />
 
       {itemsToDisplay.length === 0 && (
         <div className="text-center py-12">

@@ -1,6 +1,9 @@
 import "server-only";
 
+import type { StoredContentRef } from "@/lib/content/content-catalog";
+import { resolveTmdbTvIdFromIdentity } from "@/lib/content/content-catalog";
 import type { EpisodeCoordinates, EpisodeInfo } from "@/lib/domain/episodes";
+import { resolveContentIdentity } from "@/lib/server/resolve-content-identity";
 import { fetchSeasonDetailsServer } from "@/lib/server/tvshow-api";
 import { formatCountdown } from "@/lib/utils/countdown";
 import { tmdb } from "@/tmdb/api";
@@ -174,12 +177,18 @@ const processSeasonEpisodes = (
 };
 
 export async function checkEpisodesForShow(
-  contentId: number,
+  ref: StoredContentRef,
   lastWatchedSeason: number | null,
   lastWatchedEpisode: number | null,
 ): Promise<EpisodeInfo | null> {
   try {
-    const tvShowDetails = await tmdb.tv.detail({ id: String(contentId) });
+    const identity = await resolveContentIdentity(ref);
+    const tmdbTvId = resolveTmdbTvIdFromIdentity(identity);
+    if (tmdbTvId == null) {
+      return null;
+    }
+
+    const tvShowDetails = await tmdb.tv.detail({ id: String(tmdbTvId) });
 
     if (!tvShowDetails || tvShowDetails.status === "Ended") {
       return null;
@@ -243,11 +252,18 @@ export async function checkEpisodesForShow(
     let nextUnwatchedEpisode: EpisodeCoordinates | null = null;
     let latestEpisodeAirDate: Date | null = null;
 
-    for (const season of seasons) {
-      const details = await fetchSeasonDetailsServer(
-        String(contentId),
-        season.season_number,
-      );
+    const seasonDetails = await Promise.all(
+      seasons.map((season) =>
+        fetchSeasonDetailsServer(String(tmdbTvId), season.season_number).catch(
+          () => null,
+        ),
+      ),
+    );
+
+    for (let seasonIndex = 0; seasonIndex < seasons.length; seasonIndex++) {
+      const season = seasons[seasonIndex];
+      if (!season) continue;
+      const details = seasonDetails[seasonIndex];
       const episodes = details?.episodes ?? [];
 
       const processed = processSeasonEpisodes(
@@ -304,7 +320,10 @@ export async function checkEpisodesForShow(
       latestEpisodeAirDate,
     };
   } catch (error) {
-    console.error(`Error checking episodes for show ${contentId}:`, error);
+    console.error(
+      `Error checking episodes for show ${ref.mediaType}:${ref.contentId}:`,
+      error,
+    );
     return null;
   }
 }

@@ -2,14 +2,10 @@
 
 import { ensureCapSession } from "@/lib/cap/client";
 import {
-  isDevtoolsFetchBlocked,
-  linkDevtoolsGuardSignal,
-  rejectDevtoolsBlockedFetch,
-} from "@/lib/api/devtools-fetch-guard";
-import {
   NYUMAT_CLIENT_HEADER,
   NYUMAT_CLIENT_VALUE,
 } from "@/lib/api/request-guard";
+import { isStreamOriginUrl, toStreamOriginUrl } from "@/lib/stream-origin";
 
 let installed = false;
 
@@ -31,7 +27,7 @@ export const isInternalApiRequest = (url: string): boolean => {
   try {
     const parsed = new URL(url, window.location.origin);
     return (
-      parsed.origin === window.location.origin &&
+      (parsed.origin === window.location.origin || isStreamOriginUrl(url)) &&
       parsed.pathname.startsWith("/api/")
     );
   } catch {
@@ -66,33 +62,23 @@ export const installBrowserApiFetch = (): void => {
     input: RequestInfo | URL,
     init?: RequestInit,
   ): Promise<Response> => {
-    const url = resolveRequestUrl(input);
-    const isInternal = isInternalApiRequest(url);
-
-    if (isInternal && isDevtoolsFetchBlocked()) {
-      return rejectDevtoolsBlockedFetch();
-    }
-
-    const guarded = isInternal ? linkDevtoolsGuardSignal(init?.signal) : null;
-    const nextInit = isInternal
-      ? withNyumatClientHeaders({ ...init, signal: guarded?.signal })
+    // Stream split: playback/SSE paths go to NEXT_PUBLIC_STREAM_ORIGIN (no-op when unset).
+    // Request objects are passed through untouched.
+    const requestInput =
+      typeof input === "string" || input instanceof URL
+        ? toStreamOriginUrl(resolveRequestUrl(input))
+        : input;
+    const url = resolveRequestUrl(requestInput);
+    const nextInit = isInternalApiRequest(url)
+      ? withNyumatClientHeaders(init)
       : init;
 
-    try {
-      let response = await nativeFetch(input, nextInit);
-      if (!shouldRetryCap(response, url)) {
-        return response;
-      }
-
-      if (isDevtoolsFetchBlocked()) {
-        return rejectDevtoolsBlockedFetch();
-      }
-
-      await ensureCapSession();
-      response = await nativeFetch(input, nextInit);
+    const response = await nativeFetch(requestInput, nextInit);
+    if (!shouldRetryCap(response, url)) {
       return response;
-    } finally {
-      guarded?.release();
     }
+
+    await ensureCapSession();
+    return nativeFetch(requestInput, nextInit);
   };
 };

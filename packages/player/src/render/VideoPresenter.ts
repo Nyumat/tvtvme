@@ -122,7 +122,10 @@ export class NativeVideoPresenter implements VideoPresenter {
   }
 
   async requestPictureInPicture(): Promise<void> {
-    if (document.pictureInPictureEnabled && this.video.requestPictureInPicture) {
+    if (
+      document.pictureInPictureEnabled &&
+      this.video.requestPictureInPicture
+    ) {
       await this.video.requestPictureInPicture();
     }
   }
@@ -133,9 +136,11 @@ export class NativeVideoPresenter implements VideoPresenter {
 
   canAirPlay(): boolean {
     return (
-      typeof (this.video as HTMLVideoElement & {
-        webkitShowPlaybackTargetPicker?: unknown;
-      }).webkitShowPlaybackTargetPicker === "function"
+      typeof (
+        this.video as HTMLVideoElement & {
+          webkitShowPlaybackTargetPicker?: unknown;
+        }
+      ).webkitShowPlaybackTargetPicker === "function"
     );
   }
 

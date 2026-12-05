@@ -34,6 +34,10 @@ import { Logger } from "../utils/Logger";
 
 const TAG = "EncryptedSource";
 
+function encDebug(message: string): void {
+  Logger.debug(TAG, message);
+}
+
 export interface EncryptedSourceConfig {
   videoUrl: string;
   tokenUrl: string;
@@ -143,7 +147,7 @@ export class EncryptedHttpSource extends HttpSource {
   // one maybePrefetch() pass — that's what yields the HttpSource-like
   // "100+ MB buffered ahead" window instead of the one-stream-at-a-
   // time ladder we had before.
-  private static readonly PREFETCH_LOW_WATER = 32;  //  64 MB — trigger refill
+  private static readonly PREFETCH_LOW_WATER = 32; //  64 MB — trigger refill
   private static readonly PREFETCH_HIGH_WATER = 96; // 192 MB — aim depth
   // Hard cap on streams running in parallel. Observed upstream behavior:
   // with 3+ concurrent token-signed streams from the same session, the
@@ -183,7 +187,10 @@ export class EncryptedHttpSource extends HttpSource {
     // reject their await with AbortError. Used by the stale-window and
     // cap-eviction logic in fetchBlock to skip streams that are still
     // actively serving consumers (e.g. a hover thumbnail request).
-    resolvers: Map<number, { resolve: (v: Uint8Array) => void; reject: (e: unknown) => void }>;
+    resolvers: Map<
+      number,
+      { resolve: (v: Uint8Array) => void; reject: (e: unknown) => void }
+    >;
   }>();
 
   constructor(config: EncryptedSourceConfig) {
@@ -255,9 +262,7 @@ export class EncryptedHttpSource extends HttpSource {
 
     const BLOCK = EncryptedHttpSource.BLOCK_SIZE;
     const firstBlock = Math.floor(clampedOffset / BLOCK);
-    const lastBlock = Math.floor(
-      (clampedOffset + clampedLength - 1) / BLOCK,
-    );
+    const lastBlock = Math.floor((clampedOffset + clampedLength - 1) / BLOCK);
 
     // Snap the cursor to the NEW read position synchronously, before
     // awaiting any fetchBlock() call. The UI polls getBufferedEnd on a
@@ -285,7 +290,7 @@ export class EncryptedHttpSource extends HttpSource {
       if (this._blockCache.has(b)) cacheHits.push(b);
       else misses.push(b);
     }
-    console.log(
+    encDebug(
       `[EncSrc] read offset=${clampedOffset} len=${clampedLength} blocks=[${firstBlock}..${lastBlock}] hits=${cacheHits.length} misses=${misses.length}${misses.length ? ` missBlocks=${misses.join(",")}` : ""}`,
     );
 
@@ -312,7 +317,7 @@ export class EncryptedHttpSource extends HttpSource {
 
     const readElapsed = performance.now() - readStart;
     if (readElapsed > 100) {
-      console.log(
+      encDebug(
         `[EncSrc] read DONE offset=${clampedOffset} blocks=[${firstBlock}..${lastBlock}] took ${readElapsed.toFixed(0)}ms`,
       );
     }
@@ -382,12 +387,12 @@ export class EncryptedHttpSource extends HttpSource {
     // ~250 MB via its long-lived range GET, so encrypted mode needs
     // to open several streams in parallel to visually match.
     for (;;) {
-      if (this._activeStreams.size >= EncryptedHttpSource.MAX_CONCURRENT_STREAMS) return;
+      if (
+        this._activeStreams.size >= EncryptedHttpSource.MAX_CONCURRENT_STREAMS
+      )
+        return;
 
-      const limit = Math.min(
-        maxBlock,
-        currentBlock + this._prefetchHighWater,
-      );
+      const limit = Math.min(maxBlock, currentBlock + this._prefetchHighWater);
       let firstGap = -1;
       for (let b = currentBlock; b <= limit; b++) {
         if (!this._blockCache.has(b) && !this._blockInflight.has(b)) {
@@ -514,7 +519,9 @@ export class EncryptedHttpSource extends HttpSource {
     if (cached) return cached;
     const existing = this._blockInflight.get(blockIndex);
     if (existing) {
-      console.log(`[EncSrc] fetchBlock(${blockIndex}) awaiting existing inflight`);
+      encDebug(
+        `[EncSrc] fetchBlock(${blockIndex}) awaiting existing inflight`,
+      );
       return existing;
     }
 
@@ -530,7 +537,7 @@ export class EncryptedHttpSource extends HttpSource {
       if (lastBlock > maxBlock) lastBlock = maxBlock;
     }
 
-    console.log(
+    encDebug(
       `[EncSrc] fetchBlock(${blockIndex}) → NEW stream [${firstBlock}..${lastBlock}] (cache=${this._blockCache.size}, inflight=${this._blockInflight.size}, activeStreams=${this._activeStreams.size})`,
     );
 
@@ -556,10 +563,14 @@ export class EncryptedHttpSource extends HttpSource {
           // Someone is still awaiting blocks here — leave it alone.
           continue;
         }
-        console.log(
+        encDebug(
           `[EncSrc] Aborting stale stream [${active.firstBlock}..${active.lastBlock}] — outside [${keepWindowStart}..${keepWindowEnd}]`,
         );
-        try { active.abortCtrl.abort(); } catch { /* noop */ }
+        try {
+          active.abortCtrl.abort();
+        } catch {
+          /* noop */
+        }
       }
     }
 
@@ -576,19 +587,29 @@ export class EncryptedHttpSource extends HttpSource {
     ) {
       for (const s of this._activeStreams) {
         if (s.resolvers.size !== 0) continue;
-        console.log(
+        encDebug(
           `[EncSrc] Evicting active stream [${s.firstBlock}..${s.lastBlock}] to stay under concurrent cap`,
         );
-        try { s.abortCtrl.abort(); } catch { /* noop */ }
+        try {
+          s.abortCtrl.abort();
+        } catch {
+          /* noop */
+        }
         this._activeStreams.delete(s);
-        if (this._activeStreams.size < EncryptedHttpSource.MAX_CONCURRENT_STREAMS) break;
+        if (
+          this._activeStreams.size < EncryptedHttpSource.MAX_CONCURRENT_STREAMS
+        )
+          break;
       }
     }
 
-    const resolvers = new Map<number, {
-      resolve: (v: Uint8Array) => void;
-      reject: (e: unknown) => void;
-    }>();
+    const resolvers = new Map<
+      number,
+      {
+        resolve: (v: Uint8Array) => void;
+        reject: (e: unknown) => void;
+      }
+    >();
     for (let b = firstBlock; b <= lastBlock; b++) {
       if (this._blockCache.has(b) || this._blockInflight.has(b)) continue;
       const p = new Promise<Uint8Array>((resolve, reject) => {
@@ -599,7 +620,9 @@ export class EncryptedHttpSource extends HttpSource {
       // an in-flight stream, which was flooding DevTools. Real awaiters
       // (read() caller for their own block, or a dedupe hit on the same
       // promise) still see the rejection through their own chain.
-      p.catch(() => { /* prefetch rejection — owner handles its own */ });
+      p.catch(() => {
+        /* prefetch rejection — owner handles its own */
+      });
       this._blockInflight.set(b, p);
     }
 
@@ -613,8 +636,9 @@ export class EncryptedHttpSource extends HttpSource {
     });
 
     // Inflight map now has the promise for blockIndex; hand it back.
-    return this._blockInflight.get(blockIndex) ?? Promise.reject(
-      new Error("block was neither cached nor inflight"),
+    return (
+      this._blockInflight.get(blockIndex) ??
+      Promise.reject(new Error("block was neither cached nor inflight"))
     );
   }
 
@@ -626,14 +650,19 @@ export class EncryptedHttpSource extends HttpSource {
   private async streamBlocks(
     firstBlock: number,
     lastBlock: number,
-    resolvers: Map<number, {
-      resolve: (v: Uint8Array) => void;
-      reject: (e: unknown) => void;
-    }>,
+    resolvers: Map<
+      number,
+      {
+        resolve: (v: Uint8Array) => void;
+        reject: (e: unknown) => void;
+      }
+    >,
   ): Promise<void> {
     const streamId = Math.floor(Math.random() * 10000);
     const tStreamStart = performance.now();
-    console.log(`[EncSrc] stream#${streamId} START [${firstBlock}..${lastBlock}] ensuring token...`);
+    encDebug(
+      `[EncSrc] stream#${streamId} START [${firstBlock}..${lastBlock}] ensuring token...`,
+    );
 
     // Per-stream AbortController chained to the master close() signal.
     // Using a dedicated controller lets fetchBlock cancel this stream
@@ -644,7 +673,12 @@ export class EncryptedHttpSource extends HttpSource {
     const onMasterAbort = () => streamAbort.abort();
     if (masterAbort.signal.aborted) streamAbort.abort();
     else masterAbort.signal.addEventListener("abort", onMasterAbort);
-    const streamCtx = { firstBlock, lastBlock, abortCtrl: streamAbort, resolvers };
+    const streamCtx = {
+      firstBlock,
+      lastBlock,
+      abortCtrl: streamAbort,
+      resolvers,
+    };
     this._activeStreams.add(streamCtx);
 
     await this.ensureValidToken();
@@ -671,7 +705,9 @@ export class EncryptedHttpSource extends HttpSource {
       end = Math.min(end, this._knownFileSize - 1);
     }
     const length = end - start + 1;
-    console.log(`[EncSrc] stream#${streamId} token ready (${(performance.now() - tStreamStart).toFixed(0)}ms), range=${start}-${end} (${(length / 1024 / 1024).toFixed(1)} MB)`);
+    encDebug(
+      `[EncSrc] stream#${streamId} token ready (${(performance.now() - tStreamStart).toFixed(0)}ms), range=${start}-${end} (${(length / 1024 / 1024).toFixed(1)} MB)`,
+    );
 
     const nonce = this.generateNonce();
     const timestamp = Date.now();
@@ -703,7 +739,9 @@ export class EncryptedHttpSource extends HttpSource {
       credentials: "include",
       signal: streamAbort.signal,
     });
-    console.log(`[EncSrc] stream#${streamId} fetch() returned ${response.status} in ${(performance.now() - tFetchStart).toFixed(0)}ms`);
+    encDebug(
+      `[EncSrc] stream#${streamId} fetch() returned ${response.status} in ${(performance.now() - tFetchStart).toFixed(0)}ms`,
+    );
 
     if (response.status === 401 || response.status === 403) {
       this._token = "";
@@ -735,7 +773,7 @@ export class EncryptedHttpSource extends HttpSource {
         resolvers.delete(currentBlock);
       }
       this._blockInflight.delete(currentBlock);
-      console.log(
+      encDebug(
         `[EncSrc] stream#${streamId} commit block=${currentBlock}${hadResolver ? " (resolver fired)" : ""} @ ${(tCommit - tStreamStart).toFixed(0)}ms since stream start`,
       );
       currentBlock++;
@@ -754,7 +792,10 @@ export class EncryptedHttpSource extends HttpSource {
     let inFlightCount = 0;
     let commitChain: Promise<void> = Promise.resolve();
 
-    const kickFrame = (iv: Uint8Array<ArrayBuffer>, ctTag: Uint8Array<ArrayBuffer>) => {
+    const kickFrame = (
+      iv: Uint8Array<ArrayBuffer>,
+      ctTag: Uint8Array<ArrayBuffer>,
+    ) => {
       // Use the snapshotted stream key — not this._masterKey, which may
       // have been rotated by a mid-stream token refresh.
       const decrypt = crypto.subtle
@@ -774,7 +815,9 @@ export class EncryptedHttpSource extends HttpSource {
         const { done, value } = await reader.read();
         if (value && value.length > 0) {
           if (!firstByteLogged) {
-            console.log(`[EncSrc] stream#${streamId} first bytes (${value.length}B) @ ${(performance.now() - tStreamStart).toFixed(0)}ms since start`);
+            encDebug(
+              `[EncSrc] stream#${streamId} first bytes (${value.length}B) @ ${(performance.now() - tStreamStart).toFixed(0)}ms since start`,
+            );
             firstByteLogged = true;
           }
           const merged = new Uint8Array(buf.length + value.length);
@@ -819,9 +862,15 @@ export class EncryptedHttpSource extends HttpSource {
       // stream done — stragglers below reject any blocks the worker
       // didn't actually deliver.
       await commitChain;
-      console.log(`[EncSrc] stream#${streamId} END total=${(performance.now() - tStreamStart).toFixed(0)}ms, delivered [${firstBlock}..${currentBlock - 1}]`);
+      encDebug(
+        `[EncSrc] stream#${streamId} END total=${(performance.now() - tStreamStart).toFixed(0)}ms, delivered [${firstBlock}..${currentBlock - 1}]`,
+      );
     } finally {
-      try { reader.releaseLock(); } catch { /* noop */ }
+      try {
+        reader.releaseLock();
+      } catch {
+        /* noop */
+      }
       this._activeStreams.delete(streamCtx);
       masterAbort.signal.removeEventListener("abort", onMasterAbort);
     }
@@ -852,7 +901,11 @@ export class EncryptedHttpSource extends HttpSource {
     // Cancel any in-flight streams/token refreshes. Without this, a
     // long-running range GET would keep reading from the server after
     // the player is disposed — wasted bandwidth on both sides.
-    try { this._abortCtrl.abort(); } catch { /* noop */ }
+    try {
+      this._abortCtrl.abort();
+    } catch {
+      /* noop */
+    }
     // Drop all CryptoKey references so browser can GC them. The keys are
     // non-extractable so there's no raw-bytes cleanup to do on our side.
     this._token = "";

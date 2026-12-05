@@ -13,6 +13,7 @@ import {
 } from "@/lib/released-media";
 import { fetchAniListSearchMedia } from "@/lib/search/anilist-search";
 import { mergeSearchMediaResults } from "@/lib/search/merge-search-media";
+import { omitHiddenCatalogListings } from "@/lib/catalog/hidden-catalog-listing";
 import { rejectUnlessCapAllowed } from "@/lib/api/cap-route-guard";
 import { NextResponse } from "next/server";
 
@@ -61,7 +62,7 @@ export async function GET(request: Request) {
     const data: TmdbResponse<Movie | TvShow> = result.success
       ? result.data
       : rawData;
-    const rawResults = data.results ?? [];
+    const rawResults = omitHiddenCatalogListings(data.results ?? []);
 
     const filteredResults =
       rawResults

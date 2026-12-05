@@ -3,8 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   extractEncDecPlayableStreams,
   mapEncDecQualities,
+  mapEncDecSubtitles,
   rankEncDecStreams,
 } from "@/lib/scrape/enc-dec/stream-extract";
+import {
+  decryptMegaplayEnc,
+  megaplaySourceFromPayload,
+} from "@/lib/scrape/megaplay-sources";
 import { buildVidlinkApiUrl } from "@/lib/scrape/providers/vidlink";
 import { encryptVidlinkMediaId } from "@/lib/scrape/vidlink-cipher";
 import { buildHexaApiUrl } from "@/lib/scrape/providers/hexa";
@@ -43,6 +48,95 @@ describe("stream extract", () => {
         url: "https://cdn.example/b.m3u8",
         referer: "https://ref/",
       },
+    ]);
+  });
+
+  it("extracts the VidLink stream.qualities shape with per-stream referer", () => {
+    const streams = extractEncDecPlayableStreams(
+      {
+        sourceId: "mbVault",
+        stream: {
+          type: "file",
+          qualities: {
+            "360": {
+              type: "mp4",
+              url: "https://cdn.example/360.mp4",
+              headers: { referer: "https://filmboom.top/" },
+            },
+            "720": {
+              type: "mp4",
+              url: "https://cdn.example/720.mp4",
+              headers: { referer: "https://filmboom.top/" },
+            },
+          },
+          captions: [
+            {
+              url: "https://cdn.example/en.srt",
+              language: "English",
+              type: "srt",
+            },
+          ],
+        },
+      },
+      "https://vidlink.pro/",
+    );
+
+    expect(streams.map((stream) => stream.url)).toEqual([
+      "https://cdn.example/720.mp4",
+      "https://cdn.example/360.mp4",
+    ]);
+    expect(streams[0]?.referer).toBe("https://filmboom.top/");
+
+    expect(
+      mapEncDecSubtitles(
+        {
+          stream: {
+            captions: [
+              {
+                url: "https://cdn.example/en.srt",
+                language: "English",
+                type: "srt",
+              },
+            ],
+          },
+        },
+        "https://vidlink.pro/",
+      ),
+    ).toEqual([
+      {
+        lang: "English",
+        url: "https://cdn.example/en.srt",
+        referer: "https://vidlink.pro/",
+        format: "srt",
+      },
+    ]);
+  });
+
+  it("plays the h264 rendition ahead of a higher HEVC file", () => {
+    const streams = extractEncDecPlayableStreams(
+      {
+        stream: {
+          type: "file",
+          qualities: {
+            "360": {
+              type: "mp4",
+              codecName: "h264",
+              url: "https://bcdn.hakunaymatata.com/resource/h264-file.mp4",
+            },
+            "720": {
+              type: "mp4",
+              codecName: "hevc",
+              url: "https://bcdn.hakunaymatata.com/resource/h265/hevc-file.mp4",
+            },
+          },
+        },
+      },
+      "https://vidlink.pro/",
+    );
+
+    expect(streams.map((stream) => stream.url)).toEqual([
+      "https://bcdn.hakunaymatata.com/resource/h264-file.mp4",
+      "https://bcdn.hakunaymatata.com/resource/h265/hevc-file.mp4",
     ]);
   });
 });
@@ -96,6 +190,24 @@ describe("megaup helpers", () => {
     expect(megaupMediaUrlFromEmbed("https://megaup.site/e/abc123/stream")).toBe(
       "https://megaup.site/media/abc123/stream",
     );
+  });
+});
+
+describe("megaplay helpers", () => {
+  it("decrypts the AES-CBC enc blob returned by getSources", () => {
+    const enc =
+      "wdeBruh3qqn_i5wUNnyaPcXqidp1UWP84FfPHzGyKXCgHGasOX00z6EKygA_DhPQD8gCfv3ziSOYqDPcbu1Z060vJa5g_djMKG8gEkuv9BG9NrVBa7U7UZznIjge8HfiKJTZUwIVIEKFJX4N-3NMEbUDttANhDWnLJoDnBelLqw";
+    expect(decryptMegaplayEnc(enc)).toEqual({
+      file: "https://fetch.nexabloom.top/anime/c399862d3b9d6b76c8436e924a68c45b/8b41beec050034c872dfcb26c552b36c/master.m3u8",
+    });
+  });
+
+  it("resolves a plain sources.file payload", () => {
+    expect(
+      megaplaySourceFromPayload({
+        sources: { file: "https://cdn.example/max.m3u8" },
+      }),
+    ).toBe("https://cdn.example/max.m3u8");
   });
 });
 

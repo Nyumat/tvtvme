@@ -4,7 +4,10 @@ import {
   isAnilistBackedTvRouteId,
   type TvDetailCatalog,
 } from "@/lib/tv-detail-catalog";
-import { getTvSeasonForQuery } from "@/lib/server/media-detail-tab-data";
+import {
+  getTvAllSeasonsForQuery,
+  getTvSeasonForQuery,
+} from "@/lib/server/media-detail-tab-data";
 import type { MediaAboveFoldDetail } from "@/lib/media-above-fold";
 import { resolveInitialTvSeasonNumber } from "@/lib/resolve-initial-tv-season";
 import { queryKeys } from "@/lib/query-keys";
@@ -22,7 +25,7 @@ export async function hydrateTvShowDetailQueries(
   id: string,
   details: TvShowDetails | MediaAboveFoldDetail,
   catalog: TvDetailCatalog = "tvshows",
-  options?: { initialSeasonNumber?: number },
+  options?: { initialSeasonNumber?: number; fetchInitialSeason?: boolean },
 ): Promise<Record<number, SeasonDetails>> {
   queryClient.setQueryData(queryKeys.mediaAboveFold("tv", id), details);
 
@@ -39,9 +42,26 @@ export async function hydrateTvShowDetailQueries(
     }
   }
 
+  // Credits and recommendations stay on the client queries. Awaiting them
+  // here held the hero until the slowest below-the-fold call returned.
+  const allSeasonDetails = await getTvAllSeasonsForQuery(
+    id,
+    details,
+    catalog,
+  ).catch(() => ({}) as Record<number, SeasonDetails>);
+
+  if (Object.keys(allSeasonDetails).length > 0) {
+    queryClient.setQueryData(queryKeys.tvAllSeasons(id), allSeasonDetails);
+  }
+
   const seasonNumber =
     options?.initialSeasonNumber ?? resolveInitialTvSeasonNumber(details);
-  const seasonDetail = await getTvSeasonForQuery(id, seasonNumber, catalog);
+  const seasonDetail =
+    details.allSeasonDetails?.[seasonNumber] ??
+    allSeasonDetails[seasonNumber] ??
+    (options?.fetchInitialSeason === false
+      ? undefined
+      : await getTvSeasonForQuery(id, seasonNumber, catalog));
   if (!seasonDetail) {
     return {};
   }

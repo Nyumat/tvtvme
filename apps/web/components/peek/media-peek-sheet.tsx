@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { useWatchlistItem } from "@/hooks/useWatchlistItem";
 import { movieWatchButtonLabel } from "@/lib/playback/movie-watch-label";
 import { requestDetailPlay } from "@/lib/playback/detail-autoplay-href";
+import type { DetailPlayIntent } from "@/lib/playback/prepare-detail-playback";
+import { usePrepareDetailPlayback } from "@/hooks/use-prepare-detail-playback";
 import { buildGenreBrowseUrl } from "@/lib/genre-routes";
 import {
   fetchMovieCreditsClient,
@@ -194,6 +196,7 @@ const MediaPeekBody = ({
   );
   const [tvPlaybackResume, setTvPlaybackResume] = useState(false);
   const localCoords = useLocalTvWatchCoords(target.contentId);
+  const { prepare, playIntentHandlers } = usePrepareDetailPlayback();
   const [activeTrailerKey, setActiveTrailerKey] = useState<string | null>(null);
   const [stuck, setStuck] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -456,9 +459,17 @@ const MediaPeekBody = ({
     onRequestClose();
   };
 
+  const playIntent: DetailPlayIntent = {
+    href: target.href,
+    mediaType: target.mediaType,
+    contentId: target.contentId,
+    localCoords,
+  };
+
   const handlePlay = () => {
+    prepare(playIntent, true);
     onRequestClose();
-    requestDetailPlay((href) => router.push(href), target.href, {
+    requestDetailPlay(router, target.href, {
       mediaType: target.mediaType,
       watchlistItem,
       localCoords,
@@ -509,6 +520,7 @@ const MediaPeekBody = ({
           <Button
             type="button"
             size="sm"
+            {...playIntentHandlers(playIntent)}
             onClick={handlePlay}
             className="h-9 shrink-0 whitespace-nowrap rounded-full bg-white px-4 text-black hover:bg-white/90"
           >
@@ -561,6 +573,7 @@ const MediaPeekBody = ({
                 title={`${title} trailer`}
                 src={yt.video(activeTrailerKey, true)}
                 className="absolute inset-0 z-[1] size-full bg-black"
+                referrerPolicy="strict-origin-when-cross-origin"
                 allow="autoplay; encrypted-media"
                 allowFullScreen
               />
@@ -676,7 +689,12 @@ const MediaPeekBody = ({
               className="border-b border-white/6 px-4 py-3 md:px-8"
               aria-hidden
             >
-              <div className={cn(skeletonPulse, "h-4 w-2/3 max-w-md")} />
+              <div
+                className={cn(
+                  "animate-pulse rounded-xl bg-white/6",
+                  "h-4 w-2/3 max-w-md",
+                )}
+              />
             </div>
           ) : null}
 
@@ -809,40 +827,7 @@ const MediaPeekBody = ({
   );
 };
 
-const skeletonPulse = "animate-pulse rounded-xl bg-white/6";
-
-const MediaPeekSectionsSkeleton = () => (
-  <div className="space-y-8" aria-hidden>
-    <div>
-      <div className={cn(skeletonPulse, "mb-4 h-6 w-28")} />
-      <div className="flex gap-3 overflow-hidden">
-        {Array.from({ length: 6 }).map((_, index) => (
-          <div
-            key={index}
-            className={cn(
-              skeletonPulse,
-              "size-[5.75rem] shrink-0 rounded-2xl sm:size-[6.5rem]",
-            )}
-          />
-        ))}
-      </div>
-    </div>
-    <div>
-      <div className={cn(skeletonPulse, "mb-4 h-6 w-40")} />
-      <div className="flex gap-3 overflow-hidden">
-        {Array.from({ length: 3 }).map((_, index) => (
-          <div
-            key={index}
-            className={cn(
-              skeletonPulse,
-              "h-36 w-[260px] shrink-0 sm:h-[152px]",
-            )}
-          />
-        ))}
-      </div>
-    </div>
-  </div>
-);
+const MediaPeekSectionsSkeleton = () => null;
 
 const MediaPeekCastChip = ({
   person,

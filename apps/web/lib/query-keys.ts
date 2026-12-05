@@ -1,5 +1,7 @@
+import type { PersonalizedHomeSection } from "@/lib/personalization/personalized-home-types";
+
 export const queryKeys = {
-  all: ["nyumatflix"] as const,
+  all: ["tvtvme"] as const,
 
   search: () => [...queryKeys.all, "search"] as const,
   searchPreview: (query: string) =>
@@ -18,6 +20,14 @@ export const queryKeys = {
     [...queryKeys.media(), "tv", tvId, "season", seasonNumber] as const,
   tvSeasonRoute: (tvRouteId: string, seasonNumber: number) =>
     [...queryKeys.media(), "tv", tvRouteId, "season", seasonNumber] as const,
+  tvPlayTarget: (tvRouteId: string, continuation: string) =>
+    [
+      ...queryKeys.media(),
+      "tv",
+      tvRouteId,
+      "play-target",
+      continuation,
+    ] as const,
   movieDetails: (movieId: number) =>
     [...queryKeys.media(), "movie", movieId] as const,
   tvDetails: (tvId: number) => [...queryKeys.media(), "tv", tvId] as const,
@@ -85,15 +95,30 @@ export const queryKeys = {
 
   watchlist: () => [...queryKeys.all, "watchlist"] as const,
   watchlistSummary: () => [...queryKeys.watchlist(), "summary"] as const,
-  personalizedHome: () =>
-    [...queryKeys.watchlist(), "personalized-home"] as const,
+  personalizedHome: (userId?: string, section?: PersonalizedHomeSection) =>
+    [
+      ...queryKeys.watchlist(),
+      "personalized-home",
+      ...(userId ? [userId] : []),
+      ...(section ? [section] : []),
+    ] as const,
   watchHistory: (scope: string, stubsKey: string) =>
     [...queryKeys.watchlist(), "watch-history", scope, stubsKey] as const,
 
   serverAvailability: (key: string) =>
     [...queryKeys.all, "server-availability", key] as const,
-  mediaVideos: (mediaType: "tv" | "movie", id: number) =>
-    [...queryKeys.media(), mediaType, id, "videos"] as const,
+  mediaVideos: (
+    mediaType: "tv" | "movie",
+    id: number,
+    catalog?: string | null,
+  ) =>
+    [
+      ...queryKeys.media(),
+      mediaType,
+      id,
+      "videos",
+      ...(catalog ? [catalog] : []),
+    ] as const,
   introDbSegments: (
     mediaKey: string,
     durationMs: number,

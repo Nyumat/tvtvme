@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { languages } from "@/lib/languages";
 import { useViewModeStore } from "@/lib/stores/view-mode-store";
+import { navigateReplaceWithTransition } from "@/lib/view-transitions/navigate";
 import { cn } from "@/lib/utils";
 import type { Genre, WatchProvider } from "@/tmdb/models";
 import { Grid2X2, List, X } from "lucide-react";
@@ -91,7 +92,7 @@ export const CatalogDiscoverToolbar = ({
   const replaceParams = (mutate: (next: URLSearchParams) => void) => {
     const next = new URLSearchParams(searchParams.toString());
     mutate(next);
-    router.replace(`?${next.toString()}`);
+    navigateReplaceWithTransition(router, `?${next.toString()}`);
   };
 
   const updateGenres = (ids: number[], mode = matchMode) => {

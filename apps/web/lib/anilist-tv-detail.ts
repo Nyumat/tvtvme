@@ -10,6 +10,11 @@ import {
   isAniListNotFound,
 } from "@/lib/anilist-graphql";
 import {
+  anilistMediaCacheTag,
+  getCachedTmdbResponse,
+} from "@/lib/server/tmdb-response-cache";
+import { getCoalescingMemoryCache } from "@/lib/cache/coalescing-memory-cache";
+import {
   buildResolvedAniListTvShowFromFribb,
   buildResolvedAniListTvShowFromTmdb,
   buildResolvedAniListTvShowWithFallback,
@@ -44,18 +49,36 @@ import type {
   TvShowDetails,
 } from "@/lib/domain/typings";
 import type { ListResponse } from "@/tmdb/api";
+import { withoutHiddenMediaResults } from "@/lib/catalog/hidden-catalog-listing";
 import { tmdb } from "@/tmdb/api";
 import {
-  buildMergedEpisodesForTmdbSeason,
-  collapseSeasonSummariesForTmdb,
   groupFranchiseSeasonsByTmdb,
+  collapseSeasonSummariesForTmdb,
+  entrySeasonMetadata,
   type SeasonEpisodeSource,
   type TmdbGroupedFranchiseSeason,
 } from "@/lib/anilist-franchise-display";
+import { mergeBundledSeasonSegments } from "@/lib/anime/season-segment-merge";
+import { buildEpisodesFromMappingSegmentsPreservingSpecials } from "@/lib/anime/tmdb-anilist-map";
 import {
-  enrichAnilistSeasonDetailsWithTmdb,
+  anilistEpisodeForAbsoluteSeason,
+  mappingSegmentsUseAbsoluteNumbers,
+  seasonNumbersForGroupedDisplay,
+} from "@/lib/anime/grouped-tmdb-season-plan";
+import { anibridgeTmdbSeasonKey } from "@/lib/anime/anibridge-season-segments";
+import { mapEpisodeAcrossRanges } from "@/lib/anime/mapping-ranges";
+import { overlayTmdbZeroSeasonSpecials } from "@/lib/anime/tmdb-zero-season-overlay";
+import { getAniBridgeMappings } from "@/lib/anime/anibridge-mappings";
+import {
+  assembleAnilistDisplaySeasonDetails,
+  buildAnilistDisplaySeasonEpisodes,
+  collectTmdbSeasonsForAnilistEntry,
+  displayFranchiseSeasons,
+  overlayTmdbEpisodeMetadata,
+} from "@/lib/anime/anilist-display-seasons";
+import type { AniBridgeSeasonMappings } from "@/lib/anime/anibridge-season-segments";
+import {
   enrichAnilistTvDetailsWithTmdb,
-  getTmdbSeasonEnrichmentContext,
   resolveAnilistTmdbTvIdForEnrichment,
 } from "@/lib/anilist-tv-tmdb-enrich";
 import {
@@ -63,17 +86,18 @@ import {
   getFribbMapping,
   type FribbAnimeRow,
 } from "@/lib/fribb-mapping";
-import { hasFribbSplitCourForTmdbSeason } from "@/lib/anime/split-cour-appendix";
 import {
-  isKnownTmdbZeroSeasonSpecial,
-  resolveKnownSpecialSequelAppendixIds,
-} from "@/lib/anime/special-sequel-appendix";
-import { fetchTmdbSplitCourMergedSeasonDetails } from "@/lib/anime/tmdb-split-cour-season";
-import { getSeasonIndexEntry } from "@/lib/anime/season-index";
-import { buildEpisodesFromMappingSegments } from "@/lib/anime/tmdb-anilist-map";
+  deriveSpecialGroupLabel,
+  isSpecialAnimeFormat,
+  resolveSpecialSeasonGroups,
+  tmdbZeroSeasonCoordsForAnilist,
+  type SpecialSeasonGroup,
+} from "@/lib/anime/special-seasons";
 import { cache } from "react";
 
 const ANILIST_FETCH_TIMEOUT_MS = 12_000;
+/** Persistent cache TTL for AniList media lookups (matches TMDB response cache). */
+const ANILIST_MEDIA_REVALIDATE_SECONDS = 60 * 60;
 
 type AniListCharacterEdge = {
   role?: string | null;
@@ -321,11 +345,9 @@ const mapAniListTrailerToVideos = (
 };
 
 const toAirDate = (media: AniListTvMedia) => {
-  const year = media.startDate?.year ?? media.seasonYear;
-  if (!year) return "";
-  const month = String(media.startDate?.month ?? 1).padStart(2, "0");
-  const day = String(media.startDate?.day ?? 1).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  const { year, month, day } = media.startDate ?? {};
+  if (!year || !month || !day) return "";
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 };
 
 const airingTimestampToDate = (airingAt?: number | null) => {
@@ -333,7 +355,7 @@ const airingTimestampToDate = (airingAt?: number | null) => {
   return new Date(airingAt * 1000).toISOString().slice(0, 10);
 };
 
-const mapAniListStatus = (status?: string | null) => {
+export const mapAniListStatus = (status?: string | null) => {
   switch (status) {
     case "RELEASING":
       return "Returning Series";
@@ -445,6 +467,90 @@ const maxTmdbEpisodeNumber = (
 const buildEpisodesForSeasonSource = (media: SeasonEpisodeSource): Episode[] =>
   buildEpisodes(media as AniListTvMedia);
 
+const buildFranchiseSeasonSummaries = (
+  resolved: ResolvedAniListTvShow,
+  specialGroups: readonly SpecialSeasonGroup[] = [],
+): Season[] => {
+  const visible = displayFranchiseSeasons(
+    resolved.franchise.seasons,
+    resolved.seasonsByAnilistId,
+    specialGroups,
+  );
+  return visible.map(({ anilistId, seasonNumber, specialGroup }) => {
+    const media = resolved.seasonsByAnilistId.get(anilistId);
+    const season = buildSeason(
+      (media ?? resolved.entry) as AniListTvMedia,
+      seasonNumber,
+    );
+    if (!specialGroup) return season;
+    return {
+      ...season,
+      id: anilistId,
+      name: specialGroup.label ?? "Specials",
+      overview: media ? season.overview : "",
+    };
+  });
+};
+
+const tmdbZeroSeasonTitles = async (
+  tmdbShowId: number,
+  mappings: AniBridgeSeasonMappings,
+  anilistIds: readonly number[],
+): Promise<string[]> => {
+  const shell = await fetchTmdbSeasonShell(tmdbShowId, 0).catch(() => null);
+  if (!shell) return [];
+  return anilistIds.flatMap((anilistId) =>
+    tmdbZeroSeasonCoordsForAnilist(mappings, tmdbShowId, anilistId).flatMap(
+      (coord) =>
+        shell.episodes
+          .filter(
+            (episode) => episode.episode_number === coord.tmdbEpisodeNumber,
+          )
+          .map((episode) => episode.name),
+    ),
+  );
+};
+
+/** Finale chain + leftover TMDB season-0 specials, derived per show. */
+const getSpecialSeasonGroups = cache(
+  async (resolved: ResolvedAniListTvShow): Promise<SpecialSeasonGroup[]> => {
+    const tmdbShowId = await resolveAnilistTmdbTvIdForEnrichment(
+      resolved.entry.id,
+    ).catch(() => null);
+    if (!tmdbShowId) return [];
+
+    const [mappings, fribbRows] = await Promise.all([
+      getAniBridgeMappings(),
+      getFribbAnimeList(),
+    ]);
+    const courIds = displayFranchiseSeasons(
+      resolved.franchise.seasons,
+      resolved.seasonsByAnilistId,
+    ).map((season) => season.anilistId);
+    const groups = resolveSpecialSeasonGroups(
+      {
+        mappings,
+        fribbRows,
+        tmdbShowId,
+        mediaById: resolved.seasonsByAnilistId,
+      },
+      courIds,
+    );
+
+    return Promise.all(
+      groups.map(async (group) => {
+        if (group.label) return group;
+        const tailCour = resolved.seasonsByAnilistId.get(courIds.at(-1) ?? 0);
+        const label = deriveSpecialGroupLabel(
+          [await tmdbZeroSeasonTitles(tmdbShowId, mappings, group.anilistIds)],
+          [tailCour?.title.english, tailCour?.title.romaji],
+        );
+        return { ...group, label: label ?? "Finale" };
+      }),
+    );
+  },
+);
+
 const buildSeason = (media: AniListTvMedia, seasonNumber: number): Season => {
   const episodeCount = collectEpisodeNumbers(media).length;
   const poster = getAniListPoster(asAniListMedia(media)) ?? null;
@@ -547,20 +653,14 @@ const getBackdrop = (root: AniListTvMedia, entry: AniListTvMedia) =>
 const mapResolvedShowToDetails = (
   resolved: ResolvedAniListTvShow,
 ): TvShowDetails => {
-  const { franchise, root, entry, seasonsByAnilistId } = resolved;
+  const { franchise, root, entry } = resolved;
   const displayTitle = getDisplayTitle(root, entry);
   const poster =
     getAniListPoster(asAniListMedia(root)) ??
     getAniListPoster(asAniListMedia(entry)) ??
     null;
   const backdrop = getBackdrop(root, entry);
-  const seasons = franchise.seasons.map(({ anilistId, seasonNumber }) => {
-    const media = seasonsByAnilistId.get(anilistId);
-    if (!media) {
-      return buildSeason(entry, seasonNumber);
-    }
-    return buildSeason(media, seasonNumber);
-  });
+  const seasons = buildFranchiseSeasonSummaries(resolved);
   const totalEpisodes = seasons.reduce(
     (sum, season) => sum + season.episode_count,
     0,
@@ -599,7 +699,8 @@ const mapResolvedShowToDetails = (
         ? root.averageScore / 10
         : 0,
     vote_count: entry.favourites ?? root.favourites ?? entry.popularity ?? 0,
-    number_of_seasons: seasons.length,
+    number_of_seasons: seasons.filter((season) => season.season_number > 0)
+      .length,
     number_of_episodes: totalEpisodes,
     episode_run_time:
       typeof entry.duration === "number" && entry.duration > 0
@@ -700,12 +801,6 @@ const resolveSpecialSequelAppendixIds = async (
     current = await getCachedAnilistTvMedia(sequelNode.id);
   }
 
-  for (const sequelId of resolveKnownSpecialSequelAppendixIds(tailMedia.id)) {
-    if (!appendix.includes(sequelId)) {
-      appendix.push(sequelId);
-    }
-  }
-
   return appendix;
 };
 
@@ -741,11 +836,10 @@ const shouldStubAppendixMedia = (
   if (franchiseAnilistIds.has(anilistId)) {
     return false;
   }
-  if (isKnownTmdbZeroSeasonSpecial(anilistId)) {
-    return true;
-  }
   const row = fribbRows.find((entry) => entry.anilist_id === anilistId);
-  return (row?.episode_offset?.tmdb ?? 0) > 0;
+  return (
+    isSpecialAnimeFormat(row?.type) || (row?.episode_offset?.tmdb ?? 0) > 0
+  );
 };
 
 const hydrateSplitCourAppendixMedia = async (
@@ -817,59 +911,6 @@ const hydrateSplitCourAppendixMedia = async (
   }
 };
 
-const shouldMergeEpisodesForGroupedSeason = (
-  groupedSeason: TmdbGroupedFranchiseSeason,
-  tmdbShowId: number | null,
-  fribbRows: readonly FribbAnimeRow[],
-): boolean => {
-  if (!tmdbShowId || groupedSeason.anilistIds.length === 0) {
-    return false;
-  }
-
-  return (
-    groupedSeason.anilistIds.length > 1 ||
-    hasFribbSplitCourForTmdbSeason(
-      fribbRows,
-      tmdbShowId,
-      groupedSeason.seasonNumber,
-    )
-  );
-};
-
-const buildSeasonForSeasonSource = (
-  media: SeasonEpisodeSource,
-  seasonNumber: number,
-): Season => buildSeason(media as AniListTvMedia, seasonNumber);
-
-const buildMergedEpisodeCountBySeason = (
-  groupedSeasons: readonly TmdbGroupedFranchiseSeason[],
-  resolved: ResolvedAniListTvShow,
-  tmdbShowId: number | null,
-  fribbRows: readonly FribbAnimeRow[],
-): Map<number, number> => {
-  const counts = new Map<number, number>();
-
-  for (const groupedSeason of groupedSeasons) {
-    if (
-      !shouldMergeEpisodesForGroupedSeason(groupedSeason, tmdbShowId, fribbRows)
-    ) {
-      continue;
-    }
-
-    const episodes = buildMergedEpisodesForTmdbSeason({
-      tmdbShowId: tmdbShowId!,
-      seasonNumber: groupedSeason.seasonNumber,
-      anilistIds: groupedSeason.anilistIds,
-      seasonsByAnilistId: resolved.seasonsByAnilistId,
-      fribbRows,
-      buildEpisodes: buildEpisodesForSeasonSource,
-    });
-    counts.set(groupedSeason.seasonNumber, episodes.length);
-  }
-
-  return counts;
-};
-
 const resolveAniListTvShowUncached = async (
   entryAnilistId: number,
 ): Promise<ResolvedAniListTvShow | null> => {
@@ -938,7 +979,16 @@ const resolveAniListTvShowUncached = async (
   };
 };
 
-export const getCachedAnilistTvMedia = cache(fetchAniListTvMediaUncached);
+export const getCachedAnilistTvMedia = cache((anilistId: number) =>
+  getCachedTmdbResponse({
+    cacheKey: `anilist:media:${anilistId}`,
+    tags: [anilistMediaCacheTag(anilistId)],
+    revalidateSeconds: ANILIST_MEDIA_REVALIDATE_SECONDS,
+    // Only memoize real hits; an outage/not-found must be retried next request.
+    cacheResult: (media) => media !== null,
+    load: () => fetchAniListTvMediaUncached(anilistId),
+  }),
+);
 const getCachedResolvedAniListTvShow = cache(resolveAniListTvShowUncached);
 
 type AnilistRouteResolveOptions = {
@@ -975,84 +1025,365 @@ const requireResolvedAniListTvShow = async (
   return buildResolvedAniListTvShowWithFallback(anilistId);
 };
 
-const resolveDisplaySeasonGroups = async (
+/** One plan drives both the header summaries and the episode endpoints. No AniList I/O. */
+const groupedDisplayPlan = cache(async (resolved: ResolvedAniListTvShow) => {
+  const tmdbShowId = await resolveAnilistTmdbTvIdForEnrichment(
+    resolved.entry.id,
+  );
+  if (!tmdbShowId) return null;
+  const [mapping, fribbRows, mappings, tmdbShow] = await Promise.all([
+    getFribbMapping(),
+    getFribbAnimeList(),
+    getAniBridgeMappings(),
+    fetchTmdbTvShowShell(tmdbShowId),
+  ]);
+  const grouped =
+    groupFranchiseSeasonsByTmdb(
+      resolved.franchise.seasons,
+      mapping,
+      tmdbShowId,
+      fribbRows,
+    ) ?? [];
+  const seasonNumbers = seasonNumbersForGroupedDisplay({
+    shellSeasonNumbers: (tmdbShow?.seasons ?? []).map(
+      (season) => season.season_number,
+    ),
+    groupedSeasonNumbers: grouped.map((group) => group.seasonNumber),
+  });
+  if (seasonNumbers.length === 0) return null;
+  const regular = seasonNumbers.map((seasonNumber) => {
+    const group = grouped.find((entry) => entry.seasonNumber === seasonNumber);
+    const { segments } = mergeBundledSeasonSegments({
+      mappings,
+      fribbRows,
+      tmdbShowId,
+      seasonNumber,
+    });
+    return {
+      seasonNumber,
+      anilistIds: segments.length
+        ? [...new Set(segments.map((segment) => segment.anilistMediaId))]
+        : (group?.anilistIds ?? []),
+      segments,
+    };
+  });
+  const filed = new Set(regular.flatMap((group) => group.anilistIds));
+  const specials = (await getSpecialSeasonGroups(resolved)).flatMap((group) =>
+    group.anilistIds.filter((id) => !filed.has(id)),
+  );
+  const summaries = collapseSeasonSummariesForTmdb({
+    franchiseSeasons: resolved.franchise.seasons,
+    groupedSeasons: regular,
+    seasonsByAnilistId: resolved.seasonsByAnilistId,
+    buildSeason: (media, number) =>
+      buildSeason(media as AniListTvMedia, number),
+    tmdbSeasons: tmdbShow?.seasons,
+  });
+  // A dedicated specials tab uses TMDB season zero and never increases the header count.
+  if (specials.length)
+    summaries.push({
+      id: 0,
+      season_number: 0,
+      name: "Specials",
+      overview: "",
+      air_date: null,
+      poster_path: null,
+      episode_count: specials.length,
+    });
+  return { tmdbShowId, mappings, fribbRows, regular, specials, summaries };
+});
+
+const buildGroupedSeasonDetails = async (
   resolved: ResolvedAniListTvShow,
-  tmdbShowId: number | null,
-): Promise<readonly TmdbGroupedFranchiseSeason[]> => {
-  const fallback = resolved.franchise.seasons.map((season) => ({
-    seasonNumber: season.seasonNumber,
-    anilistIds: [season.anilistId],
-  }));
-
-  if (!tmdbShowId) return fallback;
-
-  const fribbMapping = await getFribbMapping();
-  const fribbRows = await getFribbAnimeList();
-  const grouped = groupFranchiseSeasonsByTmdb(
-    resolved.franchise.seasons,
-    fribbMapping,
-    tmdbShowId,
-    fribbRows,
+  seasonNumber: number,
+  plan: NonNullable<Awaited<ReturnType<typeof groupedDisplayPlan>>>,
+): Promise<SeasonDetails | null> => {
+  const group = plan.regular.find(
+    (candidate) => candidate.seasonNumber === seasonNumber,
   );
-
-  const baseGroups = grouped ?? fallback;
-  return appendSpecialSequelIdsToGroupedSeasons(
-    baseGroups,
-    resolved.seasonsByAnilistId,
+  const summary = plan.summaries.find(
+    (candidate) => candidate.season_number === seasonNumber,
   );
+  if (!summary || (!group && seasonNumber !== 0)) return null;
+  const shell = await fetchTmdbSeasonShell(plan.tmdbShowId, seasonNumber).catch(
+    () => null,
+  );
+  const ids = group?.anilistIds ?? plan.specials;
+  const media = resolved.seasonsByAnilistId.get(ids[0] ?? 0);
+  const shellEpisodes = [...(shell?.episodes ?? [])].sort(
+    (left, right) => left.episode_number - right.episode_number,
+  );
+  const tmdbEpisodeCount = maxTmdbEpisodeNumber(shellEpisodes);
+  const useAbsoluteBlock =
+    (group?.segments.length ?? 0) > 0 &&
+    mappingSegmentsUseAbsoluteNumbers(
+      group?.segments ?? [],
+      tmdbEpisodeCount,
+    ) &&
+    shellEpisodes.length > 0;
+  const raw = useAbsoluteBlock
+    ? shellEpisodes.map((episode) => {
+        const mapped = anilistEpisodeForAbsoluteSeason(
+          group?.segments ?? [],
+          episode.episode_number,
+        );
+        return {
+          ...episode,
+          sourceAnilistId: mapped?.anilistId,
+          sourceEpisodeNumber: mapped?.absoluteEpisode,
+          sourceTmdbSeasonNumber: seasonNumber,
+          sourceTmdbEpisodeNumber: episode.episode_number,
+        };
+      })
+    : group?.segments.length
+      ? buildEpisodesFromMappingSegmentsPreservingSpecials(group.segments, {
+          maxEpisodeNumber: tmdbEpisodeCount,
+          runtime: media?.duration,
+        }).map((episode) => {
+          const ranges =
+            plan.mappings[
+              anibridgeTmdbSeasonKey(plan.tmdbShowId, seasonNumber)
+            ]?.[`anilist:${episode.sourceAnilistId}`];
+          return {
+            ...episode,
+            isSpecial: group.segments.some(
+              (segment) =>
+                segment.isSpecial &&
+                segment.anilistMediaId === episode.sourceAnilistId &&
+                episode.episode_number >= segment.startEpisode &&
+                episode.episode_number <= segment.endEpisode,
+            ),
+            sourceEpisodeNumber: ranges
+              ? (mapEpisodeAcrossRanges(episode.episode_number, ranges) ??
+                episode.sourceEpisodeNumber)
+              : episode.sourceEpisodeNumber,
+            sourceTmdbSeasonNumber: seasonNumber,
+            sourceTmdbEpisodeNumber: episode.episode_number,
+          };
+        })
+      : seasonNumber > 0 && shellEpisodes.length > 0
+        ? shellEpisodes.map((episode) => ({
+            ...episode,
+            sourceTmdbSeasonNumber: seasonNumber,
+            sourceTmdbEpisodeNumber: episode.episode_number,
+          }))
+        : ids.flatMap((anilistId) =>
+            buildAnilistDisplaySeasonEpisodes({
+              anilistId,
+              tmdbShowId: plan.tmdbShowId,
+              mappings: plan.mappings,
+              fribbRows: plan.fribbRows,
+              franchiseSeasons: resolved.franchise.seasons,
+              seasonsByAnilistId: resolved.seasonsByAnilistId,
+              buildEpisodes: buildEpisodesForSeasonSource,
+              ...(seasonNumber === 0
+                ? {
+                    specialGroup: {
+                      kind: "specials" as const,
+                      anilistIds: [anilistId],
+                      label: "Specials",
+                    },
+                  }
+                : {}),
+            }),
+          );
+  let episodes = overlayTmdbEpisodeMetadata(
+    raw,
+    new Map([[seasonNumber, shell?.episodes ?? []]]),
+  );
+  if (episodes.some((episode) => episode.isSpecial)) {
+    const zero =
+      seasonNumber === 0
+        ? shell
+        : await fetchTmdbSeasonShell(plan.tmdbShowId, 0).catch(() => null);
+    episodes = overlayTmdbZeroSeasonSpecials(episodes, zero?.episodes, plan);
+  }
+  if (seasonNumber === 0)
+    episodes = episodes.map((episode, index) => ({
+      ...episode,
+      episode_number: index + 1,
+    }));
+  const entryMetadata = Object.fromEntries(
+    ids.map((id) => [
+      id,
+      entrySeasonMetadata(
+        {
+          description: cleanAniListDescription(
+            resolved.seasonsByAnilistId.get(id)?.description,
+          ),
+        },
+        episodes.filter((episode) => episode.sourceAnilistId === id),
+      ),
+    ]),
+  );
+  return {
+    ...assembleAnilistDisplaySeasonDetails({
+      seasonNumber,
+      season: {
+        ...summary,
+        overview:
+          cleanAniListDescription(media?.description) ||
+          shell?.overview ||
+          summary.overview,
+      },
+      episodes,
+    }),
+    entryMetadata,
+  } as SeasonDetails & { entryMetadata: typeof entryMetadata };
 };
 
-const collapseSplitCourAnilistSeasons = async (
+const buildDisplaySeasonDetails = async (
+  resolved: ResolvedAniListTvShow,
+  franchiseSeasonNumber: number,
+): Promise<SeasonDetails | null> => {
+  const plan = await groupedDisplayPlan(resolved);
+  if (plan)
+    return buildGroupedSeasonDetails(resolved, franchiseSeasonNumber, plan);
+  const specialGroups = await getSpecialSeasonGroups(resolved);
+  const visible = displayFranchiseSeasons(
+    resolved.franchise.seasons,
+    resolved.seasonsByAnilistId,
+    specialGroups,
+  );
+  const franchiseSeason = visible.find(
+    (season) => season.seasonNumber === franchiseSeasonNumber,
+  );
+  if (!franchiseSeason) return null;
+
+  const media =
+    resolved.seasonsByAnilistId.get(franchiseSeason.anilistId) ??
+    resolved.entry;
+  const tmdbShowId = await resolveAnilistTmdbTvIdForEnrichment(
+    resolved.entry.id,
+  );
+  const [mappings, fribbRows] = tmdbShowId
+    ? await Promise.all([getAniBridgeMappings(), getFribbAnimeList()])
+    : [{} as Awaited<ReturnType<typeof getAniBridgeMappings>>, [] as const];
+
+  const tmdbSeasons = !tmdbShowId
+    ? []
+    : franchiseSeason.specialGroup
+      ? [0]
+      : collectTmdbSeasonsForAnilistEntry(
+          mappings,
+          tmdbShowId,
+          franchiseSeason.anilistId,
+          fribbRows,
+        );
+
+  const shells = tmdbShowId
+    ? await Promise.all(
+        tmdbSeasons.map(async (seasonNumber) => {
+          const shell = await fetchTmdbSeasonShell(
+            tmdbShowId,
+            seasonNumber,
+          ).catch(() => null);
+          return [seasonNumber, shell] as const;
+        }),
+      )
+    : [];
+
+  const maxEpisodeByTmdbSeason = new Map<number, number | null>();
+  const tmdbEpisodesBySeason = new Map<number, Episode[]>();
+  for (const [seasonNumber, shell] of shells) {
+    maxEpisodeByTmdbSeason.set(
+      seasonNumber,
+      maxTmdbEpisodeNumber(shell?.episodes),
+    );
+    if (shell?.episodes?.length) {
+      tmdbEpisodesBySeason.set(seasonNumber, shell.episodes);
+    }
+  }
+
+  const runtime =
+    typeof media.duration === "number" && media.duration > 0
+      ? media.duration
+      : null;
+
+  const episodes = overlayTmdbEpisodeMetadata(
+    buildAnilistDisplaySeasonEpisodes({
+      anilistId: franchiseSeason.anilistId,
+      specialGroup: franchiseSeason.specialGroup,
+      tmdbShowId,
+      mappings,
+      fribbRows,
+      franchiseSeasons: visible,
+      seasonsByAnilistId: resolved.seasonsByAnilistId,
+      buildEpisodes: buildEpisodesForSeasonSource,
+      maxEpisodeByTmdbSeason,
+      runtime,
+    }),
+    tmdbEpisodesBySeason,
+  );
+
+  const seasonSummary = buildFranchiseSeasonSummaries(
+    resolved,
+    specialGroups,
+  ).find((season) => season.season_number === franchiseSeasonNumber);
+
+  return assembleAnilistDisplaySeasonDetails({
+    seasonNumber: franchiseSeasonNumber,
+    season: seasonSummary ?? buildSeason(media, franchiseSeasonNumber),
+    episodes,
+  });
+};
+
+const applyBundledDisplayEpisodeCounts = async (
   details: TvShowDetails,
   resolved: ResolvedAniListTvShow,
 ): Promise<TvShowDetails> => {
-  const tmdbShowId = details.mappedTmdbTvId ?? null;
+  if (!details.seasons?.length) return details;
+
+  const tmdbShowId = await resolveAnilistTmdbTvIdForEnrichment(
+    resolved.entry.id,
+  );
   if (!tmdbShowId) return details;
 
-  const grouped = await resolveDisplaySeasonGroups(resolved, tmdbShowId);
-  const franchiseAnilistIds = new Set(
-    resolved.franchise.seasons.map((season) => season.anilistId),
-  );
-  await hydrateSplitCourAppendixMedia(
-    grouped,
+  const [mappings, fribbRows, specialGroups] = await Promise.all([
+    getAniBridgeMappings(),
+    getFribbAnimeList(),
+    getSpecialSeasonGroups(resolved),
+  ]);
+  const visible = displayFranchiseSeasons(
+    resolved.franchise.seasons,
     resolved.seasonsByAnilistId,
-    franchiseAnilistIds,
+    specialGroups,
   );
-  const needsCollapse =
-    grouped.length < resolved.franchise.seasons.length ||
-    grouped.some((group) => group.anilistIds.length > 1) ||
-    grouped.length !==
-      (details.seasons?.filter((season) => season.season_number > 0).length ??
-        0);
-  if (!needsCollapse) {
-    return details;
-  }
+  if (visible.length === 0) return details;
+  const summaries = buildFranchiseSeasonSummaries(resolved, specialGroups);
 
-  const fribbRows = await getFribbAnimeList();
-  const mergedEpisodeCountBySeason = buildMergedEpisodeCountBySeason(
-    grouped,
-    resolved,
-    tmdbShowId,
-    fribbRows,
-  );
+  let courEpisodeTotal = 0;
+  const seasons = visible.flatMap((franchiseSeason) => {
+    const summary = summaries.find(
+      (season) => season.season_number === franchiseSeason.seasonNumber,
+    );
+    if (!summary) return [];
 
-  const seasons = collapseSeasonSummariesForTmdb({
-    franchiseSeasons: resolved.franchise.seasons,
-    groupedSeasons: grouped,
-    seasonsByAnilistId: resolved.seasonsByAnilistId,
-    buildSeason: buildSeasonForSeasonSource,
-    tmdbSeasons: details.seasons,
-    mergedEpisodeCountBySeason,
+    const episodes = buildAnilistDisplaySeasonEpisodes({
+      anilistId: franchiseSeason.anilistId,
+      specialGroup: franchiseSeason.specialGroup,
+      tmdbShowId,
+      mappings,
+      fribbRows,
+      franchiseSeasons: visible,
+      seasonsByAnilistId: resolved.seasonsByAnilistId,
+      buildEpisodes: buildEpisodesForSeasonSource,
+    });
+    if (episodes.length === 0) return [summary];
+
+    courEpisodeTotal += episodes.filter((episode) => !episode.isSpecial).length;
+
+    return [{ ...summary, episode_count: episodes.length }];
   });
+
+  if (courEpisodeTotal === 0) return details;
 
   return {
     ...details,
     seasons,
-    number_of_seasons: seasons.length,
-    number_of_episodes: seasons.reduce(
-      (sum, season) => sum + season.episode_count,
-      0,
-    ),
+    number_of_seasons: seasons.filter((season) => season.season_number > 0)
+      .length,
+    number_of_episodes: courEpisodeTotal,
   };
 };
 
@@ -1060,8 +1391,41 @@ const buildEnrichedAnilistTvShowDetails = async (
   resolved: ResolvedAniListTvShow,
 ) => {
   const base = mapResolvedShowToDetails(resolved);
-  const enriched = await enrichAnilistTvDetailsWithTmdb(base, resolved);
-  return collapseSplitCourAnilistSeasons(enriched, resolved);
+  const plan = await groupedDisplayPlan(resolved);
+  if (plan) {
+    const seasons: Season[] = [];
+    for (const summary of plan.summaries) {
+      const loaded = await buildGroupedSeasonDetails(
+        resolved,
+        summary.season_number,
+        plan,
+      );
+      const metadata = entrySeasonMetadata({}, loaded?.episodes ?? []);
+      seasons.push({
+        ...summary,
+        overview: loaded?.overview || summary.overview,
+        air_date: metadata.air_date ?? summary.air_date,
+        episode_count: loaded?.episodes.length || summary.episode_count,
+      });
+    }
+    return enrichAnilistTvDetailsWithTmdb(
+      {
+        ...base,
+        seasons,
+        first_air_date:
+          seasons.find((season) => season.season_number === 1)?.air_date ??
+          base.first_air_date,
+        number_of_seasons: seasons.filter((season) => season.season_number > 0)
+          .length,
+        number_of_episodes: seasons
+          .filter((season) => season.season_number > 0)
+          .reduce((total, season) => total + season.episode_count, 0),
+      },
+      resolved,
+    );
+  }
+  const counted = await applyBundledDisplayEpisodeCounts(base, resolved);
+  return enrichAnilistTvDetailsWithTmdb(counted, resolved);
 };
 
 const resolveAnilistIdForRoute = (
@@ -1089,6 +1453,17 @@ const tryBuildEnrichedFromFribb = async (
   return buildEnrichedAnilistTvShowDetails(resolved);
 };
 
+/**
+ * Cross-request cache for a fully resolved franchise. Season 1/2/… requests for
+ * the same show arrive concurrently and each used to re-resolve the whole
+ * franchise (Fribb + AniList + TMDB shells); coalescing means the first request
+ * does the work and the rest await it.
+ */
+const resolvedAniListShowCache = getCoalescingMemoryCache(
+  "anilist-resolved-show",
+  { ttlMs: 30 * 60 * 1000, maxEntries: 200 },
+);
+
 const resolveResolvedAniListTvShowFribbFirst = async (
   routeId: string,
   options?: AnilistRouteResolveOptions,
@@ -1098,12 +1473,14 @@ const resolveResolvedAniListTvShowFribbFirst = async (
     return null;
   }
 
-  const fribbResolved = await buildResolvedAniListTvShowFromFribb(anilistId);
-  if (fribbResolved) {
-    return fribbResolved;
-  }
+  return resolvedAniListShowCache.load(`show:${anilistId}`, async () => {
+    const fribbResolved = await buildResolvedAniListTvShowFromFribb(anilistId);
+    if (fribbResolved) {
+      return fribbResolved;
+    }
 
-  return requireResolvedAniListTvShow(routeId, options);
+    return requireResolvedAniListTvShow(routeId, options);
+  });
 };
 
 export const getCachedAnilistTvAboveFoldDetail = async (
@@ -1164,17 +1541,12 @@ export const getCachedAnilistTvShowDetail = (
     options?.acceptBareNumeric ?? true,
   );
 
-const fetchMappedTmdbSeasonDetails = async (
-  tmdbShowId: number,
-  seasonNumber: number,
-): Promise<SeasonDetails | null> =>
-  fetchTmdbSeasonShell(tmdbShowId, seasonNumber);
-
 export const getCachedAnilistTvSeasonDetails = async (
   routeId: string,
   seasonNumber: number,
   options?: AnilistRouteResolveOptions,
 ) => {
+  // Mapped shows use TMDB season numbers; unmapped shows retain franchise indices.
   const anilistId = resolveAnilistIdFromRoute(routeId, {
     acceptBareNumeric: options?.acceptBareNumeric ?? true,
   });
@@ -1195,121 +1567,7 @@ export const getCachedAnilistTvSeasonDetails = async (
     return fetchAnilistSeasonDetailsFromTmdb(anilistId, seasonNumber);
   }
 
-  const tmdbShowId = await resolveAnilistTmdbTvIdForEnrichment(
-    resolved.entry.id,
-  );
-  const groupedSeasons = await resolveDisplaySeasonGroups(resolved, tmdbShowId);
-  const franchiseAnilistIds = new Set(
-    resolved.franchise.seasons.map((season) => season.anilistId),
-  );
-  const groupedSeason = groupedSeasons.find(
-    (season) => season.seasonNumber === seasonNumber,
-  );
-  if (groupedSeason) {
-    await hydrateSplitCourAppendixMedia(
-      [groupedSeason],
-      resolved.seasonsByAnilistId,
-      franchiseAnilistIds,
-    );
-  }
-  if (!groupedSeason) {
-    if (anilistId) {
-      if (tmdbShowId) {
-        const mergedSeason = await fetchTmdbSplitCourMergedSeasonDetails(
-          tmdbShowId,
-          seasonNumber,
-        );
-        if (mergedSeason) {
-          return enrichAnilistSeasonDetailsWithTmdb(
-            routeId,
-            mergedSeason,
-            resolved,
-            { preserveSplitCourAppendix: true },
-          );
-        }
-        const tmdbSeason = await fetchMappedTmdbSeasonDetails(
-          tmdbShowId,
-          seasonNumber,
-        );
-        if (tmdbSeason) return tmdbSeason;
-      }
-      return fetchAnilistSeasonDetailsFromTmdb(anilistId, seasonNumber);
-    }
-    return null;
-  }
-
-  const primaryAnilistId = groupedSeason.anilistIds[0];
-  const media =
-    (primaryAnilistId
-      ? resolved.seasonsByAnilistId.get(primaryAnilistId)
-      : undefined) ?? resolved.entry;
-  const season = buildSeason(media, seasonNumber);
-  const fribbRows = tmdbShowId ? await getFribbAnimeList() : [];
-  const shouldMerge = shouldMergeEpisodesForGroupedSeason(
-    groupedSeason,
-    tmdbShowId,
-    fribbRows,
-  );
-  let episodes: Episode[];
-  let tmdbSeasonEnrichment: SeasonDetails | null = null;
-  if (shouldMerge && tmdbShowId) {
-    // The bundled season index encodes open-ended AniBridge ranges with
-    // `endEpisode = Number.MAX_SAFE_INTEGER`. Clamp against the real TMDB
-    // episode count so an in-progress final cour can't loop for billions.
-    const [indexed, tmdbSeason] = await Promise.all([
-      getSeasonIndexEntry({
-        tmdbShowId,
-        seasonNumber,
-      }),
-      fetchTmdbSeasonShell(tmdbShowId, seasonNumber).catch(() => null),
-    ]);
-    tmdbSeasonEnrichment = tmdbSeason;
-    if (indexed?.segments.length) {
-      const runtime =
-        typeof media.duration === "number" && media.duration > 0
-          ? media.duration
-          : null;
-      episodes = buildEpisodesFromMappingSegments(indexed.segments, {
-        runtime,
-        maxEpisodeNumber: maxTmdbEpisodeNumber(tmdbSeason?.episodes),
-      });
-    } else {
-      episodes = buildMergedEpisodesForTmdbSeason({
-        tmdbShowId,
-        seasonNumber,
-        anilistIds: groupedSeason.anilistIds,
-        seasonsByAnilistId: resolved.seasonsByAnilistId,
-        fribbRows,
-        buildEpisodes: buildEpisodesForSeasonSource,
-      });
-    }
-  } else {
-    episodes = buildEpisodes(media);
-  }
-
-  const enrichedSeason = await enrichAnilistSeasonDetailsWithTmdb(
-    routeId,
-    {
-      id: season.id,
-      name: season.name,
-      overview: season.overview,
-      season_number: season.season_number,
-      episodes,
-    },
-    resolved,
-    {
-      preserveSplitCourAppendix: shouldMerge,
-      tmdbContext:
-        tmdbSeasonEnrichment && tmdbShowId
-          ? {
-              tmdbId: tmdbShowId,
-              tmdbSeasons: { [seasonNumber]: tmdbSeasonEnrichment },
-            }
-          : undefined,
-    },
-  );
-
-  return enrichedSeason;
+  return buildDisplaySeasonDetails(resolved, seasonNumber);
 };
 
 export const getCachedAnilistTvAllSeasons = cache(
@@ -1349,70 +1607,24 @@ export const getCachedAnilistTvAllSeasons = cache(
       return allSeasons;
     }
 
-    const tmdbShowId = await resolveAnilistTmdbTvIdForEnrichment(
-      resolved.entry.id,
-    );
-    const groupedSeasons = await resolveDisplaySeasonGroups(
-      resolved,
-      tmdbShowId,
-    );
-    const franchiseAnilistIds = new Set(
-      resolved.franchise.seasons.map((season) => season.anilistId),
-    );
-    await hydrateSplitCourAppendixMedia(
-      groupedSeasons,
-      resolved.seasonsByAnilistId,
-      franchiseAnilistIds,
-    );
-    const fribbRows = tmdbShowId ? await getFribbAnimeList() : [];
-    const tmdbContext = await getTmdbSeasonEnrichmentContext(resolved);
-
-    const allSeasons: Record<number, SeasonDetails> = {};
-
-    for (const groupedSeason of groupedSeasons) {
-      const primaryAnilistId = groupedSeason.anilistIds[0];
-      const media =
-        (primaryAnilistId
-          ? resolved.seasonsByAnilistId.get(primaryAnilistId)
-          : undefined) ?? resolved.entry;
-      const season = buildSeason(media, groupedSeason.seasonNumber);
-      const episodes = shouldMergeEpisodesForGroupedSeason(
-        groupedSeason,
-        tmdbShowId,
-        fribbRows,
-      )
-        ? buildMergedEpisodesForTmdbSeason({
-            tmdbShowId: tmdbShowId!,
-            seasonNumber: groupedSeason.seasonNumber,
-            anilistIds: groupedSeason.anilistIds,
-            seasonsByAnilistId: resolved.seasonsByAnilistId,
-            fribbRows,
-            buildEpisodes: buildEpisodesForSeasonSource,
-          })
-        : buildEpisodes(media);
-      const baseSeason: SeasonDetails = {
-        id: season.id,
-        name: season.name,
-        overview: season.overview,
-        season_number: season.season_number,
-        episodes,
-      };
-      allSeasons[groupedSeason.seasonNumber] =
-        await enrichAnilistSeasonDetailsWithTmdb(
-          routeId,
-          baseSeason,
-          resolved,
-          {
-            preserveSplitCourAppendix: shouldMergeEpisodesForGroupedSeason(
-              groupedSeason,
-              tmdbShowId,
-              fribbRows,
-            ),
-            tmdbContext,
-          },
+    const plan = await groupedDisplayPlan(resolved);
+    const visible = plan
+      ? plan.summaries.map((season) => ({ seasonNumber: season.season_number }))
+      : displayFranchiseSeasons(
+          resolved.franchise.seasons,
+          resolved.seasonsByAnilistId,
+          await getSpecialSeasonGroups(resolved),
         );
+    const allSeasons: Record<number, SeasonDetails> = {};
+    for (const franchiseSeason of visible) {
+      const season = await buildDisplaySeasonDetails(
+        resolved,
+        franchiseSeason.seasonNumber,
+      );
+      if (season) {
+        allSeasons[franchiseSeason.seasonNumber] = season;
+      }
     }
-
     return allSeasons;
   },
 );
@@ -1452,7 +1664,9 @@ export const getCachedAnilistTvRecommendations = async (
   const tmdbId = details?.mappedTmdbTvId;
   if (tmdbId) {
     try {
-      return await tmdb.tv.recommendations({ id: String(tmdbId), page: "1" });
+      return withoutHiddenMediaResults(
+        await tmdb.tv.recommendations({ id: String(tmdbId), page: "1" }),
+      );
     } catch {
       // fall through to relation-based recommendations on the detail payload
     }
@@ -1460,12 +1674,12 @@ export const getCachedAnilistTvRecommendations = async (
 
   const results = details?.recommendations?.results ?? [];
 
-  return {
+  return withoutHiddenMediaResults({
     page: 1,
     results,
     total_pages: 1,
     total_results: results.length,
-  };
+  });
 };
 
 export const resolveAnilistSeasonAnilistId = async (
@@ -1475,15 +1689,13 @@ export const resolveAnilistSeasonAnilistId = async (
   const resolved = await resolveResolvedAniListTvShowFribbFirst(routeId);
   if (!resolved) return null;
 
-  const tmdbShowId = await resolveAnilistTmdbTvIdForEnrichment(
-    resolved.entry.id,
+  return (
+    displayFranchiseSeasons(
+      resolved.franchise.seasons,
+      resolved.seasonsByAnilistId,
+      await getSpecialSeasonGroups(resolved),
+    ).find((season) => season.seasonNumber === seasonNumber)?.anilistId ?? null
   );
-  const groupedSeasons = await resolveDisplaySeasonGroups(resolved, tmdbShowId);
-  const groupedSeason = groupedSeasons.find(
-    (season) => season.seasonNumber === seasonNumber,
-  );
-
-  return groupedSeason?.anilistIds[0] ?? null;
 };
 
 export const getCanonicalAnilistTvRouteSlug = async (

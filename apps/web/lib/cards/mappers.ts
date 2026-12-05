@@ -1,3 +1,4 @@
+import { omitHiddenCatalogListings } from "@/lib/catalog/hidden-catalog-listing";
 import type {
   CanonicalCard,
   CanonicalMediaCard,
@@ -126,8 +127,8 @@ export function mapPersonToCanonicalCardValue(
   person: MappableMediaItem,
 ): CanonicalPersonCard {
   const name = person.name || person.title || "";
-  const knownFor = person.known_for
-    ?.map((item) => {
+  const knownFor = omitHiddenCatalogListings(person.known_for ?? [])
+    .map((item) => {
       if (!item || typeof item !== "object" || !("id" in item)) return null;
       const media = item as MappableMediaItem;
       if (media.media_type === "tv" || (!media.title && media.name)) {
@@ -185,14 +186,16 @@ export function mapMediaListToCanonicalCardsValue(
   items: MappableMediaItem[],
   fallbackType?: "movie" | "tv",
 ): CanonicalMediaCard[] {
-  return items.map((item) => mapMediaToCanonicalCardValue(item, fallbackType));
+  return omitHiddenCatalogListings(items).map((item) =>
+    mapMediaToCanonicalCardValue(item, fallbackType),
+  );
 }
 
 export function mapItemsToCanonicalCardsValue(
   items: MappableMediaItem[],
   fallbackType?: "movie" | "tv",
 ): CanonicalCard[] {
-  return items.map((item) =>
+  return omitHiddenCatalogListings(items).map((item) =>
     item.media_type === "person"
       ? mapPersonToCanonicalCardValue(item)
       : mapMediaToCanonicalCardValue(item, fallbackType),

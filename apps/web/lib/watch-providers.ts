@@ -1,6 +1,7 @@
 import "server-only";
 
 import { TMDB_WATCH_REGION } from "@/lib/constants";
+import { applyCatalogHourCacheLife } from "@/lib/server/route-cache-life";
 import { tmdb } from "@/tmdb/api";
 import { cache } from "react";
 
@@ -135,24 +136,36 @@ export function getProviderDiscoverQueryParams(
   return params;
 }
 
-const getProviderLogoPaths = cache(async () => {
+/** Plain object so the cache entry stays serializable. */
+async function loadProviderLogoPaths(): Promise<Record<string, string>> {
+  "use cache";
+  applyCatalogHourCacheLife();
+
   const [movieResponse, tvResponse] = await Promise.allSettled([
     tmdb.watchProviders.movie({ region: TMDB_WATCH_REGION }),
     tmdb.watchProviders.tv({ region: TMDB_WATCH_REGION }),
   ]);
-  const logos = new Map<number, string>();
+  const logos: Record<string, string> = {};
 
   for (const response of [movieResponse, tvResponse]) {
     if (response.status !== "fulfilled") continue;
 
     for (const provider of response.value.results ?? []) {
-      if (provider.logo_path && !logos.has(provider.provider_id)) {
-        logos.set(provider.provider_id, provider.logo_path);
+      const id = String(provider.provider_id);
+      if (provider.logo_path && logos[id] === undefined) {
+        logos[id] = provider.logo_path;
       }
     }
   }
 
   return logos;
+}
+
+const getProviderLogoPaths = cache(async () => {
+  const logos = await loadProviderLogoPaths();
+  return new Map(
+    Object.entries(logos).map(([id, path]) => [Number(id), path] as const),
+  );
 });
 
 export const getWatchProviderBrands = cache(

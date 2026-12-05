@@ -1,17 +1,27 @@
 "use client";
 
-import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
 import { getFooterLinks } from "@/lib/navigation";
 import { Cannabis, Heart } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import Link from "next/link";
 
+/**
+ * Pin the footer out of the root View Transition crossfade. Without its own
+ * `view-transition-name`, the footer is snapshotted as part of `root`, and
+ * Chromium renders its `backdrop-filter` as blank inside that snapshot — so it
+ * blinks out for ~180ms on same-route tab swaps (e.g. Movies/Series in the last
+ * row of `/`). Naming it, with the old snapshot hidden, mirrors `site-header`.
+ */
+const SITE_FOOTER_VIEW_TRANSITION = {
+  viewTransitionName: "site-footer",
+} as const;
+
 export const FooterSection = () => {
-  const flags = useFeatureFlags();
-  const footerLinks = getFooterLinks(flags.liveTvEnabled);
+  const footerLinks = getFooterLinks();
   return (
     <footer
       id="footer"
+      style={SITE_FOOTER_VIEW_TRANSITION}
       className="relative z-10 mt-auto w-full border-t border-border/40 bg-card/35 backdrop-blur-xs"
       role="contentinfo"
       aria-label="Site footer"

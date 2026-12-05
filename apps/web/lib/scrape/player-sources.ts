@@ -143,16 +143,12 @@ export const buildScrapeSubtitleTracks = (
           : buildScrapePlayUrl({
               url: track.url,
               referer: trackReferer,
-              subtitleFormat: track.format === "ass" ? "ass" : undefined,
+              subtitleFormat: track.format ?? "unknown",
+              assetKind: "caption-sidecar",
             }),
         lang: track.lang,
         label: formatScrapeSubtitleLabel(track.lang, track.url, track.source),
-        type:
-          track.format === "srt"
-            ? "srt"
-            : track.format === "vtt" || track.format === "ass"
-              ? "vtt"
-              : detectScrapeSubtitleType(track.url),
+        type: "vtt" as const,
         default: false,
       },
     ];

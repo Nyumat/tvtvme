@@ -1,8 +1,32 @@
+import { isScrapePlayProxyUrl } from "./playback";
 import type {
   ScrapeAudioVersion,
   ScrapeQuality,
   ScrapeSubtitle,
 } from "./types";
+
+const NON_CAPTION_TRACK_PATTERN =
+  /\b(?:chapters|storyboard|thumbnails?|sprites?)\b/i;
+
+/** Softsubs only. Sprite previews and chapter files are not caption tracks. */
+export const isSoftSubtitleTrack = (track: {
+  kind?: string;
+  url?: string;
+  file?: string;
+}): boolean => {
+  const kind = track.kind?.trim().toLowerCase();
+  if (kind && kind !== "subtitles" && kind !== "captions") {
+    return false;
+  }
+
+  const url = track.url ?? track.file ?? "";
+  return url.length > 0 && !NON_CAPTION_TRACK_PATTERN.test(url);
+};
+
+const isKeepableSubtitleUrl = (url: string): boolean =>
+  url.startsWith("http://") ||
+  url.startsWith("https://") ||
+  isScrapePlayProxyUrl(url);
 
 /** Prefer audio-version softsubs, then per-quality, then top-level. */
 export const resolveActiveSubtitles = (input: {
@@ -60,8 +84,13 @@ export const dedupeSubtitles = (
   const result: ScrapeSubtitle[] = [];
 
   for (const track of subtitles) {
-    const key = `${track.lang.trim().toLowerCase()}::${track.url}`;
-    if (seen.has(key) || !track.url.startsWith("http")) {
+    const key = JSON.stringify([
+      track.lang.trim().toLowerCase(),
+      track.url,
+      track.referer ?? "",
+      track.source ?? "",
+    ]);
+    if (seen.has(key) || !isKeepableSubtitleUrl(track.url)) {
       continue;
     }
     seen.add(key);

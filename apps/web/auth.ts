@@ -34,7 +34,9 @@ import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import NextAuth from "next-auth";
 import Resend from "next-auth/providers/resend";
 import Passkey from "next-auth/providers/passkey";
-import { eq } from "drizzle-orm";
+import Credentials from "next-auth/providers/credentials";
+import { eq, sql } from "drizzle-orm";
+import { isDevelopmentSignIn } from "@/lib/auth/development-sign-in";
 
 const passkeyRelayingParty = resolveWebAuthnRelayingParty();
 
@@ -91,6 +93,42 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   session: { strategy: "jwt" },
   experimental: { enableWebAuthn: true },
   providers: [
+    ...(process.env.NODE_ENV === "development"
+      ? [
+          Credentials({
+            id: "development",
+            name: "Local development",
+            credentials: { username: {}, userId: {} },
+            authorize: async ({ username, userId }) => {
+              if (!isDevelopmentSignIn()) return null;
+              const id = typeof userId === "string" ? userId : "";
+              const name = typeof username === "string" ? username.trim() : "";
+              const identifierLimit = name.includes("@") ? 254 : 128;
+              if (
+                id.length > 128 ||
+                name.length > identifierLimit ||
+                (!id && !name)
+              )
+                return null;
+              const matches = await db
+                .select({
+                  id: users.id,
+                  name: users.name,
+                  email: users.email,
+                  image: users.image,
+                })
+                .from(users)
+                .where(
+                  id
+                    ? eq(users.id, id)
+                    : sql`lower(${users.name}) = lower(${name}) or lower(${users.email}) = lower(${name})`,
+                )
+                .limit(2);
+              return matches.length === 1 ? matches[0] : null;
+            },
+          }),
+        ]
+      : []),
     Passkey({
       // New accounts must verify their email first. Signed-in users are
       // resolved by Auth.js before this callback and can register normally.
@@ -193,7 +231,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       return true;
     },
     jwt: async ({ token, user, account, trigger, session }) => {
+      // Never accept a local impersonation session outside development.
+      if (token.developmentAccount && process.env.NODE_ENV !== "development")
+        return null;
       if (account) {
+        token.developmentAccount = account.provider === "development";
         token.emailPasskeyEnrollmentRequired = account.provider === "resend";
       }
       if (user) {
@@ -243,6 +285,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
       }
 
+      if (token.developmentAccount && process.env.NODE_ENV === "development") {
+        token.requiresPasskey = false;
+      }
+
       return token;
     },
     session: async ({ session, token }) => {
@@ -287,6 +333,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     signIn: "/login",
     error: "/login/error",
     verifyRequest: "/login/verify",
+    newUser: "/settings",
   },
   events: {
     signIn: async ({ account, user }) => {

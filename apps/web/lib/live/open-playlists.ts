@@ -1,3 +1,8 @@
+import {
+  buildPlutoStreamUrl,
+  getPlutoChannelId,
+  getPlutoGuide,
+} from "@/lib/live/pluto";
 import type { M3uEntry } from "@/lib/live/m3u-parser";
 import { parseM3uPlaylist } from "@/lib/live/m3u-parser";
 import {
@@ -8,9 +13,21 @@ import { getUnavailableReason } from "@/lib/live/availability";
 import {
   buildLiveChannelsResponse,
   dedupeLiveChannels,
+  fillProgramsByUniqueName,
 } from "@/lib/live/guide-utils";
 import { buildLivePlayUrl } from "@/lib/live/playback";
-import type { LiveChannel, LiveChannelsResponse } from "@/lib/live/types";
+import { liveUpstreamDispatcherInit } from "@/lib/live/upstream-dispatcher";
+import type {
+  LiveChannel,
+  LiveChannelsResponse,
+  LiveProgram,
+} from "@/lib/live/types";
+import {
+  loadXmltvGuide,
+  programsForGuideId,
+  programsForGuideName,
+  type XmltvGuide,
+} from "@/lib/live/xmltv";
 
 const PLAYLIST_FETCH_TIMEOUT_MS = 30_000;
 const PLAYLIST_FETCH_RETRIES = 2;
@@ -22,23 +39,30 @@ type OpenPlaylistSource = {
   providerLabel?: string;
   countries?: Set<string>;
   tvgIdRegions?: Set<string>;
+  epgUrls?: string[];
 };
+
+const SAMSUNG_TV_PLUS_US_EPG =
+  "https://raw.githubusercontent.com/matthuisman/i.mjh.nz/master/SamsungTVPlus/us.xml.gz";
 
 const OPEN_PLAYLIST_SOURCES: OpenPlaylistSource[] = [
   {
     id: "iptv-org-us",
     url: "https://iptv-org.github.io/iptv/countries/us.m3u",
     country: "US",
+    providerLabel: "IPTV",
   },
   {
     id: "iptv-org-ca",
     url: "https://iptv-org.github.io/iptv/countries/ca.m3u",
     country: "CA",
+    providerLabel: "IPTV",
   },
   {
     id: "iptv-org-eng",
     url: "https://iptv-org.github.io/iptv/languages/eng.m3u",
     country: "US",
+    providerLabel: "IPTV",
     tvgIdRegions: new Set(["us", "ca"]),
     countries: new Set(["US", "CA"]),
   },
@@ -46,6 +70,7 @@ const OPEN_PLAYLIST_SOURCES: OpenPlaylistSource[] = [
     id: "free-tv",
     url: "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
     country: "US",
+    providerLabel: "Free-TV",
     countries: new Set(["US", "CA"]),
   },
   {
@@ -67,40 +92,35 @@ const OPEN_PLAYLIST_SOURCES: OpenPlaylistSource[] = [
     providerLabel: "Roku",
   },
   {
-    id: "apsat-cineverse",
-    url: "https://www.apsattv.com/cineverse.m3u",
+    id: "iptv-org-us-xumo",
+    url: "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/us_xumo.m3u",
     country: "US",
-    providerLabel: "Cineverse",
+    providerLabel: "Xumo",
+    epgUrls: [SAMSUNG_TV_PLUS_US_EPG],
   },
   {
-    id: "apsat-lg",
-    url: "https://www.apsattv.com/uslg.m3u",
+    id: "iptv-org-us-stirr",
+    url: "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/us_stirr.m3u",
     country: "US",
-    providerLabel: "LG Channels",
+    providerLabel: "STIRR",
   },
   {
-    id: "apsat-tablo",
-    url: "https://www.apsattv.com/tablo.m3u",
+    id: "iptv-org-us-distro",
+    url: "https://raw.githubusercontent.com/iptv-org/iptv/master/streams/us_distro.m3u",
     country: "US",
-    providerLabel: "Tablo",
+    providerLabel: "DistroTV",
   },
   {
-    id: "apsat-firetv",
-    url: "https://www.apsattv.com/firetv.m3u",
+    id: "freetvgarden-us",
+    url: "https://raw.githubusercontent.com/abhijeet620380/freetvgarden-data-v2/main/iptv/countries/us.m3u",
     country: "US",
-    providerLabel: "Fire TV",
+    providerLabel: "FreeTVGarden",
   },
   {
-    id: "apsat-localnow",
-    url: "https://www.apsattv.com/localnow.m3u",
-    country: "US",
-    providerLabel: "Local Now",
-  },
-  {
-    id: "apsat-vizio",
-    url: "https://www.apsattv.com/vizio.m3u",
-    country: "US",
-    providerLabel: "Vizio WatchFree",
+    id: "freetvgarden-ca",
+    url: "https://raw.githubusercontent.com/abhijeet620380/freetvgarden-data-v2/main/iptv/countries/ca.m3u",
+    country: "CA",
+    providerLabel: "FreeTVGarden",
   },
 ];
 
@@ -108,9 +128,6 @@ const BOOTSTRAP_SOURCE_IDS = new Set([
   "iptv-org-us",
   "iptv-org-ca",
   "pluto-us",
-  "apsat-firetv",
-  "apsat-cineverse",
-  "apsat-tablo",
 ]);
 
 const BOOTSTRAP_LIMIT_PER_SOURCE = 120;
@@ -131,6 +148,7 @@ const BOOTSTRAP_PRIORITY_QUERIES = [
 
 const GROUP_CATEGORY_MAP: Record<string, string> = {
   animation: "kids",
+  anime: "anime",
   business: "news",
   comedy: "entertainment",
   cooking: "entertainment",
@@ -144,7 +162,7 @@ const GROUP_CATEGORY_MAP: Record<string, string> = {
   legislative: "news",
   lifestyle: "entertainment",
   movies: "movies",
-  music: "entertainment",
+  music: "music",
   news: "news",
   outdoor: "sports",
   public: "entertainment",
@@ -159,6 +177,8 @@ const GROUP_CATEGORY_MAP: Record<string, string> = {
 };
 
 const CATEGORY_NAMES: Record<string, string> = {
+  anime: "Anime",
+  music: "Music",
   documentary: "Documentary",
   entertainment: "Entertainment",
   kids: "Kids",
@@ -207,6 +227,7 @@ const fetchPlaylistText = async (url: string) => {
           Accept: "application/vnd.apple.mpegurl, application/x-mpegURL, */*",
         },
         signal: controller.signal,
+        ...liveUpstreamDispatcherInit(),
       });
 
       if (!response.ok) {
@@ -236,7 +257,7 @@ const resolveCategory = (groupTitle: string | null) => {
 
   return {
     category,
-    categoryName: primary ? titleCase(primary) : getCategoryName(category),
+    categoryName: getCategoryName(category),
   };
 };
 
@@ -284,14 +305,13 @@ const normalizeOpenPlaylistEntry = (
     ? `open-${slugify(source.id)}-${slugify(entry.tvgId)}`
     : `open-${slugify(`${source.id}-${entry.name}-${entry.url}`)}`;
 
-  const unavailableReason = getUnavailableReason(entry.url);
+  // Entries have already passed the HTTPS HLS parser. Register before checking availability.
+  registerOpenStreamUrl(entry.url, {
+    userAgent: entry.userAgent ?? undefined,
+    referer: entry.referer ?? undefined,
+  });
 
-  if (!unavailableReason) {
-    registerOpenStreamUrl(entry.url, {
-      userAgent: entry.userAgent ?? undefined,
-      referer: entry.referer ?? undefined,
-    });
-  }
+  const unavailableReason = getUnavailableReason(entry.url);
 
   const groupLabel = entry.groupTitle?.split(";")[0]?.trim() ?? null;
   const label =
@@ -312,6 +332,7 @@ const normalizeOpenPlaylistEntry = (
     kind: "channel",
     startsAt: null,
     label,
+    provider: source.providerLabel ?? "Open",
     searchText: buildSearchText([
       entry.name,
       entry.tvgId,
@@ -345,6 +366,55 @@ const prioritizeBootstrapEntries = (entries: M3uEntry[]) => {
   return [...prioritized, ...regular].slice(0, BOOTSTRAP_LIMIT_PER_SOURCE);
 };
 
+const GUIDE_URL_RE = /^https:\/\/\S+\.xml(?:\.gz)?(?:\?\S*)?$/i;
+
+export const parsePlaylistGuideUrls = (playlist: string) => {
+  const lineBreak = playlist.indexOf("\n");
+  const header = playlist.slice(
+    0,
+    lineBreak === -1 ? playlist.length : lineBreak,
+  );
+  const match = /(?:^|\s)(?:url-tvg|x-tvg-url)="([^"]+)"/i.exec(header);
+
+  if (!match?.[1]) {
+    return [];
+  }
+
+  const urls = match[1]
+    .split(",")
+    .map((url) => url.trim())
+    .filter((url) => GUIDE_URL_RE.test(url));
+
+  // A long header is a bundle of unrelated country guides, not this playlist.
+  return urls.length > 2 ? [] : urls;
+};
+
+const loadPlaylistGuides = async (
+  source: OpenPlaylistSource,
+  playlist: string,
+) => {
+  const urls = [...parsePlaylistGuideUrls(playlist), ...(source.epgUrls ?? [])];
+  const guides = await Promise.all(urls.map((url) => loadXmltvGuide(url)));
+
+  return guides.filter((guide): guide is XmltvGuide => guide !== null);
+};
+
+const programsForEntry = (
+  guides: XmltvGuide[],
+  entry: M3uEntry,
+  channelName: string,
+  plutoPrograms: LiveProgram[],
+) => {
+  if (plutoPrograms.length > 0) {
+    return plutoPrograms;
+  }
+
+  return (
+    programsForGuideId(guides, entry.tvgId) ??
+    programsForGuideName(guides, channelName)
+  );
+};
+
 const loadPlaylistSource = async (
   source: OpenPlaylistSource,
   bootstrap: boolean,
@@ -358,7 +428,28 @@ const loadPlaylistSource = async (
     entries = prioritizeBootstrapEntries(entries);
   }
 
-  return entries.map((entry) => normalizeOpenPlaylistEntry(entry, source));
+  const [pluto, guides] = await Promise.all([
+    entries.some((entry) => getPlutoChannelId(entry.url))
+      ? getPlutoGuide().catch(() => null)
+      : Promise.resolve(null),
+    loadPlaylistGuides(source, text),
+  ]);
+  return entries.map((entry) => {
+    const plutoId = getPlutoChannelId(entry.url);
+    const resolvedEntry =
+      pluto && plutoId
+        ? { ...entry, url: buildPlutoStreamUrl(pluto, plutoId) }
+        : entry;
+    const channel = normalizeOpenPlaylistEntry(resolvedEntry, source);
+    const programs = programsForEntry(
+      guides,
+      entry,
+      channel.name,
+      pluto && plutoId ? (pluto.programs.get(plutoId) ?? []) : [],
+    );
+
+    return programs?.length ? { ...channel, programs } : channel;
+  });
 };
 
 const resolvePlaylistSources = (options: {
@@ -399,9 +490,11 @@ export const loadLiveChannelsFromOpenPlaylists = async (options?: {
     sources.map((source) => loadPlaylistSource(source, bootstrap)),
   );
 
-  const channels = dedupeLiveChannels(
-    playlistResults.flatMap((result) =>
-      result.status === "fulfilled" ? result.value : [],
+  const channels = fillProgramsByUniqueName(
+    dedupeLiveChannels(
+      playlistResults.flatMap((result) =>
+        result.status === "fulfilled" ? result.value : [],
+      ),
     ),
   );
 

@@ -6,8 +6,8 @@ import { applyCatalogHourCacheLife } from "@/lib/server/route-cache-life";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Collections | NyumatFlix",
-  description: "Browse curated movie collections on NyumatFlix.",
+  title: "Collections | tvtvme",
+  description: "Browse curated movie collections on tvtvme.",
 };
 
 export const instant = true;

@@ -13,7 +13,7 @@ const getRequestOrigin = async () => {
   const host =
     headerList.get("x-forwarded-host") ??
     headerList.get("host") ??
-    "nyumatflix.com";
+    "tvtvme.com";
   const protocol =
     headerList.get("x-forwarded-proto") ??
     (host.includes("localhost") ? "http" : "https");

@@ -17,7 +17,7 @@ import {
 } from "@/lib/catalog-card-presentation";
 import { useViewModeStore } from "@/lib/stores/view-mode-store";
 import type { MediaItem } from "@/lib/domain/typings";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { ContentCard } from "./content-card";
 
 function ListViewCard(props: {
@@ -29,7 +29,7 @@ function ListViewCard(props: {
     <HorizontalCard
       item={{ ...item, media_type: type }}
       testIdPrefix="media-content-card"
-      overviewLines="hidden sm:block"
+      overviewLines="line-clamp-3"
     />
   );
 }
@@ -56,6 +56,11 @@ interface MediaContentGridProps {
   "data-testid"?: string;
   itemsPerRow?: number;
   gridMinItemWidth?: string;
+  /**
+   * `catalog` renders the PosterCaption/Backdrop cards used across the app.
+   * `showcase` keeps the legacy hover-reveal card with the play overlay.
+   */
+  presentation?: "showcase" | "catalog";
   watchlistItemsMap?: Map<number, WatchlistItem>;
   onStatusChange?: (itemId: string, newStatus: WatchlistStatus) => void;
   episodeInfoMap?: Map<number, EpisodeInfo | null>;
@@ -76,6 +81,7 @@ export function MediaContentGrid({
   "data-testid": testId,
   itemsPerRow = 4,
   gridMinItemWidth,
+  presentation = "catalog",
   type,
   watchlistItemsMap,
   onStatusChange,
@@ -106,32 +112,33 @@ export function MediaContentGrid({
     onViewModeChange?.(mode);
   };
 
+  const setShowDock = globalDock?.setShowDock;
   useEffect(() => {
-    globalDock?.setShowDock(showDock);
-  }, [globalDock, showDock]);
+    if (!setShowDock) return;
+    setShowDock(showDock);
+    return () => setShowDock(false);
+  }, [setShowDock, showDock]);
 
-  const validItems = items.filter(
-    (item) =>
-      item &&
-      item.id !== null &&
-      item.id !== undefined &&
-      hasCatalogCardArt(item, catalogCardStyle),
-  );
-
-  const seenMediaKeys = new Set<string>();
-  const processedItems = validItems
-    .map((item) => ({
-      ...item,
-      media_type: type && type !== "multi" ? type : item.media_type,
-    }))
-    .filter((item) => {
-      const key = getMediaItemKey(item);
-      if (seenMediaKeys.has(key)) {
-        return false;
-      }
+  const processedItems = useMemo(() => {
+    const seenMediaKeys = new Set<string>();
+    const result: MediaItem[] = [];
+    for (const item of items) {
+      if (
+        !item ||
+        item.id === null ||
+        item.id === undefined ||
+        !hasCatalogCardArt(item, catalogCardStyle)
+      )
+        continue;
+      const resolved =
+        type && type !== "multi" ? { ...item, media_type: type } : item;
+      const key = getMediaItemKey(resolved);
+      if (seenMediaKeys.has(key)) continue;
       seenMediaKeys.add(key);
-      return true;
-    });
+      result.push(resolved);
+    }
+    return result;
+  }, [items, type, catalogCardStyle]);
 
   const renderMediaCard = (item: ContentItem, viewMode: ViewMode) => {
     const mediaItem = item as MediaItem;
@@ -188,6 +195,22 @@ export function MediaContentGrid({
       );
     }
 
+    if (presentation === "catalog") {
+      return (
+        <ContentCard
+          key={getMediaItemKey(mediaItem)}
+          item={mediaItem}
+          isMobile={!!isMobile}
+          rating={mediaItem.content_rating || undefined}
+          href={
+            "href" in mediaItem && typeof mediaItem.href === "string"
+              ? mediaItem.href
+              : undefined
+          }
+        />
+      );
+    }
+
     return (
       <div key={getMediaItemKey(mediaItem)} className="w-full">
         <MediaShowcaseCard
@@ -217,6 +240,7 @@ export function MediaContentGrid({
       )}
       <BaseContentGrid
         items={processedItems}
+        layoutKey={catalogCardStyle}
         renderCard={renderMediaCard}
         defaultViewMode={effectiveViewMode}
         gridColumns={gridColumns}

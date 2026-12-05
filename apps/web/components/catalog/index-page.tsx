@@ -24,6 +24,8 @@ type IndexPageProps = {
   className?: string;
   sectionClassName?: string;
   contentTopSpacing?: boolean;
+  /** Skips the hero's `usePathname()` read so the banner can render with the page. */
+  pathname?: string;
 };
 
 /**
@@ -40,6 +42,7 @@ export function IndexPage({
   className,
   sectionClassName,
   contentTopSpacing,
+  pathname,
 }: IndexPageProps) {
   const isHubLayout = background === "hub";
   const resolvedContentTopSpacing = contentTopSpacing ?? !isHubLayout;
@@ -61,6 +64,7 @@ export function IndexPage({
             title=""
             route=""
             hideTitle
+            pathname={pathname}
           />
         )}
 

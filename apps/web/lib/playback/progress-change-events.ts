@@ -1,8 +1,18 @@
 import { PLAYBACK_PROGRESS_STORAGE_KEY } from "@/lib/playback/progress-storage";
+import { GUEST_PLAYBACK_LEDGER_STORAGE_KEY } from "@/lib/playback/progress-ledger-facade";
 import { VIDSRC_PROGRESS_STORAGE_KEY } from "@/lib/playback/vidsrc-progress-storage";
 
 export const PLAYBACK_PROGRESS_CHANGED_EVENT =
-  "nyumatflix:playback-progress-changed";
+  "tvtvme:playback-progress-changed";
+
+export const PLAYBACK_PROGRESS_SYNCED_EVENT = "tvtvme:playback-progress-synced";
+
+export const notifyPlaybackProgressSynced = (userId: string): void => {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(PLAYBACK_PROGRESS_SYNCED_EVENT, { detail: { userId } }),
+  );
+};
 
 let playbackProgressRevision = 0;
 
@@ -28,6 +38,8 @@ export const subscribePlaybackProgressChanged = (
   const onStorage = (event: StorageEvent) => {
     if (
       event.key === PLAYBACK_PROGRESS_STORAGE_KEY ||
+      event.key === GUEST_PLAYBACK_LEDGER_STORAGE_KEY ||
+      event.key === null ||
       event.key === VIDSRC_PROGRESS_STORAGE_KEY
     ) {
       playbackProgressRevision += 1;

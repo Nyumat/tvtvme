@@ -11,11 +11,7 @@ import {
   mergeScrapeProviderMenu,
   type ScrapeProviderMenuEntry,
 } from "@/lib/scrape/scrape-provider-menu";
-import {
-  resolveScrapeMenuDotVariant,
-  shouldDimScrapeMenuProvider,
-} from "@/lib/scrape/scrape-provider-menu-status";
-import type { ScrapeItem, ScrapeItemStatus } from "@/lib/scrape/types";
+import type { ScrapeItem } from "@/lib/scrape/types";
 import {
   dualCapabilityEmbedProviderIds,
   embedOnlyProviderIds,
@@ -29,7 +25,6 @@ import {
   useFeatureFlagsReady,
 } from "@/components/providers/feature-flags-provider";
 import {
-  canOfferEmbedPlayback,
   getPlaybackModePolicy,
   isAnimeScrapeProviderEnabled,
   isEmbedProviderEnabled,
@@ -38,9 +33,7 @@ import {
   getAnimeScrapeProviderMenuOrder,
   getTmdbScrapeProviderMenuOrder,
 } from "@/lib/flags/site-flags";
-import { ScrapeProviderMenuDot } from "@/components/media/controls/scrape-provider-menu-dot";
 import {
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -48,12 +41,6 @@ import {
   Server,
 } from "lucide-react";
 import * as React from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import { PulsatingButton } from "@/components/ui/pulsating-button";
-import {
-  hasSeenProxyModeHint,
-  rememberProxyModeHintSeen,
-} from "@/lib/playback/proxy-mode-hint-storage";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -64,6 +51,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { notifyPlaybackPrefetchIntent } from "@/lib/player/prefetch-policy";
 import { cn } from "@/lib/utils";
 
 type ScrapeProviderOption = {
@@ -80,10 +68,6 @@ export type ServerSelectorPreviewVariant =
   | "iframe";
 
 const DUAL_EMBED_PICKER_ID = "__dual_embed__";
-const PROXY_HINT_VISIBLE_MS = 5000;
-const PROXY_HINT_EXIT_MS = 300;
-
-type ProxyHintPhase = "idle" | "active" | "exiting";
 
 const EMBED_ONLY_IDS = new Set(embedOnlyProviderIds());
 const DUAL_EMBED_IDS = new Set(dualCapabilityEmbedProviderIds());
@@ -107,116 +91,19 @@ interface ServerSelectorProps {
   previewSuppressProxyHint?: boolean;
 }
 
-function ScrapeProviderStatusIcon({
-  status,
-  isActive,
-  scrapeStatus,
-}: {
-  status: ScrapeItemStatus | "idle";
-  isActive: boolean;
-  scrapeStatus: ScrapePlayerStatus;
-}) {
-  const variant = resolveScrapeMenuDotVariant({
-    liveStatus: status,
-    isActive,
-    scrapeStatus,
-  });
-
-  return <ScrapeProviderMenuDot variant={variant} />;
-}
-
-function ProxyModeHintBubble() {
-  return (
-    <motion.div
-      key="proxy-mode-hint"
-      initial={{ opacity: 0, y: 6, scale: 0.92 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, y: 4, scale: 0.94 }}
-      transition={{
-        type: "spring",
-        stiffness: 420,
-        damping: 28,
-        opacity: { duration: 0.24, ease: "easeInOut" },
-      }}
-      className="pointer-events-none absolute bottom-[calc(100%+0.35rem)] left-1/2 z-30 w-max max-w-38 -translate-x-1/2"
-    >
-      <motion.div
-        animate={{ y: [0, -2, 0] }}
-        transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
-        className="relative rounded-md bg-primary px-2 py-1 text-center text-[10px] font-semibold leading-tight text-primary-foreground shadow-md"
-      >
-        Use proxy for no ads
-        <span
-          aria-hidden
-          className="absolute left-1/2 top-full -translate-x-1/2 border-x-[5px] border-t-[5px] border-x-transparent border-t-primary"
-        />
-      </motion.div>
-    </motion.div>
-  );
-}
-
 function ModeSwitcher({
   mode,
   onModeChange,
   showEmbed,
-  showProxyHint,
-  onProxyHintDismiss,
+  proxyFailed,
 }: {
   mode: PlaybackMenuMode;
   onModeChange: (mode: PlaybackMenuMode) => void;
   showEmbed: boolean;
-  showProxyHint?: boolean;
-  onProxyHintDismiss?: () => void;
+  proxyFailed: boolean;
 }) {
-  const [hintPhase, setHintPhase] = React.useState<ProxyHintPhase>("idle");
-
-  React.useEffect(() => {
-    if (!showProxyHint) {
-      setHintPhase("idle");
-      return;
-    }
-
-    setHintPhase("active");
-    let exitTimer: number | null = null;
-    const visibleTimer = window.setTimeout(() => {
-      setHintPhase("exiting");
-      exitTimer = window.setTimeout(() => {
-        onProxyHintDismiss?.();
-        setHintPhase("idle");
-      }, PROXY_HINT_EXIT_MS);
-    }, PROXY_HINT_VISIBLE_MS);
-
-    return () => {
-      window.clearTimeout(visibleTimer);
-      if (exitTimer) {
-        window.clearTimeout(exitTimer);
-      }
-    };
-  }, [showProxyHint, onProxyHintDismiss]);
-
-  const hintEffectsVisible = hintPhase === "active" || hintPhase === "exiting";
-  const pulseActive = hintPhase === "active";
-
-  const proxyButtonClassName = cn(
-    "flex w-full items-center justify-center gap-1.5 rounded-md px-2 py-2 text-xs font-bold transition",
-    mode === "direct"
-      ? "bg-primary text-primary-foreground shadow-sm"
-      : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
-  );
-
-  const handleProxySelect = () => {
-    onModeChange("direct");
-    onProxyHintDismiss?.();
-  };
-
   return (
-    <div
-      className={cn(
-        "p-2 transition-[padding] duration-300",
-        hintEffectsVisible && "pt-8",
-      )}
-      onPointerDown={(event) => event.preventDefault()}
-    >
+    <div className="p-2" onPointerDown={(event) => event.preventDefault()}>
       <div
         role="radiogroup"
         aria-label="Playback mode"
@@ -225,33 +112,21 @@ function ModeSwitcher({
           showEmbed ? "grid-cols-2" : "grid-cols-1",
         )}
       >
-        <div className="relative">
-          <AnimatePresence>
-            {hintPhase === "active" ? <ProxyModeHintBubble /> : null}
-          </AnimatePresence>
-          {hintEffectsVisible ? (
-            <PulsatingButton
-              type="button"
-              role="radio"
-              aria-checked={mode === "direct"}
-              onClick={handleProxySelect}
-              pulseActive={pulseActive}
-              className={proxyButtonClassName}
-            >
-              Proxy
-            </PulsatingButton>
-          ) : (
-            <button
-              type="button"
-              role="radio"
-              aria-checked={mode === "direct"}
-              onClick={handleProxySelect}
-              className={proxyButtonClassName}
-            >
-              Proxy
-            </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === "direct"}
+          aria-label="Proxy"
+          onClick={() => onModeChange("direct")}
+          className={cn(
+            "flex w-full items-center justify-center gap-1.5 rounded-md px-2 py-2 text-xs font-bold transition",
+            mode === "direct"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
           )}
-        </div>
+        >
+          Proxy
+        </button>
         {showEmbed ? (
           <button
             type="button"
@@ -271,8 +146,10 @@ function ModeSwitcher({
       </div>
       <p className="mt-2 px-0.5 text-[11px] leading-snug text-muted-foreground">
         {mode === "direct"
-          ? "No ads, but volatile for obvious reasons."
-          : "3rd parties that love popups."}
+          ? proxyFailed
+            ? "Every proxy source failed."
+            : "Proxy sources. Playback can be unstable."
+          : "Iframe sources. May show ads."}
       </p>
     </div>
   );
@@ -292,7 +169,6 @@ export function ServerSelector({
   findNextSourceLabel = "Try next source",
   previewVariant,
   forcedMenuMode,
-  previewSuppressProxyHint = false,
 }: ServerSelectorProps) {
   const isPreview = previewVariant !== undefined;
   const previewPanelMode: PlaybackMenuMode | null = previewVariant
@@ -301,9 +177,6 @@ export function ServerSelector({
       : "direct"
     : null;
   const [detailServerId, setDetailServerId] = React.useState<string>();
-  const [preferredMenuMode, setPreferredMenuMode] =
-    React.useState<PlaybackMenuMode>("direct");
-  const [showProxyHint, setShowProxyHint] = React.useState(false);
   const {
     selectedServer,
     setSelectedServer,
@@ -314,16 +187,18 @@ export function ServerSelector({
     setVidsrcApi,
     unavailableServerIds,
   } = useServerStore();
-  const noAdsMode = useAppSettingsStore((state) => state.noAdsMode);
   const playbackAudio = useAppSettingsStore((state) => state.playbackAudio);
   const setPlaybackAudio = useAppSettingsStore(
     (state) => state.setPlaybackAudio,
   );
+  const setNoAdsMode = useAppSettingsStore((state) => state.setNoAdsMode);
   const flags = useFeatureFlags();
   const flagsReady = useFeatureFlagsReady();
   const playbackPolicy = getPlaybackModePolicy(flags);
+  // Defaults seed playback elsewhere; the selector reflects the actual source.
   const playbackModeLocked = !flagsReady || flags.locks.playbackMode;
-
+  const isScrapeActive = isScrapeServer(selectedServer);
+  // An embed server is the iframe tab, even when the site default is proxy.
   const menuMode: PlaybackMenuMode =
     previewPanelMode ??
     forcedMenuMode ??
@@ -331,22 +206,10 @@ export function ServerSelector({
       ? "direct"
       : playbackPolicy === "iframe"
         ? "embed"
-        : preferredMenuMode);
-
-  const isScrapeActive = isScrapeServer(selectedServer);
-  const hasEnabledEmbedProviders = Object.entries(flags.embedProviders).some(
-    ([, enabled]) => enabled,
-  );
-  const showEmbedMode =
-    (isPreview ||
-      canOfferEmbedPlayback({
-        flagsReady,
-        proxyModeOnly: flags.proxyModeOnly,
-        iframeModeOnly: flags.iframeModeOnly,
-        noAdsMode,
-      })) &&
-    playbackPolicy !== "proxy" &&
-    hasEnabledEmbedProviders;
+        : isScrapeActive
+          ? "direct"
+          : "embed");
+  const showEmbedMode = isPreview || (flagsReady && playbackPolicy !== "proxy");
 
   React.useEffect(() => {
     if (!previewVariant || previewVariant === "iframe") {
@@ -436,25 +299,25 @@ export function ServerSelector({
         ? scrapeServer
         : videoServers.find((s) => s.id === serverId);
     if (!server) return;
-    setSelectedServer(server, { userInitiated: true });
+    setSelectedServer(server, {
+      userInitiated: true,
+      policyGenerationAtChoice: flags.policyGeneration,
+    });
+    // Keep the no-ads flag in step with the source the user picked so embed
+    // playback isn't gated off after switching from the proxy tab.
+    setNoAdsMode(isScrapeServer(server));
     onServerSelect?.();
   };
 
-  const dismissProxyHint = React.useCallback(() => {
-    setShowProxyHint((active) => {
-      if (!active) return false;
-      rememberProxyModeHintSeen();
-      return false;
-    });
-  }, []);
-
   const handleModeChange = (mode: PlaybackMenuMode) => {
-    setPreferredMenuMode(mode);
-    if (mode === "direct") {
-      dismissProxyHint();
-      if (!isScrapeActive) {
-        handleServerChange(scrapeServer.id);
-      }
+    if (playbackModeLocked || playbackPolicy !== "choice") return;
+    if (mode === "direct" && !isScrapeActive) {
+      handleServerChange(scrapeServer.id);
+    } else if (mode === "embed" && isScrapeActive) {
+      const server = sortedEmbedServers.find((entry) =>
+        isServerEnabled(entry.id),
+      );
+      if (server) handleServerChange(server.id);
     }
   };
 
@@ -483,12 +346,11 @@ export function ServerSelector({
     return selectedServer.name;
   })();
 
-  const triggerTitle = `Source: ${currentSourceLabel} — choose playback mode and source`;
+  const proxySourcesFailed = scrapeStatus === "error";
+  const triggerTitle = currentSourceLabel;
 
   const serverHasOptions = (serverId: string) =>
-    serverId === "vidnest" ||
-    serverId === "videasy" ||
-    serverId === "vidsrc-mirror";
+    serverId === "vidnest" || serverId === "vidsrc-mirror";
 
   const renderEmbedServerItem = (
     server: (typeof videoServers)[number],
@@ -515,19 +377,18 @@ export function ServerSelector({
 
           handleServerChange(server.id);
         }}
+        aria-current={isSelected ? "true" : undefined}
         className={cn(
-          "flex cursor-pointer items-center justify-between rounded-none py-2",
+          "flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-2",
           options?.isFirst && "rounded-t-md",
           options?.isLast && "rounded-b-md",
           isSelected && "bg-accent/60",
         )}
         disabled={!enabled}
       >
-        <span className="font-semibold">{server.name}</span>
+        <span className="truncate font-medium">{server.name}</span>
         {hasOptions ? (
-          <ChevronRight className="h-4 w-4 text-muted-foreground" />
-        ) : isSelected ? (
-          <Check className="h-4 w-4 text-primary" />
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
         ) : null}
       </DropdownMenuItem>
     );
@@ -547,14 +408,12 @@ export function ServerSelector({
 
     const renderProviderItem = (provider: ScrapeProviderMenuEntry) => {
       const isActive =
-        isScrapeActive &&
-        activeScrapeProviderId === provider.providerId &&
-        (scrapeStatus === "playing" || scrapeStatus === "scraping");
-      const dimProvider = shouldDimScrapeMenuProvider(provider.status);
+        isScrapeActive && activeScrapeProviderId === provider.providerId;
 
       return (
         <DropdownMenuItem
           key={provider.providerId}
+          aria-current={isActive ? "true" : undefined}
           onSelect={() => {
             if (!isScrapeActive) {
               handleServerChange(scrapeServer.id);
@@ -562,21 +421,11 @@ export function ServerSelector({
             onSelectScrapeProvider?.(provider.providerId);
           }}
           className={cn(
-            "flex cursor-pointer items-center justify-between rounded-none py-2",
-            isActive && "font-semibold",
-            dimProvider && !isActive && "text-muted-foreground",
+            "flex min-h-11 cursor-pointer items-center rounded-md px-3 py-2",
+            isActive && "bg-accent/60 font-semibold",
           )}
         >
-          <span className="font-semibold">{provider.name}</span>
-          {isActive ? (
-            <Check className="h-4 w-4 text-primary" />
-          ) : (
-            <ScrapeProviderStatusIcon
-              status={provider.status}
-              isActive={isActive}
-              scrapeStatus={scrapeStatus}
-            />
-          )}
+          <span className="truncate font-medium">{provider.name}</span>
         </DropdownMenuItem>
       );
     };
@@ -591,7 +440,7 @@ export function ServerSelector({
             {animeProviders.map((provider) => renderProviderItem(provider))}
             <DropdownMenuSeparator />
             <DropdownMenuLabel className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
-              TMDB proxies
+              Movies & TV
             </DropdownMenuLabel>
             {tmdbProviders.map((provider) => renderProviderItem(provider))}
           </>
@@ -599,7 +448,7 @@ export function ServerSelector({
           directStreamMenuItems.map((provider) => renderProviderItem(provider))
         ) : (
           <p className="px-2 py-3 text-xs text-muted-foreground">
-            No enabled proxy sources. Turn providers on in the matrix above.
+            No enabled proxy sources. Turn providers on in settings.
           </p>
         )}
         {canFindNextSource && onFindNextSource ? (
@@ -630,7 +479,7 @@ export function ServerSelector({
           )
         ) : (
           <p className="px-2 py-3 text-xs text-muted-foreground">
-            No enabled iframe sources. Turn providers on in the matrix above.
+            No enabled iframe sources. Turn providers on in settings.
           </p>
         )}
         {dualEmbedServers.length > 0 ? (
@@ -639,9 +488,19 @@ export function ServerSelector({
               event.preventDefault();
               setDetailServerId(DUAL_EMBED_PICKER_ID);
             }}
-            className="flex cursor-pointer items-center justify-between rounded-b-md rounded-none py-2 text-muted-foreground"
+            aria-current={
+              !isScrapeActive && DUAL_EMBED_IDS.has(selectedServer.id)
+                ? "true"
+                : undefined
+            }
+            className={cn(
+              "flex cursor-pointer items-center justify-between rounded-b-md rounded-none py-2 text-muted-foreground",
+              !isScrapeActive &&
+                DUAL_EMBED_IDS.has(selectedServer.id) &&
+                "bg-accent/60 text-foreground",
+            )}
           >
-            <span className="font-medium">More embed servers</span>
+            <span className="font-medium">More</span>
             <ChevronRight className="h-4 w-4" />
           </DropdownMenuItem>
         ) : null}
@@ -663,14 +522,21 @@ export function ServerSelector({
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
+        aria-current={
+          selectedServer.id === server.id && !isScrapeActive
+            ? "true"
+            : undefined
+        }
         onSelect={() => handleServerChange(server.id)}
-        className="flex cursor-pointer items-center justify-between py-2"
+        className={cn(
+          "flex cursor-pointer items-center py-2",
+          selectedServer.id === server.id &&
+            !isScrapeActive &&
+            "bg-accent/60 font-semibold",
+        )}
         disabled={!isServerEnabled(server.id)}
       >
-        <span className="font-semibold">Use {server.name}</span>
-        {selectedServer.id === server.id && !isScrapeActive ? (
-          <Check className="h-4 w-4 text-primary" />
-        ) : null}
+        <span className="font-medium">{server.name}</span>
       </DropdownMenuItem>
       {server.id === "vidnest" && (
         <>
@@ -721,8 +587,7 @@ export function ServerSelector({
           </DropdownMenuRadioGroup>
         </>
       )}
-      {(server.id === "videasy" ||
-        vidnestContentType === "anime" ||
+      {(vidnestContentType === "anime" ||
         vidnestContentType === "animepahe") && (
         <>
           <DropdownMenuSeparator />
@@ -777,21 +642,23 @@ export function ServerSelector({
     const showDirectPanel = isPreview
       ? panelMode === "direct"
       : panelMode === "direct" || !showEmbedMode;
+    const showModeSwitcher =
+      !playbackModeLocked && !forcedMenuMode && !isPreview;
 
     return (
       <>
-        {!playbackModeLocked && !forcedMenuMode && !isPreview ? (
+        <DropdownMenuLabel className="px-3 pb-1 pt-3 text-sm">
+          Choose a source
+        </DropdownMenuLabel>
+        {showModeSwitcher ? (
           <ModeSwitcher
             mode={menuMode}
             onModeChange={handleModeChange}
             showEmbed={showEmbedMode}
-            showProxyHint={showProxyHint}
-            onProxyHintDismiss={dismissProxyHint}
+            proxyFailed={proxySourcesFailed}
           />
         ) : null}
-        {!playbackModeLocked && !forcedMenuMode && !isPreview ? (
-          <DropdownMenuSeparator />
-        ) : null}
+        {showModeSwitcher ? <DropdownMenuSeparator /> : null}
         <div className="max-h-[min(52vh,18rem)] overflow-y-auto">
           {showDirectPanel ? renderDirectStreamPanel() : renderEmbedPanel()}
         </div>
@@ -803,31 +670,9 @@ export function ServerSelector({
     <DropdownMenu
       modal={!isPreview}
       onOpenChange={(open) => {
-        if (open) {
-          if (previewPanelMode) {
-            setPreferredMenuMode(previewPanelMode);
-          } else if (forcedMenuMode) {
-            setPreferredMenuMode(forcedMenuMode);
-          } else if (playbackPolicy === "proxy") {
-            setPreferredMenuMode("direct");
-          } else if (playbackPolicy === "iframe") {
-            setPreferredMenuMode("embed");
-          } else {
-            setPreferredMenuMode(
-              flags.defaultProxyPlayback || isScrapeActive ? "direct" : "embed",
-            );
-          }
-          if (
-            !previewSuppressProxyHint &&
-            !hasSeenProxyModeHint() &&
-            playbackPolicy === "choice"
-          ) {
-            setShowProxyHint(true);
-          }
-        }
+        if (open) notifyPlaybackPrefetchIntent();
         if (!open) {
           setDetailServerId(undefined);
-          dismissProxyHint();
         }
       }}
     >
@@ -835,19 +680,24 @@ export function ServerSelector({
         <button
           type="button"
           title={triggerTitle}
-          aria-label={triggerTitle}
+          aria-label="Switch source"
+          onPointerEnter={notifyPlaybackPrefetchIntent}
+          onFocus={notifyPlaybackPrefetchIntent}
           className={cn(
-            "flex items-center gap-1.5 rounded-full border border-white/30 bg-white/10 p-2.5 font-bold text-white shadow-lg backdrop-blur-md transition hover:border-white/40 hover:bg-white/20 hover:shadow-xl",
+            "relative flex min-h-11 items-center gap-2 rounded-lg border border-white/30 bg-black/60 px-3 py-2 font-medium text-white transition-colors hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
             className,
           )}
         >
           <Server className="h-4 w-4 shrink-0" />
+          <span className="max-w-40 truncate text-sm">
+            {currentSourceLabel}
+          </span>
           <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="w-56 max-h-[min(70vh,24rem)] overflow-y-auto p-0"
+        className="w-72 max-w-[calc(100vw-2rem)] max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto p-0"
       >
         {detailServerId === DUAL_EMBED_PICKER_ID
           ? renderDualEmbedPicker()

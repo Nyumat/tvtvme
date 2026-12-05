@@ -1,3 +1,5 @@
+import { isBonusPlaybackName } from "./titleMatchHelpers.js";
+
 export type TranscodeProfile = "light" | "heavy" | "ultra";
 export type PlaybackEngineHint = "movi-first" | "hls-first";
 
@@ -42,7 +44,9 @@ function hasHdr10CompatibleFallback(blob: string): boolean {
 }
 
 /** profile 5 (dvhe.05, DV without HDR) decodes magenta/green in the browser. */
-export function isIncompatibleDolbyVision(stream: PlaybackHintInput): boolean {
+export function isIncompatibleDolbyVision(
+  stream: PlaybackHintInput,
+): boolean {
   const blob = streamBlob(stream);
 
   if (hasDvheProfile(blob, 5) || hasDvheProfile(blob, 4)) {
@@ -61,7 +65,12 @@ export function isIncompatibleDolbyVision(stream: PlaybackHintInput): boolean {
   return !hasHdr10CompatibleFallback(blob);
 }
 
-export function shouldSkipBrowserPlayback(stream: PlaybackHintInput): boolean {
+export function shouldSkipBrowserPlayback(
+  stream: PlaybackHintInput,
+): boolean {
+  if (isBonusPlaybackName(stream.fileName?.trim() || stream.name)) {
+    return true;
+  }
   return (
     isTooHeavyForBrowserPlayback(stream) || isIncompatibleDolbyVision(stream)
   );
@@ -137,7 +146,17 @@ export function inferPlaybackEngineHint(
   if (prefersProgressiveTranscode(stream)) {
     return "hls-first";
   }
-  // MKV / HEVC / other extended: proxy bytes, decode in the browser via movi.
+  // Extended remux / MKV / heavy codecs: prefer MediaFlow HLS over movi on proxied CDN bytes.
+  if (stream.playback === "extended") {
+    const blob = streamBlob(stream);
+    if (
+      isRemuxRelease(stream) ||
+      hasHeavyCodecTags(stream) ||
+      /\.mkv(?:[?#]|$)/i.test(blob)
+    ) {
+      return "hls-first";
+    }
+  }
   return "movi-first";
 }
 
@@ -162,6 +181,7 @@ export function requiresExtendedPlayback(name: string): boolean {
 }
 
 export function isBrowserPlayableRelease(name: string, mime?: string): boolean {
+  if (isBonusPlaybackName(name)) return false;
   if (requiresExtendedPlayback(name)) return false;
   if (/\.(mp4|m4v|webm)(?:[?#]|$)/i.test(name)) return true;
   const lower = mime?.toLowerCase() ?? "";
@@ -227,9 +247,7 @@ export function prefersTranscodeFirst(stream: PlaybackHintInput): boolean {
 }
 
 /** MP4 remuxes often lack a moov/keyframe index — HLS playlist generation fails. */
-export function prefersProgressiveTranscode(
-  stream: PlaybackHintInput,
-): boolean {
+export function prefersProgressiveTranscode(stream: PlaybackHintInput): boolean {
   if (!isRemuxRelease(stream)) return false;
   return /\.mp4(?:[?#]|$)/i.test(streamBlob(stream));
 }

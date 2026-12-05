@@ -5,7 +5,7 @@ import { isExactAnimeTitleMatch } from "../title-match";
 import type { AnimeScrapeInput, AnimeScrapeResult } from "../types";
 import { cancelResponseBody, scrapeFetch, scrapeFetchText } from "../../fetch";
 import { probeScrapePlaybackPath } from "../../playback-probe";
-import { trySourcesUntil } from "../../source-resolve";
+import { firstOrderedOkInBatches } from "../../race-first";
 import type { ScrapeSubtitle } from "../../types";
 
 const KAA_ORIGIN = "https://kaa.lt";
@@ -210,11 +210,14 @@ type KaaLangStreamResult =
 
 const extractKaaStreamFromServer = async (
   server: KaaServer & { src: string },
+  signal?: AbortSignal,
 ): Promise<KaaLangStream | null> => {
   const playerUrl = normalizeCatPlayerUrl(server.src);
-  const playerPage = await scrapeFetchText(playerUrl, {
-    Referer: `${KAA_ORIGIN}/`,
-  });
+  const playerPage = await scrapeFetchText(
+    playerUrl,
+    { Referer: `${KAA_ORIGIN}/` },
+    { signal },
+  );
 
   const props = parseCatPlayerProps(playerPage.text);
   let manifest = typeof props?.manifest === "string" ? props.manifest : null;
@@ -268,33 +271,41 @@ const resolveKaaLangStream = async (
   const servers = detailPayload.result?.servers ?? detailPayload.servers ?? [];
   const ranked = rankKaaServers(servers);
 
-  const winner = await trySourcesUntil(ranked, async (server) => {
-    try {
-      const stream = await extractKaaStreamFromServer(server);
-      if (!stream) {
-        return { ok: false };
+  const winner = await firstOrderedOkInBatches(
+    ranked,
+    async (server, candidateSignal) => {
+      try {
+        const stream = await extractKaaStreamFromServer(
+          server,
+          candidateSignal,
+        );
+        if (!stream) {
+          return null;
+        }
+
+        const playable = await probeScrapePlaybackPath(
+          {
+            url: stream.url,
+            referer: KAA_STREAM_REFERER,
+          },
+          "hls",
+          { signal: candidateSignal },
+        );
+
+        return playable ? stream : null;
+      } catch {
+        return null;
       }
-
-      const playable = await probeScrapePlaybackPath(
-        {
-          url: stream.url,
-          referer: KAA_STREAM_REFERER,
-        },
-        "hls",
-        { signal },
-      );
-
-      return playable ? { ok: true, value: stream } : { ok: false };
-    } catch {
-      return { ok: false };
-    }
-  });
+    },
+    2,
+    { signal },
+  );
 
   if (!winner) {
     return { ok: false, error: "KAA servers failed playback-path probe" };
   }
 
-  return { ok: true, value: winner };
+  return { ok: true, value: winner.value };
 };
 
 export async function scrapeKickassanime(

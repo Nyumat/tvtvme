@@ -4,8 +4,8 @@
   so this mostly registers the element, binds a ref, and re-forwards events.
 
     <script>
-      import MoviPlayer from "@movi-player/svelte";
-    </script>
+import MoviPlayer from "@movi-player/svelte";
+</script>
     <MoviPlayer src="video.mkv" controls autoplay on:movi-qoe={(e) => console.log(e.detail)} />
 -->
 <script lang="ts">

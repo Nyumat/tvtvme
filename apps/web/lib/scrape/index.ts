@@ -1,14 +1,19 @@
 import { attachSubtitlesToQualities } from "./linked-config";
-import { scrapeVideasy } from "./providers/videasy";
-import { scrapeVidKing } from "./providers/vidking";
 import { scrapeVidSrc } from "./providers/vidsrc";
 import { scrapeVidrock } from "./providers/vidrock";
 import { scrapeBingr } from "./providers/bingr";
 import { scrapeVidlink } from "./providers/vidlink";
 import { scrapeVidNest } from "./providers/vidnest";
 import { scrapeKisskh } from "./providers/kisskh";
+import { scrapeMoviesapi } from "./providers/moviesapi";
 import { scrapeDirect } from "./providers/direct";
 import { scrapeXPass } from "./providers/xpass";
+import { scrapeHexa } from "./providers/hexa";
+import { scrapeCineruv } from "./providers/cineruv";
+import { scrapeVidzee } from "./providers/vidzee";
+import { scrapeFramextv } from "./providers/framextv";
+import { scrapeVidly } from "./providers/vidly";
+import { scrapeVidsync } from "./providers/vidsync";
 import { probeScrapePlaybackPath } from "./playback-probe";
 import { scrapeNow } from "./stage-timing";
 import type { ScrapeMediaInput, ScrapeProviderId, ScrapeResult } from "./types";
@@ -21,28 +26,26 @@ import {
 
 type TmdbScraper = (input: ScrapeMediaInput) => Promise<ScrapeResult>;
 
-const SCRAPERS: Record<Exclude<ScrapeProviderId, "hexa">, TmdbScraper> = {
+const SCRAPERS: Record<ScrapeProviderId, TmdbScraper> = {
   direct: scrapeDirect,
-  videasy: scrapeVideasy,
-  vidking: scrapeVidKing,
   vidsrc: scrapeVidSrc,
   "2embed": scrapeXPass,
   vidrock: scrapeVidrock,
   bingr: scrapeBingr,
   vidlink: scrapeVidlink,
   vidnest: scrapeVidNest,
+  moviesapi: scrapeMoviesapi,
   kisskh: scrapeKisskh,
+  hexa: scrapeHexa,
+  cineruv: scrapeCineruv,
+  vidzee: scrapeVidzee,
+  framextv: scrapeFramextv,
+  vidly: scrapeVidly,
+  vidsync: scrapeVidsync,
 };
 
-const resolveScraper = async (
-  providerId: ScrapeProviderId,
-): Promise<TmdbScraper> => {
-  if (providerId === "hexa") {
-    const { scrapeHexa } = await import("./providers/hexa");
-    return scrapeHexa;
-  }
-  return SCRAPERS[providerId];
-};
+const resolveScraper = (providerId: ScrapeProviderId): TmdbScraper =>
+  SCRAPERS[providerId];
 
 const inferTmdbStreamKind = (streamUrl: string): StreamKind => {
   if (looksLikeStreamUrl(streamUrl, "dash")) {
@@ -53,11 +56,6 @@ const inferTmdbStreamKind = (streamUrl: string): StreamKind => {
   }
   return "hls";
 };
-
-const isWingsdatabaseScrapeProvider = (
-  providerId: ScrapeProviderId,
-): providerId is "vidking" | "videasy" =>
-  providerId === "vidking" || providerId === "videasy";
 
 const isDirectScrapeProvider = (
   providerId: ScrapeProviderId,
@@ -72,7 +70,7 @@ export async function scrapeProvider(
   providerId: ScrapeProviderId,
   input: ScrapeMediaInput,
 ): Promise<ScrapeResult> {
-  const scraper = await resolveScraper(providerId);
+  const scraper = resolveScraper(providerId);
   const providerStartedAt = scrapeNow();
   const result = await scraper(input);
   input.timing?.since("provider", providerStartedAt);
@@ -84,10 +82,7 @@ export async function scrapeProvider(
   let next = result;
   const streamKind = inferTmdbStreamKind(result.streamUrl);
 
-  if (
-    !isWingsdatabaseScrapeProvider(providerId) &&
-    !isDirectScrapeProvider(providerId)
-  ) {
+  if (!isDirectScrapeProvider(providerId)) {
     if (isVidnestClientOnlyCdn(next.streamUrl)) {
       if (!isFreshVidnestSignedUrl(next.streamUrl)) {
         return {
@@ -98,6 +93,12 @@ export async function scrapeProvider(
       }
     } else if (!result.validated) {
       const validationStartedAt = scrapeNow();
+      const measured: {
+        maxVideoHeight?: number;
+        audioLanguages?: string[];
+        /** Same rendition the probe proved. Set only with that rendition's height. */
+        playableUrl?: string;
+      } = {};
       const playProbeOk = await probeScrapePlaybackPath(
         {
           url: next.streamUrl,
@@ -105,7 +106,7 @@ export async function scrapeProvider(
           refresh: next.playbackRefresh,
         },
         streamKind,
-        { signal: input.signal },
+        { signal: input.signal, measured },
       );
       input.timing?.since("validation", validationStartedAt);
       if (!playProbeOk) {
@@ -115,6 +116,36 @@ export async function scrapeProvider(
           error: "Stream failed playback-path probe",
         };
       }
+      if (
+        typeof measured.maxVideoHeight === "number" &&
+        measured.maxVideoHeight > 0
+      ) {
+        next = { ...next, maxVideoHeight: measured.maxVideoHeight };
+      }
+      if (measured.audioLanguages?.length) {
+        next = { ...next, audioLanguages: measured.audioLanguages };
+      }
+      if (
+        measured.playableUrl?.startsWith("https://") &&
+        measured.playableUrl.includes(".m3u8")
+      ) {
+        next = { ...next, streamUrl: measured.playableUrl };
+      }
+    }
+  }
+
+  if (!(typeof next.maxVideoHeight === "number" && next.maxVideoHeight > 0)) {
+    let folder = 0;
+    try {
+      const match = new URL(next.streamUrl).pathname.match(
+        /\/(2160|1080|720|480|360)p?\//i,
+      );
+      folder = match?.[1] ? Number.parseInt(match[1], 10) : 0;
+    } catch {
+      folder = 0;
+    }
+    if (folder > 0) {
+      next = { ...next, maxVideoHeight: folder };
     }
   }
 
@@ -139,7 +170,7 @@ export async function scrapeAllProviders(
 
   return {
     ok: false,
-    providerId: providerIds[providerIds.length - 1] ?? "vidking",
+    providerId: providerIds[providerIds.length - 1] ?? "vidsrc",
     error: "All providers exhausted",
   };
 }

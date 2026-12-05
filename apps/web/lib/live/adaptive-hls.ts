@@ -1,8 +1,18 @@
 import type { ErrorData } from "hls.js";
 
+import {
+  HLS_FAST_START,
+  hlsFragLoadPolicy,
+} from "@/lib/playback/hls-fast-start";
+
 export const LIVE_HLS_BASE_CONFIG = {
   enableWorker: true,
-  maxBufferLength: 24,
+  ...HLS_FAST_START,
+  capLevelToPlayerSize: true,
+  maxBufferLength: 20,
+  maxMaxBufferLength: 40,
+  // A live segment that never sends a byte should not retry for two minutes.
+  fragLoadPolicy: hlsFragLoadPolicy(12_000, 20_000, 1),
 } as const;
 
 const DEGRADING_ERROR_DETAILS = new Set([
@@ -42,7 +52,25 @@ export const shouldDisableLowLatency = (
   return recentDegradingErrors >= HOLE_ERROR_THRESHOLD;
 };
 
-export const buildLiveHlsConfig = (lowLatencyMode: boolean) => ({
-  ...LIVE_HLS_BASE_CONFIG,
-  lowLatencyMode,
-});
+export const buildLiveHlsConfig = (lowLatencyMode: boolean) =>
+  lowLatencyMode
+    ? {
+        ...LIVE_HLS_BASE_CONFIG,
+        lowLatencyMode: true,
+        // Two segments behind the edge, then play slightly fast to catch it.
+        // Farther than seven segments, jump forward instead of staying late.
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 7,
+        maxLiveSyncPlaybackRate: 1.08,
+        maxBufferLength: 12,
+        maxMaxBufferLength: 24,
+      }
+    : {
+        ...LIVE_HLS_BASE_CONFIG,
+        lowLatencyMode: false,
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 10,
+        maxLiveSyncPlaybackRate: 1.04,
+        maxBufferLength: 20,
+        maxMaxBufferLength: 40,
+      };

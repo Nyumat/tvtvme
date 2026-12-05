@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Live smoke for enabled in-house scrape (VidLink).
- * Hexa / AnimeKai scrape code remains in-repo but is omitted from provider races;
- * pass `--disabled` to probe those paths manually.
+ * Hexa is in the TMDB scrape race; pass `--disabled` to probe AnimeKai manually.
  *
  * Usage: cd apps/web && bun scripts/verify-enc-dec-providers.mts [--e2e] [--disabled]
  */
@@ -145,10 +144,7 @@ const smokeVidlinkApi = async (): Promise<string> => {
 
 const smokeHexaEnc = async (): Promise<string> => {
   const token = await encHexaCapToken();
-  if (!token) {
-    throw new Error("hexa cap missing token");
-  }
-  return `token=${token.slice(0, 12)}… (disabled provider)`;
+  return `token=${token.slice(0, 12)}…`;
 };
 
 const smokeAnimekaiDb = async (): Promise<string> => {
@@ -274,9 +270,9 @@ const main = async () => {
   const rows: SmokeRow[] = [];
   rows.push(await runSmoke("vidlink-cipher", smokeVidlinkCipher));
   rows.push(await runSmoke("vidlink-api", smokeVidlinkApi));
+  rows.push(await runSmoke("hexa-cap", smokeHexaEnc));
 
   if (includeDisabled) {
-    rows.push(await runSmoke("hexa-enc (disabled)", smokeHexaEnc));
     rows.push(await runSmoke("animekai-db (disabled)", smokeAnimekaiDb));
   }
 
@@ -293,8 +289,8 @@ const main = async () => {
     console.log("\n=== E2E scrape probes ===\n");
     const e2eRows: SmokeRow[] = [];
     e2eRows.push(await runSmoke("e2e-vidlink", e2eVidlinkMovie));
+    e2eRows.push(await runSmoke("e2e-hexa", e2eHexaMovie550));
     if (includeDisabled) {
-      e2eRows.push(await runSmoke("e2e-hexa (disabled)", e2eHexaMovie550));
       e2eRows.push(
         await runSmoke("e2e-animekai (disabled)", e2eAnimekaiMegaup),
       );

@@ -49,10 +49,10 @@ export async function generateMetadata(
 ): Promise<Metadata> {
   const { id: rawId } = await props.params;
   const id = parseProviderId(rawId);
-  if (id === null) return { title: "Provider | NyumatFlix" };
+  if (id === null) return { title: "Provider | tvtvme" };
 
   const provider = await getWatchProviderBrand(id);
   return {
-    title: provider ? `${provider.name} | NyumatFlix` : "Provider | NyumatFlix",
+    title: provider ? `${provider.name} | tvtvme` : "Provider | tvtvme",
   };
 }

@@ -3,11 +3,100 @@ import { describe, expect, it } from "vitest";
 import {
   BINGR_HLS_PROBE_TIMEOUT_MS,
   BINGR_SERVER_TIMEOUT_MS,
+  applyBingrSealedKeystream,
+  bingrStreamHasBurnedSubtitles,
   buildBingrStreamBody,
+  buildBingrWatchUrl,
+  decryptBingrSealedPayload,
+  extractBingrSealedPayload,
   parseBingrAbrQualities,
+  pickBingrProbeQuality,
   raceWithTimeout,
   unwrapBingrProxyUrl,
 } from "@/lib/scrape/providers/bingr";
+
+/** Ciphertext produced by the live watch-player keystream, not by this port. */
+const BINGR_SEALED_GOLDEN =
+  "v1.AQIDBAUGBwgJCgsMhNwHWNh49PPc_IrBXkXJrOOxopCQgvEIKPnDhczcW7wo3tfwlsVlk_TVnf5bYRN-PAfewUNgGJ_EU7vdiIbv092fOmeXEd6tvEeE9XPlPy6KxPi-Rr_IawBUORm8WdL7bcwS1xXAIZIpCxc7Rp6xTR6cOBogDhFDJPN34IPiTA";
+
+describe("bingr sealed sources", () => {
+  it("builds movie and episode watch urls", () => {
+    expect(buildBingrWatchUrl({ mediaType: "movie", tmdbId: 550 })).toBe(
+      "https://bingr.one/watch/movie/550",
+    );
+    expect(
+      buildBingrWatchUrl({
+        mediaType: "tv",
+        tmdbId: 66732,
+        seasonNumber: 1,
+        episodeNumber: 1,
+      }),
+    ).toBe("https://bingr.one/watch/tv/66732/1/1");
+    expect(buildBingrWatchUrl({ mediaType: "tv", tmdbId: 66732 })).toBeNull();
+  });
+
+  it("pulls the first v1 payload out of watch html", () => {
+    const html = `<script>self.__next_f.push([1,"${BINGR_SEALED_GOLDEN}"])</script>`;
+    expect(extractBingrSealedPayload(html)).toBe(BINGR_SEALED_GOLDEN);
+    expect(extractBingrSealedPayload("<html>nope</html>")).toBeNull();
+  });
+
+  it("decrypts a payload sealed by the live player keystream", () => {
+    const decoded = decryptBingrSealedPayload(BINGR_SEALED_GOLDEN);
+    expect(decoded?.provider?.id).toBe("prism");
+    expect(decoded?.streams?.[0]).toMatchObject({
+      type: "hls",
+      language: "en",
+      quality: "720",
+      url: "https://example.test/master.m3u8",
+    });
+  });
+
+  it("round-trips through the same keystream", () => {
+    const nonce = Uint8Array.from([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 12]);
+    const plain = new TextEncoder().encode(
+      JSON.stringify({ servers: [{ id: "flux" }] }),
+    );
+    const body = Uint8Array.from(plain);
+    applyBingrSealedKeystream(body, nonce);
+    const packed = new Uint8Array(nonce.length + body.length);
+    packed.set(nonce, 0);
+    packed.set(body, nonce.length);
+    const payload = `v1.${Buffer.from(packed)
+      .toString("base64url")
+      .replace(/=+$/g, "")}`;
+    expect(decryptBingrSealedPayload(payload)?.servers?.[0]?.id).toBe("flux");
+    expect(decryptBingrSealedPayload("v0.abc")).toBeNull();
+  });
+});
+
+describe("bingr burned-in subtitle files", () => {
+  it("rejects labels that name a hardsub encode", () => {
+    expect(
+      bingrStreamHasBurnedSubtitles({
+        language: "Indonesian sub",
+        label: "Indonesian sub · 1080p",
+      }),
+    ).toBe(true);
+    expect(
+      bingrStreamHasBurnedSubtitles({ language: "subbed", label: "720p" }),
+    ).toBe(true);
+    expect(
+      bingrStreamHasBurnedSubtitles({
+        language: "English",
+        label: "Subtitles",
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps spoken-language files", () => {
+    for (const language of ["English", "French", "Russian", "Original"]) {
+      expect(bingrStreamHasBurnedSubtitles({ language, label: "480p" })).toBe(
+        false,
+      );
+    }
+  });
+});
 
 describe("unwrapBingrProxyUrl", () => {
   it("peels nested wormhole.filmu.in url params", () => {
@@ -98,8 +187,12 @@ describe("parseBingrAbrQualities", () => {
     const master = "https://cdn.example/pl/master.m3u8?token=abc";
     const body = [
       "#EXTM3U",
+      "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080",
+      "tiles.m3u8",
       "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720",
       "720.m3u8",
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720",
+      "720-high.m3u8",
       "#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=854x480",
       "480.m3u8",
     ].join("\n");
@@ -108,16 +201,27 @@ describe("parseBingrAbrQualities", () => {
       body,
       "https://ref.example/",
     );
+    expect(qualities.map((quality) => quality.url)).not.toEqual(
+      expect.arrayContaining([expect.stringContaining("tiles.m3u8")]),
+    );
     expect(qualities).toEqual([
+      {
+        label: "720p",
+        url: "https://cdn.example/pl/720-high.m3u8?token=abc",
+        referer: "https://ref.example/",
+        bandwidth: 2_500_000,
+      },
       {
         label: "720p",
         url: "https://cdn.example/pl/720.m3u8?token=abc",
         referer: "https://ref.example/",
+        bandwidth: 800_000,
       },
       {
         label: "480p",
         url: "https://cdn.example/pl/480.m3u8?token=abc",
         referer: "https://ref.example/",
+        bandwidth: 400_000,
       },
     ]);
   });

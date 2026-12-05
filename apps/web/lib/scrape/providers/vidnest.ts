@@ -6,8 +6,17 @@ import {
   probeScrapePlaybackPath,
 } from "../playback-probe";
 import { firstOkInBatches } from "../race-first";
+import {
+  defaultSpokenAudioLang,
+  pickSpokenAudioVersions,
+  spokenLanguageCode,
+} from "../spoken-audio";
 import type { ScrapeMediaInput, ScrapeQuality, ScrapeResult } from "../types";
-import { decodeVidnestPayload } from "../vidnest-crypto";
+import {
+  VIDNEST_NEW_API_ORIGIN,
+  appendVidnestStreamNonce,
+  parseVidnestApiBody,
+} from "../vidnest-stream-nonce";
 import {
   buildVidnestMediaPath,
   extractVidnestCaptions,
@@ -16,15 +25,18 @@ import {
   isVidnestClientOnlyCdn,
   mapVidnestCaptions,
   refererForVidnestStream,
-  type VidNestPayload,
 } from "../vidnest-shared";
 
-const VIDNEST_API_ORIGIN = "https://new.vidnest.fun";
 const VIDNEST_REFERER = "https://vidnest.fun/";
 
 export const VIDNEST_PLAYABLE_CANDIDATE_LIMIT = 4;
 export const VIDNEST_PLAYABLE_CANDIDATE_BATCH = 2;
 export const VIDNEST_EXTRA_QUALITIES = 3;
+/**
+ * Larger than HLS plus a 2160p label. Spoken English stays ahead of Hindi,
+ * an unlabeled file, and any other dub.
+ */
+const VIDNEST_ENGLISH_SCORE_BONUS = 8;
 /** Feature-length MP4s are far larger. MovieBox stubs for missing titles are ~1MB. */
 export const VIDNEST_MIN_MP4_BYTES = 8 * 1024 * 1024;
 
@@ -50,46 +62,46 @@ export const readVidnestContentLength = (headers: {
 export const isUndersizedVidnestMp4 = (bytes: number | null): boolean =>
   bytes !== null && bytes < VIDNEST_MIN_MP4_BYTES;
 
-const VIDNEST_SCRAPE_RESOLVERS = [
+/** Order: reliable TMDB resolvers first (live-checked), flaky/title-gated last. */
+export const VIDNEST_SCRAPE_RESOLVERS = [
+  "ophim",
   "movies5f",
+  "hollymoviehd",
   "moviebox",
   "allmovies",
-  "ophim",
-  "hollymoviehd",
-  "videasy",
-  "moviesapi",
-  "klikxxi",
-  "vidlink",
   "flixhq",
-  "multiembed",
-  "nepu",
+  "onehd",
+  "rpmvid",
+  "yflix",
+  "rogflix",
+  "klikxxi",
 ] as const;
 
 type RankedVidnestCandidate = {
   streamUrl: string;
   referer: string;
   label: string;
+  language?: string | null;
   subtitles?: ScrapeQuality["subtitles"];
   score: number;
 };
 
-const parseVidnestBody = (body: string): VidNestPayload | null => {
-  try {
-    const envelope = JSON.parse(body) as { data?: string };
-    if (!envelope.data) {
-      return null;
-    }
-
-    return JSON.parse(decodeVidnestPayload(envelope.data)) as VidNestPayload;
-  } catch {
-    return null;
-  }
+type VidnestResolverResult = {
+  status?: number;
+  candidates: RankedVidnestCandidate[];
 };
 
 const scoreStream = (url: string, language?: string): number => {
   let score = 0;
-  if (/\.m3u8(?:[?#]|$)/i.test(url) || /cf-master/i.test(url)) {
+  if (
+    /\.m3u8(?:[?#]|$)/i.test(url) ||
+    /cf-master/i.test(url) ||
+    /\/hls\//i.test(url)
+  ) {
     score += 4;
+  }
+  if (/h265|hevc|\.mpd(?:[?#]|$)/i.test(url)) {
+    score -= 8;
   }
   if (/\.mp4(?:[?#]|$)/i.test(url)) {
     score += 1;
@@ -98,7 +110,9 @@ const scoreStream = (url: string, language?: string): number => {
   if (heightMatch?.[1]) {
     score += Number.parseInt(heightMatch[1], 10) / 1000;
   }
-  if (/^(?:en|english|main|auto)(?:[-_]|$)/i.test(language ?? "")) {
+  if (spokenLanguageCode(language) === "en") {
+    score += VIDNEST_ENGLISH_SCORE_BONUS;
+  } else if (/^(?:main|auto)(?:[-_]|$)/i.test(language ?? "")) {
     score += 2;
   }
   return score;
@@ -110,26 +124,38 @@ const vidnestStreamKind = (streamUrl: string): "mp4" | "hls" =>
 const fetchResolverCandidates = async (
   resolver: (typeof VIDNEST_SCRAPE_RESOLVERS)[number],
   mediaPath: string,
-): Promise<RankedVidnestCandidate[]> => {
-  const response = await scrapeFetchText(
-    `${VIDNEST_API_ORIGIN}/${resolver}/${mediaPath}`,
-    {
-      Accept: "application/json",
-      Referer: VIDNEST_REFERER,
-    },
-    {
-      timeoutMs: SCRAPE_PLAY_PROBE_TIMEOUT_MS,
-      retryAttempts: SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
-    },
-  );
-
-  if (response.status !== 200) {
-    return [];
+  signal?: AbortSignal,
+): Promise<VidnestResolverResult> => {
+  let response: { status: number; text: string };
+  try {
+    response = await scrapeFetchText(
+      appendVidnestStreamNonce(
+        `${VIDNEST_NEW_API_ORIGIN}/${resolver}/${mediaPath}`,
+      ),
+      {
+        Accept: "application/json",
+        Referer: VIDNEST_REFERER,
+      },
+      {
+        timeoutMs: SCRAPE_PLAY_PROBE_TIMEOUT_MS,
+        retryAttempts: SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
+        signal,
+      },
+    );
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error;
+    }
+    return { candidates: [] };
   }
 
-  const payload = parseVidnestBody(response.text);
+  if (response.status !== 200) {
+    return { status: response.status, candidates: [] };
+  }
+
+  const payload = await parseVidnestApiBody(response.text);
   if (!payload) {
-    return [];
+    return { status: response.status, candidates: [] };
   }
 
   const subtitles = dedupeSubtitles(
@@ -137,7 +163,7 @@ const fetchResolverCandidates = async (
   );
   const streams = extractVidnestStreams(payload);
 
-  return streams.flatMap((stream, index) => {
+  const candidates = streams.map((stream, index) => {
     const streamUrl = stream.url;
 
     const language = stream.language?.trim();
@@ -149,19 +175,22 @@ const fetchResolverCandidates = async (
       streams.length > 1 ? `#${index + 1}` : null,
     ].filter(Boolean);
 
-    return [
-      {
-        streamUrl,
-        referer: refererForVidnestStream(streamUrl, stream.referer),
-        label: labelParts.join(" · "),
-        subtitles: subtitles.length > 0 ? subtitles : undefined,
-        score: scoreStream(streamUrl, language),
-      },
-    ];
+    return {
+      streamUrl,
+      referer: refererForVidnestStream(streamUrl, stream.referer),
+      label: labelParts.join(" · "),
+      language,
+      subtitles: subtitles.length > 0 ? subtitles : undefined,
+      score: scoreStream(streamUrl, language),
+    };
   });
+  return { status: response.status, candidates };
 };
 
-const readMp4ByteLength = async (streamUrl: string): Promise<number | null> => {
+const readMp4ByteLength = async (
+  streamUrl: string,
+  signal: AbortSignal,
+): Promise<number | null> => {
   try {
     const response = await scrapeFetch(streamUrl, {
       headers: {
@@ -170,8 +199,11 @@ const readMp4ByteLength = async (streamUrl: string): Promise<number | null> => {
       },
       timeoutMs: SCRAPE_PLAY_PROBE_TIMEOUT_MS,
       retryAttempts: 1,
+      signal,
     });
-    const length = readVidnestContentLength(response.headers);
+    const length = response.ok
+      ? readVidnestContentLength(response.headers)
+      : null;
     await cancelResponseBody(response);
     return length;
   } catch {
@@ -181,22 +213,11 @@ const readMp4ByteLength = async (streamUrl: string): Promise<number | null> => {
 
 const probeVidnestCandidate = async (
   candidate: RankedVidnestCandidate,
+  signal: AbortSignal,
 ): Promise<true | null> => {
-  if (
-    vidnestStreamKind(candidate.streamUrl) === "mp4" &&
-    !isVidnestClientOnlyCdn(candidate.streamUrl)
-  ) {
-    const bytes = await readMp4ByteLength(candidate.streamUrl);
-    if (isUndersizedVidnestMp4(bytes)) {
-      return null;
-    }
-  }
-
-  if (
-    isVidnestClientOnlyCdn(candidate.streamUrl) &&
-    isFreshVidnestSignedUrl(candidate.streamUrl)
-  ) {
-    return true;
+  if (vidnestStreamKind(candidate.streamUrl) === "mp4") {
+    const bytes = await readMp4ByteLength(candidate.streamUrl, signal);
+    if (isUndersizedVidnestMp4(bytes)) return null;
   }
 
   const ok = await probeScrapePlaybackPath(
@@ -205,6 +226,7 @@ const probeVidnestCandidate = async (
       referer: candidate.referer,
     },
     vidnestStreamKind(candidate.streamUrl),
+    { signal },
   );
   return ok ? true : null;
 };
@@ -226,13 +248,13 @@ export async function scrapeVidNest(
   try {
     const resolverResults = await Promise.all(
       VIDNEST_SCRAPE_RESOLVERS.map((resolver) =>
-        fetchResolverCandidates(resolver, mediaPath),
+        fetchResolverCandidates(resolver, mediaPath, input.signal),
       ),
     );
 
     const seenUrls = new Set<string>();
     const ranked = resolverResults
-      .flat()
+      .flatMap((result) => result.candidates)
       .filter((candidate) => {
         if (seenUrls.has(candidate.streamUrl)) {
           return false;
@@ -240,36 +262,96 @@ export async function scrapeVidNest(
         seenUrls.add(candidate.streamUrl);
         return true;
       })
+      .filter(
+        (candidate) =>
+          !isVidnestClientOnlyCdn(candidate.streamUrl) ||
+          isFreshVidnestSignedUrl(candidate.streamUrl),
+      )
       .sort((left, right) => right.score - left.score);
 
-    const winner = await firstOkInBatches(
-      ranked.slice(0, VIDNEST_PLAYABLE_CANDIDATE_LIMIT),
-      probeVidnestCandidate,
-      VIDNEST_PLAYABLE_CANDIDATE_BATCH,
+    const englishRanked = ranked.filter(
+      (candidate) => spokenLanguageCode(candidate.language) === "en",
     );
-    const primary = winner?.item;
+    const ordered =
+      englishRanked.length > 0
+        ? [
+            ...englishRanked,
+            ...ranked.filter(
+              (candidate) => spokenLanguageCode(candidate.language) !== "en",
+            ),
+          ]
+        : ranked;
+    const serverCandidates = ordered.filter(
+      (candidate) => !isVidnestClientOnlyCdn(candidate.streamUrl),
+    );
+    const englishSlots = Math.min(
+      serverCandidates.filter(
+        (candidate) => spokenLanguageCode(candidate.language) === "en",
+      ).length,
+      VIDNEST_PLAYABLE_CANDIDATE_LIMIT,
+    );
+    const signedEnglish = ordered.find(
+      (candidate) =>
+        spokenLanguageCode(candidate.language) === "en" &&
+        isVidnestClientOnlyCdn(candidate.streamUrl) &&
+        isFreshVidnestSignedUrl(candidate.streamUrl),
+    );
+    const probeLimited = (candidates: RankedVidnestCandidate[]) =>
+      firstOkInBatches(
+        candidates,
+        probeVidnestCandidate,
+        VIDNEST_PLAYABLE_CANDIDATE_BATCH,
+        { signal: input.signal },
+      );
+    // Finish English before other files. firstOkInBatches keeps the first
+    // success, so a faster Hindi probe in the same batch would win.
+    let winner =
+      englishSlots > 0
+        ? await probeLimited(serverCandidates.slice(0, englishSlots))
+        : null;
+    if (!winner && !signedEnglish) {
+      const fallbackSlots = VIDNEST_PLAYABLE_CANDIDATE_LIMIT - englishSlots;
+      if (fallbackSlots > 0) {
+        winner = await probeLimited(
+          serverCandidates.slice(englishSlots, englishSlots + fallbackSlots),
+        );
+      }
+    }
+    const primary =
+      winner?.item ??
+      (!input.signal?.aborted
+        ? (signedEnglish ??
+          ordered.find(
+            (candidate) =>
+              isVidnestClientOnlyCdn(candidate.streamUrl) &&
+              isFreshVidnestSignedUrl(candidate.streamUrl),
+          ))
+        : undefined);
 
     if (!primary) {
+      const reachedResolvers = resolverResults
+        .map((result) => result.status)
+        .filter((status) => status !== undefined && status !== 404);
+      const allForbidden =
+        reachedResolvers.length > 0 &&
+        reachedResolvers.every((status) => status === 403);
       return {
         ok: false,
         providerId,
-        error: "VidNest returned no playable streams",
+        error: allForbidden
+          ? "VidNest resolver access denied (HTTP 403)"
+          : "VidNest returned no playable streams",
       };
     }
 
-    if (
-      isVidnestClientOnlyCdn(primary.streamUrl) &&
-      !isFreshVidnestSignedUrl(primary.streamUrl)
-    ) {
-      return {
-        ok: false,
-        providerId,
-        error: "VidNest signed stream URL is missing or expired",
-      };
-    }
-
+    const primaryLang = spokenLanguageCode(primary.language);
     const qualities: ScrapeQuality[] = ranked
       .filter((candidate) => candidate.streamUrl !== primary.streamUrl)
+      .filter((candidate) => {
+        if (!primaryLang) return true;
+        const lang = spokenLanguageCode(candidate.language);
+        return !lang || lang === primaryLang;
+      })
       .slice(0, VIDNEST_EXTRA_QUALITIES)
       .map((candidate) => ({
         label: candidate.label,
@@ -278,18 +360,34 @@ export async function scrapeVidNest(
         subtitles: candidate.subtitles,
       }));
 
-    return {
+    const audioVersions = pickSpokenAudioVersions(
+      ranked.map((candidate) => ({
+        language: candidate.language,
+        url: candidate.streamUrl,
+        rank: candidate.score,
+      })),
+      { language: primary.language, url: primary.streamUrl },
+    );
+    const defaultAudioLang = defaultSpokenAudioLang(
+      audioVersions,
+      primary.language,
+    );
+
+    const result: ScrapeResult = {
       ok: true,
       providerId,
       streamUrl: primary.streamUrl,
       referer: primary.referer,
-      validated: true,
       subtitles: primary.subtitles,
       qualities: attachSubtitlesToQualities(
         qualities.length > 0 ? qualities : undefined,
         primary.subtitles,
       ),
+      ...(audioVersions.length > 0 ? { audioVersions } : {}),
+      ...(defaultAudioLang ? { defaultAudioLang } : {}),
     };
+    if (winner) result.validated = true;
+    return result;
   } catch (error) {
     return {
       ok: false,

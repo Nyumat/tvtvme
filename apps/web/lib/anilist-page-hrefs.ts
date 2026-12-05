@@ -18,6 +18,10 @@ export type AnimePageHrefInput = {
   href?: string;
   isAniListFallback?: boolean;
   sourceAnilistId?: number;
+  /** Franchise root when this AniList id is a later season. */
+  franchiseRootAnilistId?: number;
+  /** 1-based season of `sourceAnilistId` inside that franchise. */
+  franchiseSeasonNumber?: number;
   tmdbFallback?: { id: number; type: "movie" | "tv" };
 };
 
@@ -75,7 +79,7 @@ const mappedAnimeMovieTmdbId = (item: AnimePageHrefInput): number | null => {
   return null;
 };
 
-/** Keep anime hub/grid links on NyumatFlix — never outbound to AniList or non-anime /tvshows routes. */
+/** Keep anime hub/grid links on tvtvme — never outbound to AniList or non-anime /tvshows routes. */
 export const withAnimePageHref = <T extends AnimePageHrefInput>(
   item: T,
 ): AnimePageHrefResult<T> => {
@@ -90,6 +94,17 @@ export const withAnimePageHref = <T extends AnimePageHrefInput>(
   }
 
   if (anilistId) {
+    const rootAnilistId = positiveInt(item.franchiseRootAnilistId);
+    const seasonNumber = positiveInt(item.franchiseSeasonNumber);
+    if (rootAnilistId && rootAnilistId !== anilistId) {
+      return {
+        ...item,
+        href: buildAnilistTvDetailHref(rootAnilistId, {
+          season: seasonNumber && seasonNumber > 1 ? seasonNumber : undefined,
+        }),
+      };
+    }
+
     return {
       ...item,
       href: buildAnilistTvDetailHref(anilistId),

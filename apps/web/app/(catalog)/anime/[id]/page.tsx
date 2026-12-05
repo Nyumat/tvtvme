@@ -9,11 +9,16 @@ type Props = {
   params: Promise<{ id: string }>;
 };
 
+export const instant = false;
+
+async function getPageTvShowDetail(id: string) {
+  "use cache";
+  return getCachedTvShowDetail(id, { animeCatalog: true }).catch(() => null);
+}
+
 export default async function AnimeDetailPage(props: Props) {
   const { id } = await props.params;
-  const tvShow = await getCachedTvShowDetail(id, { animeCatalog: true }).catch(
-    () => null,
-  );
+  const tvShow = await getPageTvShowDetail(id);
 
   return (
     <>
@@ -29,9 +34,7 @@ export default async function AnimeDetailPage(props: Props) {
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const { id } = await props.params;
-  const tvShow = await getCachedTvShowDetail(id, { animeCatalog: true }).catch(
-    () => null,
-  );
+  const tvShow = await getPageTvShowDetail(id);
   const base = await generateMediaMetadata({
     media: tvShow,
     mediaType: "tv",
@@ -44,5 +47,5 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     : "";
   const nameWithYear = year ? `${tvShow.name} (${year})` : tvShow.name;
 
-  return { ...base, title: `${nameWithYear} | NyumatFlix` };
+  return { ...base, title: `${nameWithYear} | tvtvme` };
 }

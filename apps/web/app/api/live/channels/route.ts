@@ -2,7 +2,7 @@ import { rejectUnlessCapAllowed } from "@/lib/api/cap-route-guard";
 import { NextResponse } from "next/server";
 
 import { getSiteFlags } from "@/lib/flags/site-flags-server";
-import { getLiveChannels } from "@/lib/live/dulo";
+import { getLiveChannels } from "@/lib/live/live-channels";
 
 export const maxDuration = 90;
 

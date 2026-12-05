@@ -135,8 +135,7 @@ function parseStreamInfo(module: MoviWasmModule, ptr: number): StreamInfo {
     pixelFormat: readString(module, ptr + STREAM_INFO_OFFSETS.pixelFormat, 32),
     colorRange: readString(module, ptr + STREAM_INFO_OFFSETS.colorRange, 32),
     projection: view.getInt32(STREAM_INFO_OFFSETS.projection, true),
-    isAttachedPic:
-      view.getInt32(STREAM_INFO_OFFSETS.isAttachedPic, true) !== 0,
+    isAttachedPic: view.getInt32(STREAM_INFO_OFFSETS.isAttachedPic, true) !== 0,
   };
 }
 
@@ -209,20 +208,20 @@ export class WasmBindings {
    */
   private getHumanReadableError(code: number): string {
     // FFmpeg FFERRTAG: negate and read as 4-char ASCII
-    const tag = (-code >>> 0);
-    const a = String.fromCharCode(tag & 0xFF);
-    const b = String.fromCharCode((tag >> 8) & 0xFF);
-    const c = String.fromCharCode((tag >> 16) & 0xFF);
-    const d = String.fromCharCode((tag >> 24) & 0xFF);
+    const tag = -code >>> 0;
+    const a = String.fromCharCode(tag & 0xff);
+    const b = String.fromCharCode((tag >> 8) & 0xff);
+    const c = String.fromCharCode((tag >> 16) & 0xff);
+    const d = String.fromCharCode((tag >> 24) & 0xff);
     const fftag = `${a}${b}${c}${d}`;
 
     const messages: Record<string, string> = {
-      "INDA": ": File is corrupted or in an unsupported format",
-      "FEND": ": Unexpected end of file",
-      "NDPA": ": Cannot detect file format — file may be corrupted or incomplete",
-      "NFED": ": Could not find a suitable decoder for this file",
-      "NFMX": ": Could not find a suitable demuxer for this file",
-      "EXIT": ": Operation was interrupted",
+      INDA: ": File is corrupted or in an unsupported format",
+      FEND: ": Unexpected end of file",
+      NDPA: ": Cannot detect file format — file may be corrupted or incomplete",
+      NFED: ": Could not find a suitable decoder for this file",
+      NFMX: ": Could not find a suitable demuxer for this file",
+      EXIT: ": Operation was interrupted",
     };
 
     if (messages[fftag]) {
@@ -681,10 +680,20 @@ export class WasmBindings {
 
         // Get title
         this.module.HEAPU8.fill(0, titleBufPtr, titleBufPtr + 256);
-        this.module._movi_get_chapter_title(this.contextPtr, i, titleBufPtr, 256);
-        const titleBytes = this.module.HEAPU8.subarray(titleBufPtr, titleBufPtr + 256);
+        this.module._movi_get_chapter_title(
+          this.contextPtr,
+          i,
+          titleBufPtr,
+          256,
+        );
+        const titleBytes = this.module.HEAPU8.subarray(
+          titleBufPtr,
+          titleBufPtr + 256,
+        );
         const nullIdx = titleBytes.indexOf(0);
-        const title = new TextDecoder().decode(titleBytes.slice(0, nullIdx > 0 ? nullIdx : 256));
+        const title = new TextDecoder().decode(
+          titleBytes.slice(0, nullIdx > 0 ? nullIdx : 256),
+        );
 
         chapters.push({
           title: title || `Chapter ${i + 1}`,
@@ -736,7 +745,7 @@ export class WasmBindings {
     const infoPtr = this.module._malloc(PACKET_INFO_SIZE);
     try {
       // Use ccall with async:true for Asyncify
-      let ret = (await this.module.ccall(
+      const ret = (await this.module.ccall(
         "movi_read_frame",
         "number",
         ["number", "number", "number", "number"],
@@ -808,13 +817,23 @@ export class WasmBindings {
   enableDecoder(streamIndex: number, extradata?: Uint8Array): number {
     if (!this.contextPtr) return -1;
     if (!extradata || extradata.length === 0) {
-      return this.module._movi_enable_decoder(this.contextPtr, streamIndex, 0, 0);
+      return this.module._movi_enable_decoder(
+        this.contextPtr,
+        streamIndex,
+        0,
+        0,
+      );
     }
     const ptr = this.module._malloc(extradata.length);
     if (!ptr) return -1;
     try {
       this.module.HEAPU8.set(extradata, ptr);
-      return this.module._movi_enable_decoder(this.contextPtr, streamIndex, ptr, extradata.length);
+      return this.module._movi_enable_decoder(
+        this.contextPtr,
+        streamIndex,
+        ptr,
+        extradata.length,
+      );
     } finally {
       this.module._free(ptr);
     }
@@ -1083,8 +1102,16 @@ export class WasmBindings {
           { async: false },
         ) as number;
         if (len < 0) continue;
-        const start = new DataView(this.module.HEAPU8.buffer, startPtr, 8).getFloat64(0, true);
-        const end = new DataView(this.module.HEAPU8.buffer, endPtr, 8).getFloat64(0, true);
+        const start = new DataView(
+          this.module.HEAPU8.buffer,
+          startPtr,
+          8,
+        ).getFloat64(0, true);
+        const end = new DataView(
+          this.module.HEAPU8.buffer,
+          endPtr,
+          8,
+        ).getFloat64(0, true);
         const textBytes = this.module.HEAPU8.subarray(textPtr, textPtr + len);
         const text = new TextDecoder().decode(textBytes.slice()).trim();
         if (text) cues.push({ start, end, text });
@@ -1363,21 +1390,29 @@ export class ThumbnailBindings {
     ) {
       if (self.dataSource) {
         const offsetNum = typeof offset === "bigint" ? Number(offset) : offset;
-        self.dataSource.read(offsetNum, size).then((data) => {
-          const view = data instanceof Uint8Array ? data : new Uint8Array(data);
-          self.fulfillRead(view, view.byteLength);
-        }).catch((err) => {
-          // Source read failed (e.g. encrypted stream truncated → rejected
-          // with "Stream ended before block N"). Without this catch the
-          // pending WASM read never resolves, wedging the thumbnail demuxer
-          // and leaving every subsequent hover/timeline request stuck.
-          // Fulfill with -1 (matches main bindings' convention) — WASM
-          // surfaces this as a read failure, distinct from 0 (EOF). That
-          // lets FFmpeg's own retry loop kick in rather than treating the
-          // file as ended mid-frame.
-          console.warn(`[ThumbnailBindings] read(${offsetNum}, ${size}) failed:`, err);
-          self.fulfillRead(new Uint8Array(0), -1);
-        });
+        self.dataSource
+          .read(offsetNum, size)
+          .then((data) => {
+            const view =
+              data instanceof Uint8Array ? data : new Uint8Array(data);
+            self.fulfillRead(view, view.byteLength);
+          })
+          .catch((err) => {
+            // Source read failed (e.g. encrypted stream truncated → rejected
+            // with "Stream ended before block N"). Without this catch the
+            // pending WASM read never resolves, wedging the thumbnail demuxer
+            // and leaving every subsequent hover/timeline request stuck.
+            // Fulfill with -1 (matches main bindings' convention) — WASM
+            // surfaces this as a read failure, distinct from 0 (EOF). That
+            // lets FFmpeg's own retry loop kick in rather than treating the
+            // file as ended mid-frame.
+            Logger.warn(
+              "ThumbnailBindings",
+              `read(${offsetNum}, ${size}) failed:`,
+              err,
+            );
+            self.fulfillRead(new Uint8Array(0), -1);
+          });
       }
     };
 

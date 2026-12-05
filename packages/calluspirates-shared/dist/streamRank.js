@@ -1,5 +1,5 @@
-/** Shared stream ranking: source quality and resolution beat x264/playability tiebreakers. */
-import { isLikelyMultiMoviePack } from "./titleMatchHelpers.js";
+/** Shared stream ranking. H.264/AAC outranks HEVC/Opus so browser play can remux. */
+import { isBonusPlaybackName, isLikelyMultiMoviePack, } from "./titleMatchHelpers.js";
 const STEREOSCOPIC_RELEASE_PATTERN = /(?:^|[\s._-])(?:h(?:alf)?[\s._-]?(?:ou|sbs)|sbs|(?:ou|sbs)[\s._-]?3d|3d[\s._-]?(?:ou|sbs)|side[\s._-]?by[\s._-]?side|over[\s._-]?under|top[\s._-]?(?:and[\s._-]?)?bottom|mvc)(?=$|[\s._-])/i;
 function streamNameBlob(stream) {
     return `${stream.fileName ?? ""} ${stream.name}`.toLowerCase();
@@ -75,7 +75,9 @@ export function streamResolutionRank(name, resolution) {
     return 0;
 }
 function isYtsOrMp4Name(blob) {
-    return (/\b(yts|yify)\b/.test(blob) || /\.mp4\b/.test(blob) || /\bmp4\b/.test(blob));
+    return (/\b(yts|yify)\b/.test(blob) ||
+        /\.mp4\b/.test(blob) ||
+        /\bmp4\b/.test(blob));
 }
 function isX264Friendly(blob) {
     if (/\b(hevc|x265|h\.?265|av1|remux)\b/.test(blob))
@@ -104,18 +106,45 @@ function streamSizeBytes(stream) {
 function isRemuxRelease(blob) {
     return /remux|complete\.bluray/i.test(blob);
 }
-/** Prefer modern codecs on encoded releases; remux quality comes from source tier. */
+/**
+ * Lower is better. H.264/AAC can be copied. HEVC/Opus has to be re-encoded.
+ * Names with no codec tag stay in the middle so size can still prefer a
+ * small encode over a remux.
+ */
+export function browserCodecRank(blob) {
+    const hevc = /\b(x265|h\.?265|hevc|av1)\b/.test(blob);
+    const h264 = /\b(x264|h\.?264|avc)\b/.test(blob);
+    const aac = /\baac\b/.test(blob);
+    const heavyAudio = /\b(opus|dts|truehd|atmos)\b/.test(blob);
+    if (h264 && !hevc && aac && !heavyAudio)
+        return 0;
+    if (h264 && !hevc && !heavyAudio)
+        return 1;
+    if (h264 && !hevc)
+        return 2;
+    return 3;
+}
+/** Prefer H.264/AAC on encoded releases. Remux quality stays on the source tier. */
 function encodeCodecScore(blob) {
     if (isRemuxRelease(blob))
         return 0;
-    if (/\b(av1)\b/.test(blob))
+    const hevc = /\b(x265|h\.?265|hevc)\b/.test(blob);
+    const av1 = /\bav1\b/.test(blob);
+    const h264 = /\b(x264|h\.?264|avc)\b/.test(blob);
+    const aac = /\baac\b/.test(blob);
+    const heavyAudio = /\b(opus|dts|truehd|atmos)\b/.test(blob);
+    if (h264 && !hevc && !av1 && aac && !heavyAudio)
+        return 16;
+    if (h264 && !hevc && !av1 && !heavyAudio)
+        return 12;
+    if (h264 && !hevc && !av1)
         return 8;
-    if (/\b(x265|h\.?265|hevc)\b/.test(blob))
+    if (av1)
         return 6;
-    if (/\b10bit\b/.test(blob) && /\b(uhd|2160p|4k)\b/.test(blob))
+    if (hevc)
         return 4;
-    if (/\b(x264|h\.?264|avc)\b/.test(blob))
-        return 2;
+    if (/\b10bit\b/.test(blob) && /\b(uhd|2160p|4k)\b/.test(blob))
+        return 3;
     return 0;
 }
 /** Smaller encoded files at the same tier usually mean better compression. */
@@ -156,6 +185,27 @@ function playbackTier(stream) {
     }
     return 4;
 }
+const FOREIGN_LANG_TOKEN = /^(?:ita|italian|fre|fra|french|truefrench|vf|spa|spanish|castellano|latino|ger|deu|german|hin|hindi|por|portuguese|rus|russian|jpn|jap|japanese|kor|korean|chi|zho|chinese|ara|arabic|tur|turkish|pol|polish|dut|nld|dutch|tamil|telugu|malayalam|indo|indonesian|ukr|ukrainian|heb|hebrew|swe|swedish|nor|norwegian|dan|danish|fin|finnish|hun|hungarian|cze|czech|rum|romanian|bul|bulgarian|srp|serbian|hrv|croatian|ell|greek|fas|persian|farsi|thai|vie|vietnamese)$/i;
+const ENGLISH_LANG_TOKEN = /^(?:en|eng|english)$/i;
+export function isForeignOnlyReleaseName(value) {
+    const tokens = value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    let foreign = false;
+    let english = false;
+    for (const token of tokens) {
+        if (ENGLISH_LANG_TOKEN.test(token))
+            english = true;
+        else if (FOREIGN_LANG_TOKEN.test(token))
+            foreign = true;
+    }
+    return foreign && !english;
+}
+/** Lower is better: untagged/English encode, foreign encode, then remuxes. */
+export function releaseLanguageBucket(stream) {
+    const blob = streamNameBlob(stream);
+    const foreign = isForeignOnlyReleaseName(blob) ? 1 : 0;
+    const remux = isRemuxRelease(blob) ? 2 : 0;
+    return foreign + remux;
+}
 /** Higher score = better stream for auto-play and list ordering. */
 export function streamPickScore(stream) {
     const blob = streamNameBlob(stream);
@@ -163,7 +213,8 @@ export function streamPickScore(stream) {
     // Source quality dominates — WEB-DL/BluRay must beat cam/telesync
     score += releaseQualityScore(blob) * 10;
     // Resolution next — 2160p should beat 1080p at the same source tier
-    score += streamResolutionRank(stream.name, stream.resolution) * 100;
+    score +=
+        streamResolutionRank(stream.name, stream.resolution) * 100;
     // Playability and codec are tiebreakers only
     if (isPlayable(stream))
         score += 50;
@@ -179,6 +230,10 @@ export function streamPickScore(stream) {
     return score;
 }
 export function compareStreamRank(a, b) {
+    const languageDelta = releaseLanguageBucket(a) - releaseLanguageBucket(b);
+    if (languageDelta !== 0) {
+        return languageDelta;
+    }
     const tierDelta = playbackTier(a) - playbackTier(b);
     if (tierDelta !== 0) {
         return tierDelta;
@@ -195,7 +250,9 @@ export function compareStreamRank(a, b) {
     return 0;
 }
 export function rankStreams(streams) {
-    return [...streams].sort(compareStreamRank);
+    return [...streams]
+        .filter((stream) => !isBonusPlaybackName(stream.fileName?.trim() || stream.name))
+        .sort(compareStreamRank);
 }
 export function pickBestStream(streams) {
     return rankStreams(streams)[0] ?? null;

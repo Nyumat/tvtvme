@@ -41,8 +41,14 @@ export async function GET(request: Request) {
   }
 
   try {
-    const movieGenres = await fetchGenresFromTMDB("movie", apiKey);
-    const tvGenres = await fetchGenresFromTMDB("tv", apiKey);
+    const [movieGenres, tvGenres] = await Promise.all([
+      type === "tv"
+        ? Promise.resolve<Genre[]>([])
+        : fetchGenresFromTMDB("movie", apiKey),
+      type === "movie"
+        ? Promise.resolve<Genre[]>([])
+        : fetchGenresFromTMDB("tv", apiKey),
+    ]);
 
     const headers = {
       "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=604800",

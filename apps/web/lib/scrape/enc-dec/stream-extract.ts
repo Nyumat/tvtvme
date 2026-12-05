@@ -11,6 +11,7 @@ export type EncDecExtractedStream = {
   label: string;
   referer?: string;
   type?: string;
+  codec?: string;
 };
 
 const HTTP_URL_PATTERN = /^https?:\/\//i;
@@ -41,13 +42,50 @@ const pushCandidate = (
   label: string,
   referer?: string,
   type?: string,
+  codec?: string,
 ): void => {
   const normalized = unwrapProxyUrl(url.trim());
   if (!isPlayableUrl(normalized) || seen.has(normalized)) {
     return;
   }
   seen.add(normalized);
-  candidates.push({ url: normalized, label, referer, type });
+  candidates.push({ url: normalized, label, referer, type, codec });
+};
+
+const headerReferer = (record: Record<string, unknown>): string | undefined => {
+  const headers = record.headers;
+  if (!headers || typeof headers !== "object") {
+    return undefined;
+  }
+  const bag = headers as Record<string, unknown>;
+  for (const key of ["referer", "Referer", "referrer", "origin", "Origin"]) {
+    const value = bag[key];
+    if (typeof value === "string" && HTTP_URL_PATTERN.test(value)) {
+      return value;
+    }
+  }
+  return undefined;
+};
+
+const collectQualityMap = (
+  map: Record<string, unknown>,
+  candidates: EncDecExtractedStream[],
+  seen: Set<string>,
+  referer?: string,
+): void => {
+  for (const [key, value] of Object.entries(map)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      continue;
+    }
+    const record = value as Record<string, unknown>;
+    const labeled =
+      typeof record.label === "string" ||
+      typeof record.quality === "string" ||
+      typeof record.name === "string"
+        ? record
+        : { ...record, label: key };
+    collectFromRecord(labeled, candidates, seen, referer);
+  }
 };
 
 const collectFromRecord = (
@@ -56,6 +94,7 @@ const collectFromRecord = (
   seen: Set<string>,
   referer?: string,
 ): void => {
+  const effectiveReferer = headerReferer(record) ?? referer;
   const directUrl =
     (typeof record.url === "string" && record.url) ||
     (typeof record.file === "string" && record.file) ||
@@ -69,7 +108,19 @@ const collectFromRecord = (
       (typeof record.name === "string" && record.name) ||
       "auto";
     const type = typeof record.type === "string" ? record.type : undefined;
-    pushCandidate(candidates, seen, directUrl, label, referer, type);
+    const codec =
+      (typeof record.codecName === "string" && record.codecName) ||
+      (typeof record.codec === "string" && record.codec) ||
+      undefined;
+    pushCandidate(
+      candidates,
+      seen,
+      directUrl,
+      label,
+      effectiveReferer,
+      type,
+      codec,
+    );
   }
 
   if (Array.isArray(record.sources)) {
@@ -79,7 +130,7 @@ const collectFromRecord = (
           entry as Record<string, unknown>,
           candidates,
           seen,
-          referer,
+          effectiveReferer,
         );
       }
     }
@@ -90,7 +141,7 @@ const collectFromRecord = (
       record.playlist as Record<string, unknown>,
       candidates,
       seen,
-      referer,
+      effectiveReferer,
     );
   }
 
@@ -101,10 +152,33 @@ const collectFromRecord = (
           entry as Record<string, unknown>,
           candidates,
           seen,
-          referer,
+          effectiveReferer,
         );
       }
     }
+  }
+
+  // VidLink and similar single-object payloads: `stream` object + `qualities` map.
+  if (record.stream && typeof record.stream === "object") {
+    collectFromRecord(
+      record.stream as Record<string, unknown>,
+      candidates,
+      seen,
+      effectiveReferer,
+    );
+  }
+
+  if (
+    record.qualities &&
+    typeof record.qualities === "object" &&
+    !Array.isArray(record.qualities)
+  ) {
+    collectQualityMap(
+      record.qualities as Record<string, unknown>,
+      candidates,
+      seen,
+      effectiveReferer,
+    );
   }
 };
 
@@ -152,6 +226,12 @@ export const extractEncDecPlayableStreams = (
   return rankEncDecStreams(candidates);
 };
 
+/** HEVC/AV1 progressive files fail the browser media probe on Chrome. */
+export const isHardBrowserCodec = (stream: EncDecExtractedStream): boolean =>
+  /(?:^|[^\w])(?:hevc|h\.?265|av1)(?:[^\w]|$)/i.test(
+    `${stream.codec ?? ""} ${stream.type ?? ""} ${stream.label}`,
+  ) || /\/(?:h265|hevc|av1)\//i.test(stream.url);
+
 export const rankEncDecStreams = (
   streams: EncDecExtractedStream[],
 ): EncDecExtractedStream[] => {
@@ -164,6 +244,11 @@ export const rankEncDecStreams = (
   const order = new Map(ranked.map((entry, index) => [entry.url, index]));
 
   return [...streams].sort((left, right) => {
+    const leftHard = isHardBrowserCodec(left);
+    const rightHard = isHardBrowserCodec(right);
+    if (leftHard !== rightHard) {
+      return Number(leftHard) - Number(rightHard);
+    }
     const leftHls = isHlsSourceUrl(left, left.url);
     const rightHls = isHlsSourceUrl(right, right.url);
     if (leftHls !== rightHls) {
@@ -187,11 +272,19 @@ export const mapEncDecSubtitles = (
   }
 
   const record = payload as Record<string, unknown>;
+  const stream =
+    record.stream && typeof record.stream === "object"
+      ? (record.stream as Record<string, unknown>)
+      : undefined;
   const tracks = Array.isArray(record.subtitles)
     ? record.subtitles
     : Array.isArray(record.tracks)
       ? record.tracks
-      : null;
+      : Array.isArray(record.captions)
+        ? record.captions
+        : Array.isArray(stream?.captions)
+          ? stream.captions
+          : null;
 
   if (!tracks) {
     return undefined;
@@ -211,6 +304,7 @@ export const mapEncDecSubtitles = (
       }
       const lang =
         (typeof track.lang === "string" && track.lang) ||
+        (typeof track.language === "string" && track.language) ||
         (typeof track.label === "string" && track.label) ||
         "Unknown";
       return {

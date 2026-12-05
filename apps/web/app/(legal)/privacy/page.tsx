@@ -3,14 +3,14 @@ import { ContentContainer } from "@/components/layout/content-container";
 import { LegalPage } from "@/components/layout/legal-page";
 
 const anilistUrl = "https://anilist.co";
-const githubUrl = "https://github.com/Nyumat/NyumatFlix";
+const githubUrl = "https://github.com/Nyumat/tvtvme";
 const resendUrl = "https://resend.com";
 const tmdbUrl = "https://www.themoviedb.org";
 const umamiUrl = "https://umami.is";
 
 export const metadata = {
-  title: "Privacy Policy - NyumatFlix",
-  description: "Privacy Policy for NyumatFlix",
+  title: "Privacy Policy - tvtvme",
+  description: "Privacy Policy for tvtvme",
 };
 
 export default function PrivacyPage() {
@@ -26,11 +26,11 @@ export default function PrivacyPage() {
                 What We Collect
               </h2>
               <p className="text-muted-foreground leading-relaxed">
-                NyumatFlix keeps data collection pretty minimal. You can browse
+                tvtvme keeps data collection pretty minimal. You can browse
                 without an account. If you sign in, we store the account,
                 watchlist, and progress data needed to make those features work.
                 We do not sell personal data, and we do not run ad tracking on
-                NyumatFlix pages.
+                tvtvme pages.
               </p>
             </section>
 
@@ -63,6 +63,11 @@ export default function PrivacyPage() {
                   Watchlist, status, and progress data if you use those
                   features.
                 </li>
+                <li>
+                  Feature requests and votes from the feedback board. Names are
+                  not shown. If you are signed in, the request stores your
+                  account and profile details.
+                </li>
               </ul>
             </section>
 
@@ -83,7 +88,7 @@ export default function PrivacyPage() {
                 Outside Services
               </h2>
               <p className="text-muted-foreground leading-relaxed mb-4">
-                NyumatFlix relies on a few outside services:
+                tvtvme relies on a few outside services:
               </p>
               <ul className="list-disc list-inside text-muted-foreground space-y-2 ml-4">
                 <li>

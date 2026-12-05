@@ -1,11 +1,11 @@
 "use client";
 
 import { MediaCard, MediaPoster } from "@/components/media/media-display";
+import { CastPersonLink } from "@/components/person/cast-person-link";
 import { useHoverSound } from "@/components/providers/hover-sound-provider";
 import { hasProfilePath } from "@/lib/media-poster-path";
 import { isDeceasedAsOfToday } from "@/lib/utils";
 import type { CanonicalPersonCard } from "@/lib/domain/typings";
-import Link from "next/link";
 
 export function PersonCardPresenter({
   id,
@@ -19,14 +19,15 @@ export function PersonCardPresenter({
   const displayName = name || title;
   const monochrome = isDeceasedAsOfToday(deathday);
   const playHoverSound = useHoverSound();
+  const linkHref = href || `/person/${id}`;
 
   if (!hasProfilePath({ profile_path })) {
     return null;
   }
 
   return (
-    <Link
-      href={href || `/person/${id}`}
+    <CastPersonLink
+      href={linkHref}
       key={id}
       className="w-full"
       prefetch={true}
@@ -48,6 +49,6 @@ export function PersonCardPresenter({
           )}
         </MediaCard.Content>
       </MediaCard.Root>
-    </Link>
+    </CastPersonLink>
   );
 }

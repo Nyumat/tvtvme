@@ -1,3 +1,5 @@
+import { match } from "ts-pattern";
+
 export type ContinueWatchingCompleteMedia = {
   mediaType: "movie" | "tv";
   seasonNumber?: number;
@@ -96,10 +98,10 @@ function isEndedOrCanceled(showStatus: string | null | undefined): boolean {
 export function watchlistStatusAfterComplete(
   media: ContinueWatchingCompleteMedia,
 ): ContinueWatchingWatchlistStatus {
-  switch (media.mediaType) {
-    case "movie":
-      return "completed";
-    case "tv": {
+  return match(media.mediaType)
+    .returnType<ContinueWatchingWatchlistStatus>()
+    .with("movie", () => "completed")
+    .with("tv", () => {
       if (!isLatestAiredEpisode(media)) {
         return null;
       }
@@ -113,10 +115,6 @@ export function watchlistStatusAfterComplete(
       // status stays "watching" until the show ends and the user marks it
       // completed. We don't have a "caught up" watchlist status.
       return null;
-    }
-    default: {
-      const _exhaustive: never = media.mediaType;
-      return _exhaustive;
-    }
-  }
+    })
+    .exhaustive();
 }

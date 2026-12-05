@@ -10,6 +10,7 @@ export type WingsTmdbLookup = {
   title: string;
   year: string;
   imdbId: string;
+  seasonYears?: Partial<Record<number, string>>;
 };
 
 const tmdbLookupCache = createMetadataCache<WingsTmdbLookup>({
@@ -46,6 +47,7 @@ const fetchWingsTmdbLookup = async (
     first_air_date?: string;
     imdb_id?: string | null;
     external_ids?: { imdb_id?: string | null };
+    seasons?: { season_number: number; air_date?: string | null }[];
   };
 
   const title = input.mediaType === "movie" ? data.title : data.name;
@@ -61,6 +63,14 @@ const fetchWingsTmdbLookup = async (
     title: title.trim(),
     year: date?.slice(0, 4) ?? "",
     imdbId,
+    ...(data.seasons && {
+      seasonYears: Object.fromEntries(
+        data.seasons.map((season) => [
+          season.season_number,
+          season.air_date?.slice(0, 4) ?? "",
+        ]),
+      ),
+    }),
   };
 };
 

@@ -1,41 +1,19 @@
-import { HeroContentSkeleton } from "@/components/hero/hero-content-skeleton";
-import { Skeleton } from "@/components/ui/skeleton";
-import {
-  indexHeroBackdropShellClassName,
-  indexHeroContentOverlapClassName,
-  indexHeroContentShellClassName,
-  indexHeroSectionClassName,
-} from "@/lib/hero-shell-layout";
-import { cn } from "@/lib/utils";
-
-/**
- * Mirrors `IndexFeatureHero`: full-bleed backdrop with the same fade mask,
- * bottom-anchored logo, one action bar, and carousel dots — enough shape to
- * read as the live hero without faking every meta chip and button.
- */
-export const IndexFeatureHeroFallback = () => (
-  <section className={indexHeroSectionClassName} aria-hidden>
-    <div className={indexHeroBackdropShellClassName}>
-      <div className="absolute top-0 left-1/2 z-0 h-full w-screen max-w-[100vw] -translate-x-1/2">
-        <div className="relative h-full w-full overflow-hidden bg-white/[0.06] [mask-image:linear-gradient(to_bottom,black_40%,transparent_98%)]">
-          <Skeleton className="absolute inset-0 rounded-none" />
-          <div className="absolute inset-0 bg-linear-to-t from-black/50 via-transparent to-transparent" />
-          <div className="absolute inset-0 bg-linear-to-r from-black/45 via-transparent to-transparent" />
-        </div>
-      </div>
-    </div>
-
-    <div
-      className={cn(
-        indexHeroContentShellClassName,
-        indexHeroContentOverlapClassName,
-      )}
+/** Reserve the hero viewport while a hub without a bundled snapshot resolves. */
+export function IndexFeatureHeroFallback() {
+  return (
+    <section
+      aria-label="Loading featured titles"
+      aria-busy="true"
+      className="index-hero-viewport-bleed relative min-h-[85svh] bg-white/[0.025] lg:min-h-dvh"
     >
-      <HeroContentSkeleton variant="index" align="index-hub" />
-
-      <div className="mt-4 flex justify-center lg:absolute lg:right-8 lg:bottom-8 lg:mt-0 lg:justify-end">
-        <Skeleton className="h-2 w-12 rounded-full" />
+      <div
+        aria-hidden="true"
+        className="absolute inset-x-0 bottom-12 space-y-5 index-rail-padding"
+      >
+        <div className="h-12 w-2/3 max-w-lg rounded bg-white/10" />
+        <div className="h-4 w-1/2 max-w-md rounded bg-white/5" />
+        <div className="h-11 w-32 rounded-full bg-white/10" />
       </div>
-    </div>
-  </section>
-);
+    </section>
+  );
+}

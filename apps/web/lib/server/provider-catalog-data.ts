@@ -4,8 +4,8 @@ import type { MediaItem } from "@/lib/domain/typings";
 import {
   filterReleasedMovies,
   filterReleasedTvShows,
-  getTodayIsoDateUtc,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import {
   getProviderDiscoverQueryParams,
   type WatchProviderBrand,
@@ -25,7 +25,7 @@ export async function getProviderCatalog(
   mediaType: ProviderMediaType,
 ): Promise<ProviderCatalogData> {
   const discoverParams = getProviderDiscoverQueryParams(provider);
-  const today = getTodayIsoDateUtc();
+  const today = await getCachedTodayIsoDateUtc();
 
   if (mediaType === "movie") {
     const response = await tmdb.discover.movie({
@@ -35,11 +35,12 @@ export async function getProviderCatalog(
       sort_by: "popularity.desc",
       "primary_release_date.lte": today,
     });
-    const movies = filterReleasedMovies(response.results ?? []);
+    const movies = filterReleasedMovies(response.results ?? [], today);
 
     return {
       items: await prepareCatalogRowItemsForRsc(
         movies.map((movie) => ({ ...movie, media_type: "movie" as const })),
+        { keepListDetails: true },
       ),
       currentPage: response.page,
       totalPages: response.total_pages,
@@ -53,11 +54,12 @@ export async function getProviderCatalog(
     sort_by: "popularity.desc",
     "first_air_date.lte": today,
   });
-  const shows = filterReleasedTvShows(response.results ?? []);
+  const shows = filterReleasedTvShows(response.results ?? [], today);
 
   return {
     items: await prepareCatalogRowItemsForRsc(
       shows.map((show) => ({ ...show, media_type: "tv" as const })),
+      { keepListDetails: true },
     ),
     currentPage: response.page,
     totalPages: response.total_pages,

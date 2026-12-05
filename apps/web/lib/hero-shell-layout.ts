@@ -1,6 +1,9 @@
-/** Shared index hub hero layout — mobile uses absolute backdrop (no negative margin). */
+/**
+ * Shared index hub hero layout — mobile uses absolute backdrop (no negative margin).
+ * overflow-anchor-none keeps the description toggle from scrolling the page.
+ */
 export const indexHeroSectionClassName =
-  "index-hero-viewport-bleed relative isolate overflow-hidden min-h-[85svh] lg:min-h-0";
+  "index-hero-viewport-bleed relative isolate overflow-hidden overflow-anchor-none min-h-[85svh] lg:min-h-0";
 
 export const indexHeroBackdropShellClassName =
   "pointer-events-none absolute inset-0 z-0 lg:relative lg:inset-auto lg:z-0 lg:h-[100dvh] lg:w-full lg:sticky lg:top-0";

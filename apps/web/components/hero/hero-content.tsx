@@ -2,7 +2,6 @@
 
 import { MediaLogo, Poster } from "@/components/media/media-display";
 import { ServerSelector } from "@/components/media/controls/server-selector";
-import { Button } from "@/components/ui/button";
 import { WatchlistItem } from "@/lib/domain/watchlist";
 import { Episode, MediaItem, Movie, TvShow } from "@/lib/domain/typings";
 import { buildGenreBrowseUrl } from "@/lib/genre-routes";
@@ -13,6 +12,7 @@ import {
   getCountryFlagEmoji,
   getFriendlyCountryName,
 } from "@/utils/country-helpers";
+import { Button } from "@/components/ui/button";
 import { AnimatePresence, motion } from "framer-motion";
 import { Star, Volume2, VolumeX, X } from "lucide-react";
 import Link from "next/link";
@@ -560,13 +560,13 @@ export function HeroContent({
                           }}
                         />
 
-                        {showAmbientMuteButton && (
+                        {showAmbientMuteButton ? (
                           <div className="relative">
                             <Button
                               variant="chrome"
                               size="icon"
                               onClick={onToggleAmbientMute}
-                              className="rounded-full w-10 h-10"
+                              className="size-10 rounded-full"
                               aria-label={
                                 isAmbientMuted
                                   ? "Unmute trailer"
@@ -574,14 +574,14 @@ export function HeroContent({
                               }
                             >
                               {isAmbientMuted ? (
-                                <VolumeX className="w-4 h-4" />
+                                <VolumeX className="size-4" />
                               ) : (
-                                <Volume2 className="w-4 h-4" />
+                                <Volume2 className="size-4" />
                               )}
                             </Button>
 
                             <AnimatePresence>
-                              {showAmbientAudioHint && isAmbientMuted && (
+                              {showAmbientAudioHint && isAmbientMuted ? (
                                 <motion.div
                                   initial={{
                                     opacity: 0,
@@ -613,10 +613,10 @@ export function HeroContent({
                                   </span>
                                   <span>Click for audio</span>
                                 </motion.div>
-                              )}
+                              ) : null}
                             </AnimatePresence>
                           </div>
-                        )}
+                        ) : null}
                       </div>
                     </motion.div>
                   </motion.div>

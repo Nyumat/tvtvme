@@ -104,19 +104,20 @@ export class AudioRenderer {
       const buf = new ArrayBuffer(44 + numSamples);
       const view = new DataView(buf);
       const writeStr = (off: number, s: string) => {
-        for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+        for (let i = 0; i < s.length; i++)
+          view.setUint8(off + i, s.charCodeAt(i));
       };
       writeStr(0, "RIFF");
       view.setUint32(4, 36 + numSamples, true);
       writeStr(8, "WAVE");
       writeStr(12, "fmt ");
       view.setUint32(16, 16, true);
-      view.setUint16(20, 1, true);          // PCM
-      view.setUint16(22, 1, true);          // mono
+      view.setUint16(20, 1, true); // PCM
+      view.setUint16(22, 1, true); // mono
       view.setUint32(24, sampleRate, true);
       view.setUint32(28, sampleRate, true); // byte rate (8-bit mono)
-      view.setUint16(32, 1, true);          // block align
-      view.setUint16(34, 8, true);          // bits per sample
+      view.setUint16(32, 1, true); // block align
+      view.setUint16(34, 8, true); // bits per sample
       writeStr(36, "data");
       view.setUint32(40, numSamples, true);
       // 8-bit unsigned PCM silence is 0x80
@@ -187,16 +188,18 @@ export class AudioRenderer {
       // feel *louder*, not stabler. Instead we let dialogue / mid-level
       // content pass untouched and clamp only true peaks.
       this.compressorNode = this.audioContext.createDynamicsCompressor();
-      this.compressorNode.threshold.value = -18;  // only peaks > -18dB engage
-      this.compressorNode.knee.value = 6;         // sharp transition, no mid-range squash
-      this.compressorNode.ratio.value = 20;       // near-limiter on peaks
-      this.compressorNode.attack.value = 0.001;   // 1ms — catch transients before they hit the ear
-      this.compressorNode.release.value = 0.15;   // 150ms — quick recovery, no pumping
+      this.compressorNode.threshold.value = -18; // only peaks > -18dB engage
+      this.compressorNode.knee.value = 6; // sharp transition, no mid-range squash
+      this.compressorNode.ratio.value = 20; // near-limiter on peaks
+      this.compressorNode.attack.value = 0.001; // 1ms — catch transients before they hit the ear
+      this.compressorNode.release.value = 0.15; // 150ms — quick recovery, no pumping
 
       this.wireGraph();
 
       // Apply muted state if set before initialization
-      this.gainNode.gain.value = this._muted ? 0 : this.perceptualGain(this.volume);
+      this.gainNode.gain.value = this._muted
+        ? 0
+        : this.perceptualGain(this.volume);
 
       // Re-apply the chosen output device to the freshly-created context.
       // Non-blocking: a stale/removed deviceId just falls back to default.
@@ -325,7 +328,10 @@ export class AudioRenderer {
       if (this.compressorNode) {
         this.compressorNode.channelCount = clamped;
       }
-      Logger.info(TAG, `Destination channelCount → ${clamped} (max ${dest.maxChannelCount})`);
+      Logger.info(
+        TAG,
+        `Destination channelCount → ${clamped} (max ${dest.maxChannelCount})`,
+      );
     } catch (e) {
       Logger.warn(TAG, "Failed to set destination channelCount", e);
     }
@@ -416,7 +422,10 @@ export class AudioRenderer {
    * Schedule a populated AudioBuffer through the stretcher + A/V sync
    * pipeline. Shared by render() and renderPCM().
    */
-  private scheduleAudioBuffer(audioBuffer: AudioBuffer, audioTime: number): void {
+  private scheduleAudioBuffer(
+    audioBuffer: AudioBuffer,
+    audioTime: number,
+  ): void {
     if (!this.audioContext || !this.gainNode) return;
 
     // Track when we receive decoded audio
@@ -458,8 +467,15 @@ export class AudioRenderer {
         // expected-duration silence so timing stays correct. Brief gap,
         // no pitch shift (no chipmunk).
         const expectedDuration = audioBuffer.duration / this._playbackRate;
-        const silenceFrames = Math.max(1, Math.ceil(expectedDuration * sampleRate));
-        processedBuffer = this.audioContext.createBuffer(numberOfChannels, silenceFrames, sampleRate);
+        const silenceFrames = Math.max(
+          1,
+          Math.ceil(expectedDuration * sampleRate),
+        );
+        processedBuffer = this.audioContext.createBuffer(
+          numberOfChannels,
+          silenceFrames,
+          sampleRate,
+        );
         usedStretcher = true;
       }
     }
@@ -481,16 +497,25 @@ export class AudioRenderer {
           try {
             const silenceFrames = Math.ceil(gapDuration * sampleRate);
             const silenceBuffer = this.audioContext.createBuffer(
-              numberOfChannels, silenceFrames, sampleRate
+              numberOfChannels,
+              silenceFrames,
+              sampleRate,
             );
             const silenceSource = this.audioContext.createBufferSource();
             silenceSource.buffer = silenceBuffer;
             silenceSource.connect(this.inputNode ?? this.gainNode);
             silenceSource.start(this.scheduledTime);
             silenceSource.onended = () => {
-              try { silenceSource.disconnect(); } catch { /* ignore */ }
+              try {
+                silenceSource.disconnect();
+              } catch {
+                /* ignore */
+              }
             };
-            Logger.debug(TAG, `Gap filled: ${(gapDuration * 1000).toFixed(1)}ms silence`);
+            Logger.debug(
+              TAG,
+              `Gap filled: ${(gapDuration * 1000).toFixed(1)}ms silence`,
+            );
           } catch {
             // Ignore gap fill errors
           }
@@ -535,9 +560,11 @@ export class AudioRenderer {
     }
 
     this.activeSources.push(source);
-    this.scheduledTime = when + (usedStretcher
-      ? processedBuffer.duration
-      : audioBuffer.duration / this._playbackRate);
+    this.scheduledTime =
+      when +
+      (usedStretcher
+        ? processedBuffer.duration
+        : audioBuffer.duration / this._playbackRate);
     this.currentMediaTime = audioTime;
     this.scheduledCount++;
 
@@ -748,7 +775,8 @@ export class AudioRenderer {
     // Convert planar AudioBuffer → interleaved stereo for the WASM API.
     const interleavedInput = new Float32Array(inputFrames * 2);
     const leftChannel = inputBuffer.getChannelData(0);
-    const rightChannel = numChannels > 1 ? inputBuffer.getChannelData(1) : leftChannel;
+    const rightChannel =
+      numChannels > 1 ? inputBuffer.getChannelData(1) : leftChannel;
     for (let i = 0; i < inputFrames; i++) {
       interleavedInput[i * 2] = leftChannel[i];
       interleavedInput[i * 2 + 1] = rightChannel[i];
@@ -879,7 +907,10 @@ export class AudioRenderer {
       // just a safety net.
       this.init()
         .then(() => {
-          if (this.intentionalSuspend && this.audioContext?.state === "running") {
+          if (
+            this.intentionalSuspend &&
+            this.audioContext?.state === "running"
+          ) {
             this.audioContext.suspend().catch(() => {});
           }
         })
@@ -1121,12 +1152,20 @@ export class AudioRenderer {
    */
   reset(): void {
     // Stable audio: fade out before stopping to prevent clicks
-    if (this._stableAudio && this.audioContext && this.gainNode && this.activeSources.length > 0) {
+    if (
+      this._stableAudio &&
+      this.audioContext &&
+      this.gainNode &&
+      this.activeSources.length > 0
+    ) {
       try {
         const now = this.audioContext.currentTime;
         this.gainNode.gain.cancelScheduledValues(now);
         this.gainNode.gain.setValueAtTime(this.gainNode.gain.value, now);
-        this.gainNode.gain.linearRampToValueAtTime(0, now + AudioRenderer.FADE_OUT_TIME);
+        this.gainNode.gain.linearRampToValueAtTime(
+          0,
+          now + AudioRenderer.FADE_OUT_TIME,
+        );
       } catch {
         // Ignore ramp errors
       }
@@ -1160,14 +1199,17 @@ export class AudioRenderer {
     // Restore gain after fade-out (for next playback)
     if (this._stableAudio && this.gainNode && this.audioContext) {
       try {
-        const restoreTime = this.audioContext.currentTime + AudioRenderer.FADE_OUT_TIME + 0.005;
+        const restoreTime =
+          this.audioContext.currentTime + AudioRenderer.FADE_OUT_TIME + 0.005;
         this.gainNode.gain.linearRampToValueAtTime(
           this._muted ? 0 : this.perceptualGain(this.volume),
-          restoreTime
+          restoreTime,
         );
       } catch {
         // Fallback: set directly
-        this.gainNode.gain.value = this._muted ? 0 : this.perceptualGain(this.volume);
+        this.gainNode.gain.value = this._muted
+          ? 0
+          : this.perceptualGain(this.volume);
       }
     }
   }
@@ -1366,12 +1408,18 @@ export class AudioRenderer {
 
     // Rewire for the new state (live sources stay attached to inputNode).
     this.wireGraph();
-    Logger.debug(TAG, `Audio chain rewired: compressor ${enabled ? "active" : "bypassed"}`);
+    Logger.debug(
+      TAG,
+      `Audio chain rewired: compressor ${enabled ? "active" : "bypassed"}`,
+    );
 
     if (enabled && this.audioContext) {
       this.setupContextStateMonitoring();
     } else if (!enabled && this.audioContext && this.contextStateHandler) {
-      this.audioContext.removeEventListener("statechange", this.contextStateHandler);
+      this.audioContext.removeEventListener(
+        "statechange",
+        this.contextStateHandler,
+      );
       this.contextStateHandler = null;
     }
   }
@@ -1416,7 +1464,7 @@ export class AudioRenderer {
       this.gainNode.gain.setValueAtTime(this.gainNode.gain.value, now);
       this.gainNode.gain.linearRampToValueAtTime(
         targetValue,
-        now + AudioRenderer.GAIN_RAMP_TIME
+        now + AudioRenderer.GAIN_RAMP_TIME,
       );
     } catch {
       // Fallback: set directly if ramping fails
@@ -1433,15 +1481,27 @@ export class AudioRenderer {
 
     // Remove old handler if any
     if (this.contextStateHandler) {
-      this.audioContext.removeEventListener("statechange", this.contextStateHandler);
+      this.audioContext.removeEventListener(
+        "statechange",
+        this.contextStateHandler,
+      );
     }
 
     this.contextStateHandler = () => {
       if (!this.audioContext) return;
       const state = this.audioContext.state;
 
-      if (state === "interrupted" || (state === "suspended" && this.isPlaying && !this._muted && !this.intentionalSuspend)) {
-        Logger.warn(TAG, `AudioContext ${state} unexpectedly during playback, attempting recovery`);
+      if (
+        state === "interrupted" ||
+        (state === "suspended" &&
+          this.isPlaying &&
+          !this._muted &&
+          !this.intentionalSuspend)
+      ) {
+        Logger.warn(
+          TAG,
+          `AudioContext ${state} unexpectedly during playback, attempting recovery`,
+        );
         this.attemptContextRecovery();
       } else if (state === "running") {
         // Successfully recovered
@@ -1459,25 +1519,37 @@ export class AudioRenderer {
   private attemptContextRecovery(): void {
     if (!this.audioContext || !this.isPlaying) return;
     if (this.recoveryAttempts >= AudioRenderer.MAX_RECOVERY_ATTEMPTS) {
-      Logger.error(TAG, `AudioContext recovery failed after ${AudioRenderer.MAX_RECOVERY_ATTEMPTS} attempts`);
+      Logger.error(
+        TAG,
+        `AudioContext recovery failed after ${AudioRenderer.MAX_RECOVERY_ATTEMPTS} attempts`,
+      );
       this.recoveryAttempts = 0;
       return;
     }
 
     this.recoveryAttempts++;
-    Logger.debug(TAG, `AudioContext recovery attempt ${this.recoveryAttempts}/${AudioRenderer.MAX_RECOVERY_ATTEMPTS}`);
+    Logger.debug(
+      TAG,
+      `AudioContext recovery attempt ${this.recoveryAttempts}/${AudioRenderer.MAX_RECOVERY_ATTEMPTS}`,
+    );
 
-    this.audioContext.resume().then(() => {
-      if (this.audioContext?.state === "running") {
-        Logger.info(TAG, "AudioContext recovered successfully");
-        this.recoveryAttempts = 0;
-      }
-    }).catch((err) => {
-      Logger.warn(TAG, "AudioContext recovery failed", err);
-      // Retry with exponential backoff
-      const delay = Math.min(1000 * Math.pow(2, this.recoveryAttempts - 1), 5000);
-      setTimeout(() => this.attemptContextRecovery(), delay);
-    });
+    this.audioContext
+      .resume()
+      .then(() => {
+        if (this.audioContext?.state === "running") {
+          Logger.info(TAG, "AudioContext recovered successfully");
+          this.recoveryAttempts = 0;
+        }
+      })
+      .catch((err) => {
+        Logger.warn(TAG, "AudioContext recovery failed", err);
+        // Retry with exponential backoff
+        const delay = Math.min(
+          1000 * Math.pow(2, this.recoveryAttempts - 1),
+          5000,
+        );
+        setTimeout(() => this.attemptContextRecovery(), delay);
+      });
   }
 
   /**
@@ -1489,14 +1561,20 @@ export class AudioRenderer {
 
     // Only starve if buffer is actually empty (not just no new decodes)
     const bufferAhead = this.getBufferedDuration();
-    if (bufferAhead > 0.05) return false; // NYUMATFLIX: lower starved buffer bar
+    if (bufferAhead > 0.05) return false; // TVTVME: lower starved buffer bar
 
     const timeSinceLastDecode = performance.now() - this.lastDecodeTime;
-    if (this.lastDecodeTime > 0 && timeSinceLastDecode > AudioRenderer.STARVATION_THRESHOLD) {
+    if (
+      this.lastDecodeTime > 0 &&
+      timeSinceLastDecode > AudioRenderer.STARVATION_THRESHOLD
+    ) {
       if (!this.isStarved) {
         this.isStarved = true;
         this.starvationStartTime = performance.now();
-        Logger.warn(TAG, `Audio starvation detected: ${timeSinceLastDecode.toFixed(0)}ms since last decode`);
+        Logger.warn(
+          TAG,
+          `Audio starvation detected: ${timeSinceLastDecode.toFixed(0)}ms since last decode`,
+        );
       }
       return true;
     }
@@ -1536,7 +1614,10 @@ export class AudioRenderer {
 
     // Clean up context state monitoring
     if (this.audioContext && this.contextStateHandler) {
-      this.audioContext.removeEventListener("statechange", this.contextStateHandler);
+      this.audioContext.removeEventListener(
+        "statechange",
+        this.contextStateHandler,
+      );
       this.contextStateHandler = null;
     }
 

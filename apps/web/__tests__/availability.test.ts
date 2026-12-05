@@ -14,10 +14,4 @@ describe("getUnavailableReason", () => {
   it("flags missing sources", () => {
     expect(getUnavailableReason(null)).toBe("No stream source");
   });
-
-  it("flags dulo backup hosts", () => {
-    expect(getUnavailableReason("https://cdn.dulo.tv/memfs/example.m3u8")).toBe(
-      "Unsupported backup source",
-    );
-  });
 });

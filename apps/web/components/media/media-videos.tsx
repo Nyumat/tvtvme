@@ -76,6 +76,7 @@ export const MediaVideos: React.FC<MediaVideosProps> = ({ videos }) => {
             <iframe
               className="aspect-square size-full rounded-md sm:aspect-video"
               src={yt.video(key, true)}
+              referrerPolicy="strict-origin-when-cross-origin"
               allow="autoplay; encrypted-media"
               allowFullScreen={true}
             />

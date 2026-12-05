@@ -4,8 +4,8 @@ import type { Metadata } from "next";
 import { HistoryClient } from "./history-client";
 
 export const metadata: Metadata = {
-  title: "Watch History | NyumatFlix",
-  description: "Browse everything you have watched on NyumatFlix",
+  title: "Watch History | tvtvme",
+  description: "Browse everything you have watched on tvtvme",
 };
 
 export default function HistoryPage() {

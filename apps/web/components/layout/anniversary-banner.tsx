@@ -2,6 +2,7 @@
 
 import { AnnouncementBannerSurface } from "@/components/layout/announcement-banner-surface";
 import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
+import { readStorageItem, writeStorageItem } from "@/lib/storage/legacy-key";
 import { cn } from "@/lib/utils";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useState } from "react";
@@ -14,17 +15,18 @@ export function AnniversaryBanner({ className }: AnniversaryBannerProps) {
   const { announcementBanner } = useFeatureFlags();
   const [isVisible, setIsVisible] = useState(false);
   const [hasCheckedDismissal, setHasCheckedDismissal] = useState(false);
-  const storageKey = `nyumatflix-announcement-banner-${announcementBanner.id}`;
+  const storageKey = `tvtvme-announcement-banner-${announcementBanner.id}`;
 
   useEffect(() => {
-    const wasDismissed = window.localStorage.getItem(storageKey) === "closed";
+    const wasDismissed =
+      readStorageItem(window.localStorage, storageKey) === "closed";
 
     setIsVisible(announcementBanner.enabled && !wasDismissed);
     setHasCheckedDismissal(true);
   }, [announcementBanner.enabled, storageKey]);
 
   const closeBanner = () => {
-    window.localStorage.setItem(storageKey, "closed");
+    writeStorageItem(window.localStorage, storageKey, "closed");
     setIsVisible(false);
   };
 

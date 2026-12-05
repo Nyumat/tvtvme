@@ -72,6 +72,93 @@ describe("applyMoviSubtitlePreference", () => {
     expect(selectSubtitleTrack).not.toHaveBeenCalled();
   });
 
+  it("uses the file's English track ahead of a catalog sidecar", async () => {
+    const selectExternalSubtitle = vi.fn(async () => true);
+    const selectSubtitleTrack = vi.fn(async () => true);
+
+    const player = {
+      getSubtitleLangs: () => [
+        {
+          id: "catalog-english",
+          lang: "English",
+          label: "English",
+          active: false,
+        },
+      ],
+      getSubtitleTracks: () => [
+        { id: 7, language: "eng", label: "English Full" },
+      ],
+      selectExternalSubtitle,
+      selectSubtitleTrack,
+    } as unknown as MoviPlayerElement;
+
+    await applyMoviSubtitlePreference(player, "english");
+
+    expect(selectExternalSubtitle).toHaveBeenCalledWith(null);
+    expect(selectSubtitleTrack).toHaveBeenCalledWith(7);
+    expect(selectExternalSubtitle.mock.invocationCallOrder[0]).toBeLessThan(
+      selectSubtitleTrack.mock.invocationCallOrder[0] ?? 0,
+    );
+  });
+
+  it("keeps a catalog track when the file has no subtitle in that language", async () => {
+    const selectExternalSubtitle = vi.fn(async () => true);
+    const selectSubtitleTrack = vi.fn(async () => true);
+
+    const player = {
+      getSubtitleLangs: () => [
+        {
+          id: "catalog-spanish",
+          lang: "Spanish",
+          label: "Spanish",
+          active: false,
+        },
+      ],
+      getSubtitleTracks: () => [{ id: 7, language: "eng", label: "English" }],
+      selectExternalSubtitle,
+      selectSubtitleTrack,
+    } as unknown as MoviPlayerElement;
+
+    await applyMoviSubtitlePreference(player, "spanish", {
+      closestEnglishTrackId: "catalog-spanish",
+    });
+
+    expect(selectExternalSubtitle).toHaveBeenCalledWith("catalog-spanish");
+    expect(selectSubtitleTrack).not.toHaveBeenCalled();
+  });
+
+  it("uses the closest English catalog file when the file has no English track", async () => {
+    const selectExternalSubtitle = vi.fn(async () => true);
+    const selectSubtitleTrack = vi.fn(async () => true);
+
+    const player = {
+      getSubtitleLangs: () => [
+        {
+          id: "short-english",
+          lang: "English",
+          label: "English",
+          active: false,
+        },
+        {
+          id: "extended-english",
+          lang: "en",
+          label: "English",
+          active: false,
+        },
+      ],
+      getSubtitleTracks: () => [{ id: 3, language: "jpn", label: "Japanese" }],
+      selectExternalSubtitle,
+      selectSubtitleTrack,
+    } as unknown as MoviPlayerElement;
+
+    await applyMoviSubtitlePreference(player, "english", {
+      closestEnglishTrackId: "extended-english",
+    });
+
+    expect(selectExternalSubtitle).toHaveBeenCalledWith("extended-english");
+    expect(selectSubtitleTrack).not.toHaveBeenCalled();
+  });
+
   it("selects muxed hls subtitles when no sidecars exist", async () => {
     const selectExternalSubtitle = vi.fn(async () => true);
     const selectSubtitleTrack = vi.fn(async () => true);

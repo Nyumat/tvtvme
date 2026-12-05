@@ -1,6 +1,7 @@
 import { rejectUnlessCapAllowed } from "@/lib/api/cap-route-guard";
 import { catalogCacheHeaders } from "@/lib/http-cache";
 import { NextResponse } from "next/server";
+import { withoutHiddenMediaResults } from "@/lib/catalog/hidden-catalog-listing";
 import { movieDb } from "@/lib/constants";
 
 export async function GET(
@@ -30,7 +31,7 @@ export async function GET(
       );
     }
 
-    return NextResponse.json(recommendations, {
+    return NextResponse.json(withoutHiddenMediaResults(recommendations), {
       headers: catalogCacheHeaders(),
     });
   } catch (error) {

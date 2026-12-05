@@ -11,9 +11,12 @@ import type { MediaItem } from "@/lib/domain/typings";
 import {
   filterReleasedMovies,
   filterReleasedTvShows,
-  getAcclaimedHubMovieReleaseDateLte,
-  getRollingYearDateRangeUtc,
 } from "@/lib/released-media";
+import {
+  getCachedAcclaimedHubMovieReleaseDateLte,
+  getCachedRollingYearDateRangeUtc,
+  getCachedTodayIsoDateUtc,
+} from "@/lib/server/cached-catalog-calendar";
 import { isAnime } from "@/utils/anilist-helpers";
 import {
   mergeFeaturedHeroItems,
@@ -31,8 +34,8 @@ import {
 } from "@/lib/server/tmdb-index-hero-enrichment";
 import { tmdb } from "@/tmdb/api";
 import { tmdbImage } from "@/tmdb/utils";
+import { applyCatalogHourCacheLife } from "@/lib/server/route-cache-life";
 import { getSnapshotHomeHero } from "@/lib/server/hub-snapshots";
-import { cache } from "react";
 
 export type CatalogHubFeature = {
   item: IndexFeatureHeroItem;
@@ -159,8 +162,8 @@ export const buildCatalogHubFeature = async ({
   };
 };
 
-const usDiscoverMovieParams = () => {
-  const { gte, lte } = getRollingYearDateRangeUtc();
+const usDiscoverMovieParams = async () => {
+  const { gte, lte } = await getCachedRollingYearDateRangeUtc();
   return {
     watch_region: TMDB_WATCH_REGION,
     with_origin_country: "US",
@@ -171,8 +174,8 @@ const usDiscoverMovieParams = () => {
   };
 };
 
-const usDiscoverTvParams = () => {
-  const { gte, lte } = getRollingYearDateRangeUtc();
+const usDiscoverTvParams = async () => {
+  const { gte, lte } = await getCachedRollingYearDateRangeUtc();
   return {
     watch_region: TMDB_WATCH_REGION,
     with_origin_country: "US",
@@ -211,27 +214,27 @@ const resolveSnapshotHomeHero = async (): Promise<CatalogHubFeature | null> => {
   };
 };
 
-const loadPastYearPopularMovieHubFeature = cache(
-  async (): Promise<CatalogHubFeature | null> => {
-    const snapshotHero = await resolveSnapshotHomeHero();
-    if (snapshotHero) {
-      return snapshotHero;
-    }
-
-    const { results } = await tmdb.discover.movie(usDiscoverMovieParams());
-    const movies = filterReleasedMovies(results ?? []);
-
-    return buildCatalogHubFeature({
-      candidates: movies,
-      mediaType: "movie",
-      pick: pickMostPopularHubFeatured,
-      toBackdrop: toMovieHubBackdrop,
-    });
-  },
-);
-
 /** Past-year US movies by TMDB popularity (home `/` hub). */
-export const getHomeMovieHubFeature = loadPastYearPopularMovieHubFeature;
+export async function getHomeMovieHubFeature(): Promise<CatalogHubFeature | null> {
+  const snapshotHero = await resolveSnapshotHomeHero();
+  if (snapshotHero) {
+    return snapshotHero;
+  }
+
+  const [today, movieParams] = await Promise.all([
+    getCachedTodayIsoDateUtc(),
+    usDiscoverMovieParams(),
+  ]);
+  const { results } = await tmdb.discover.movie(movieParams);
+  const movies = filterReleasedMovies(results ?? [], today);
+
+  return buildCatalogHubFeature({
+    candidates: movies,
+    mediaType: "movie",
+    pick: pickMostPopularHubFeatured,
+    toBackdrop: toMovieHubBackdrop,
+  });
+}
 
 export const getHomeHubAmbientBackdrop =
   async (): Promise<PageBackdrop | null> =>
@@ -240,45 +243,50 @@ export const getHomeHubAmbientBackdrop =
 const MOVIES_HUB_ACCLAIMED_MIN_VOTE_COUNT = 3_000;
 const MOVIES_HUB_ACCLAIMED_MIN_VOTE_AVERAGE = 7.8;
 
-const acclaimedDiscoverMovieParams = () => ({
+const acclaimedDiscoverMovieParams = async () => ({
   watch_region: TMDB_WATCH_REGION,
   page: "1",
   sort_by: "vote_average.desc" as const,
   "vote_count.gte": String(MOVIES_HUB_ACCLAIMED_MIN_VOTE_COUNT),
   "vote_average.gte": String(MOVIES_HUB_ACCLAIMED_MIN_VOTE_AVERAGE),
-  "primary_release_date.lte": getAcclaimedHubMovieReleaseDateLte(),
+  "primary_release_date.lte": await getCachedAcclaimedHubMovieReleaseDateLte(),
 });
 
-const loadCriticallyAcclaimedMovieHubFeature = cache(
-  async (): Promise<CatalogHubFeature | null> => {
-    const { results } = await tmdb.discover.movie(
-      acclaimedDiscoverMovieParams(),
-    );
-    const movies = filterReleasedMovies(results ?? []);
-
-    return buildCatalogHubFeature({
-      candidates: movies,
-      mediaType: "movie",
-      pick: pickCriticallyAcclaimedHubFeatured,
-      toBackdrop: toMovieHubBackdrop,
-    });
-  },
-);
-
 /** Established, highly rated titles (`/movies` hub — not hype-driven). */
-export const getMoviesCatalogHubFeature =
-  loadCriticallyAcclaimedMovieHubFeature;
+export async function getMoviesCatalogHubFeature(): Promise<CatalogHubFeature | null> {
+  "use cache";
+  applyCatalogHourCacheLife();
 
-export const getTvHubFeature = cache(
-  async (): Promise<CatalogHubFeature | null> => {
-    const { results } = await tmdb.discover.tv(usDiscoverTvParams());
-    const shows = filterReleasedTvShows(results ?? []);
+  const [today, movieParams] = await Promise.all([
+    getCachedTodayIsoDateUtc(),
+    acclaimedDiscoverMovieParams(),
+  ]);
+  const { results } = await tmdb.discover.movie(movieParams);
+  const movies = filterReleasedMovies(results ?? [], today);
 
-    return buildCatalogHubFeature({
-      candidates: shows,
-      mediaType: "tv",
-      pick: pickTvHubFeatured,
-      toBackdrop: toTvHubBackdrop,
-    });
-  },
-);
+  return buildCatalogHubFeature({
+    candidates: movies,
+    mediaType: "movie",
+    pick: pickCriticallyAcclaimedHubFeatured,
+    toBackdrop: toMovieHubBackdrop,
+  });
+}
+
+export async function getTvHubFeature(): Promise<CatalogHubFeature | null> {
+  "use cache";
+  applyCatalogHourCacheLife();
+
+  const [today, tvParams] = await Promise.all([
+    getCachedTodayIsoDateUtc(),
+    usDiscoverTvParams(),
+  ]);
+  const { results } = await tmdb.discover.tv(tvParams);
+  const shows = filterReleasedTvShows(results ?? [], today);
+
+  return buildCatalogHubFeature({
+    candidates: shows,
+    mediaType: "tv",
+    pick: pickTvHubFeatured,
+    toBackdrop: toTvHubBackdrop,
+  });
+}

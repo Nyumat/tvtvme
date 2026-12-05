@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { getKisskhKey } from "@/lib/scrape/providers/kisskh-kkey";
 import {
+  parseKisskhReleaseYear,
   pickKisskhDrama,
   pickKisskhEpisode,
   pickKisskhSearchHits,
@@ -18,6 +19,33 @@ describe("kisskh matching", () => {
       { id: 11511, title: "Dangerous Younger Cousin" },
     ]);
     expect(pickKisskhSearchHits(hits, "Dangerous")).toEqual([]);
+  });
+
+  it("requires the requested season's listing for later TV seasons", () => {
+    const seasons = [
+      { id: 150, title: "Kingdom" },
+      { id: 149, title: "Kingdom: Season 2" },
+      { id: 151, title: "Kingdom: Season 20" },
+    ];
+    expect(pickKisskhSearchHits(seasons, "Kingdom", 2)).toEqual([seasons[1]]);
+    expect(pickKisskhSearchHits(seasons, "Kingdom", 3)).toEqual([]);
+  });
+
+  it("treats the catalog placeholder as unknown without accepting duplicates", () => {
+    const releaseYear = parseKisskhReleaseYear("2021-08-21T13:30:09");
+    const movie = {
+      id: 1995,
+      title: "Parasite",
+      type: "Movie",
+      episodes: [],
+      releaseYear,
+    };
+    expect(releaseYear).toBeNull();
+    expect(parseKisskhReleaseYear("2021-08-22")).toBe(2021);
+    expect(pickKisskhDrama([movie], "movie", { year: "2019" })).toBe(movie);
+    expect(
+      pickKisskhDrama([movie, { ...movie, id: 2 }], "movie", { year: "2019" }),
+    ).toBeNull();
   });
 
   it("prefers a movie listing for movies and a series listing for tv", () => {
@@ -41,20 +69,77 @@ describe("kisskh matching", () => {
   });
 
   it("selects episode 1 for movies and the requested episode for tv", () => {
-    const episodes = [
-      { id: 20, number: 2 },
-      { id: 192888, number: 1 },
-    ];
+    const singleMovieEpisode = [{ id: 192888, number: 1 }];
 
-    expect(pickKisskhEpisode(episodes, { mediaType: "movie" })?.id).toBe(
-      192888,
-    );
     expect(
-      pickKisskhEpisode(episodes, { mediaType: "tv", episodeNumber: 2 })?.id,
+      pickKisskhEpisode(singleMovieEpisode, { mediaType: "movie" })?.id,
+    ).toBe(192888);
+    expect(
+      pickKisskhEpisode(
+        [
+          { id: 20, number: 2 },
+          { id: 192888, number: 1 },
+        ],
+        { mediaType: "movie" },
+      ),
+    ).toBeNull();
+    expect(
+      pickKisskhEpisode(
+        [
+          { id: 20, number: 2 },
+          { id: 192888, number: 1 },
+        ],
+        { mediaType: "tv", episodeNumber: 2 },
+      )?.id,
     ).toBe(20);
     expect(
-      pickKisskhEpisode(episodes, { mediaType: "tv", episodeNumber: 3 }),
+      pickKisskhEpisode(singleMovieEpisode, {
+        mediaType: "tv",
+        episodeNumber: 3,
+      }),
     ).toBeNull();
+  });
+
+  it("rejects a TVSeries match for a movie request (Animals regression)", () => {
+    const animalsSeries = [
+      {
+        id: 5658,
+        title: "Animals",
+        type: "TVSeries",
+        releaseYear: 2022,
+        episodes: [
+          { id: 100109, number: 1 },
+          { id: 100108, number: 2 },
+        ],
+      },
+    ];
+
+    // Type mismatch alone must fail, even without a year hint.
+    expect(pickKisskhDrama(animalsSeries, "movie")).toBeNull();
+    // And with the TMDB year (2026) it must still fail.
+    expect(
+      pickKisskhDrama(animalsSeries, "movie", { year: "2026" }),
+    ).toBeNull();
+    // Multi-episode entries must never satisfy a movie request.
+    expect(
+      pickKisskhEpisode(animalsSeries[0]!.episodes, { mediaType: "movie" }),
+    ).toBeNull();
+  });
+
+  it("rejects a same-title movie whose year is far off", () => {
+    const dramas = [
+      {
+        id: 5658,
+        title: "Animals",
+        type: "Movie",
+        releaseYear: 2022,
+        episodes: [{ id: 1, number: 1 }],
+      },
+    ];
+
+    expect(pickKisskhDrama(dramas, "movie", { year: "2026" })).toBeNull();
+    expect(pickKisskhDrama(dramas, "movie", { year: "2022" })?.id).toBe(5658);
+    expect(pickKisskhDrama(dramas, "movie")?.id).toBe(5658);
   });
 });
 

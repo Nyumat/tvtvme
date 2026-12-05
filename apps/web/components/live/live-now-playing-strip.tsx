@@ -41,12 +41,14 @@ export function LiveNowPlayingStrip({
     channel.kind === "event" ? formatEventTime(channel.startsAt) : null;
   const subtitle =
     channel.unavailableReason ??
-    [channel.categoryName, eventTime].filter(Boolean).join(" · ");
+    [channel.provider, channel.categoryName, channel.country, eventTime]
+      .filter(Boolean)
+      .join(" · ");
 
   return (
     <div
       className={cn(
-        "flex items-center gap-3 border-b border-white/10 bg-black/30 px-4 py-3 md:px-5",
+        "flex items-center gap-3 border-b border-border bg-muted/30 px-4 py-3 md:px-5",
         className,
       )}
     >
@@ -99,7 +101,7 @@ function LiveStripShareButton() {
       type="button"
       variant="ghost"
       size="icon"
-      className="size-8 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+      className="size-8 shrink-0 rounded-[2px] text-muted-foreground shadow-none backdrop-blur-none hover:text-foreground"
       aria-label={copied ? "Link copied" : "Share channel"}
       onClick={handleShare}
     >
@@ -117,7 +119,7 @@ function ChannelLogo({ channel }: { channel: LiveChannel }) {
 
   if (!channel.logoUrl || failed) {
     return (
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-muted-foreground">
+      <div className="flex size-10 shrink-0 items-center justify-center rounded-[2px] border border-border bg-background text-muted-foreground">
         {channel.kind === "event" ? (
           <Radio className="size-4" strokeWidth={1.8} />
         ) : (
@@ -128,7 +130,7 @@ function ChannelLogo({ channel }: { channel: LiveChannel }) {
   }
 
   return (
-    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] p-1">
+    <div className="flex size-10 shrink-0 items-center justify-center rounded-[2px] border border-border bg-background p-1">
       <img
         src={channel.logoUrl}
         alt=""

@@ -6,7 +6,7 @@ import {
   type ProgressiveDirectStreamCallbacks,
 } from "@/lib/direct/progressive-streams";
 import type { ProgressiveDirectStreamRequest } from "@/lib/direct/progressive-streams-request";
-import type { DirectStream, DirectStreamsResponse } from "@nyumatflix/playback";
+import type { DirectStream, DirectStreamsResponse } from "@tvtvme/playback";
 import {
   pickBestDirectMovieStream,
   rankDirectMovieStreams,
@@ -19,9 +19,20 @@ type CacheEntry = {
   message?: string;
   listeners: Set<DiscoveryListener>;
   closeUpstream?: () => void;
+  cancelWarm?: () => void;
+  releaseTimer?: ReturnType<typeof setTimeout>;
 };
 
 const cache = new Map<string, CacheEntry>();
+const HANDOFF_TTL_MS = 20_000;
+const MAX_IDLE_ENTRIES = 4;
+
+function dispose(mediaKey: string, entry: CacheEntry): void {
+  clearTimeout(entry.releaseTimer);
+  entry.closeUpstream?.();
+  entry.cancelWarm?.();
+  if (cache.get(mediaKey) === entry) cache.delete(mediaKey);
+}
 
 export function buildDirectMediaKey(
   request: ProgressiveDirectStreamRequest,
@@ -48,14 +59,14 @@ export function isDirectStreamDiscoveryActive(mediaKey: string): boolean {
   return Boolean(entry?.closeUpstream);
 }
 
-function prefetchBestStream(streams: DirectStream[]): void {
+function prefetchBestStream(streams: DirectStream[]): (() => void) | undefined {
   const ranked = rankDirectMovieStreams(streams);
   const best = pickBestDirectMovieStream(ranked);
   if (!best) {
     return;
   }
   prefetchDirectPlaybackPlayer();
-  prefetchDirectPlayback(best);
+  return prefetchDirectPlayback(best);
 }
 
 function notify(
@@ -67,17 +78,31 @@ function notify(
   }
 }
 
-function release(mediaKey: string, listener: DiscoveryListener): void {
-  const entry = cache.get(mediaKey);
-  if (!entry) {
-    return;
-  }
+function release(
+  mediaKey: string,
+  entry: CacheEntry,
+  listener: DiscoveryListener,
+): void {
   entry.listeners.delete(listener);
-  if (entry.listeners.size > 0) {
+  if (
+    entry.listeners.size > 0 ||
+    cache.get(mediaKey) !== entry ||
+    entry.releaseTimer
+  )
     return;
+  // Keep discovery and its warm media alive across the prefetch -> Play handoff.
+  // Idle entries have a short lifetime because stream URLs can expire.
+  entry.releaseTimer = setTimeout(
+    () => dispose(mediaKey, entry),
+    HANDOFF_TTL_MS,
+  );
+  const idle = [...cache].filter(([, value]) => value.listeners.size === 0);
+  for (const [key, value] of idle.slice(
+    0,
+    Math.max(0, idle.length - MAX_IDLE_ENTRIES),
+  )) {
+    dispose(key, value);
   }
-  entry.closeUpstream?.();
-  cache.delete(mediaKey);
 }
 
 export function subscribeDirectStreamDiscovery(
@@ -87,8 +112,7 @@ export function subscribeDirectStreamDiscovery(
   const mediaKey = buildDirectMediaKey(request);
   if (request.fresh) {
     const existing = cache.get(mediaKey);
-    existing?.closeUpstream?.();
-    cache.delete(mediaKey);
+    if (existing) dispose(mediaKey, existing);
   }
 
   let entry = cache.get(mediaKey);
@@ -101,13 +125,15 @@ export function subscribeDirectStreamDiscovery(
     const current = entry;
     current.closeUpstream = subscribeProgressiveDirectStreams(request, {
       onStatus: (event) => {
+        if (cache.get(mediaKey) !== current) return;
         notify(current, (listener) => listener.onStatus?.(event));
       },
       onStreams: (event) => {
+        if (cache.get(mediaKey) !== current) return;
         current.ranked = rankDirectMovieStreams(
           mergeDirectStreams(current.ranked, event.streams),
         );
-        prefetchBestStream(current.ranked);
+        current.cancelWarm = prefetchBestStream(current.ranked);
         notify(current, (listener) =>
           listener.onStreams?.({
             ...event,
@@ -116,32 +142,36 @@ export function subscribeDirectStreamDiscovery(
         );
       },
       onDone: (payload) => {
+        if (cache.get(mediaKey) !== current) return;
         current.ranked = rankDirectMovieStreams(
           mergeDirectStreams(current.ranked, payload.streams),
         );
         current.message = payload.message;
         current.closeUpstream = undefined;
-        prefetchBestStream(current.ranked);
+        current.cancelWarm = prefetchBestStream(current.ranked);
         const donePayload: DirectStreamsResponse = {
           streams: current.ranked,
           ...(current.message ? { message: current.message } : {}),
         };
         notify(current, (listener) => listener.onDone(donePayload));
         if (current.ranked.length === 0) {
-          cache.delete(mediaKey);
+          if (cache.get(mediaKey) === current) dispose(mediaKey, current);
         }
       },
       onError: (message) => {
+        if (cache.get(mediaKey) !== current) return;
         current.closeUpstream = undefined;
         notify(current, (listener) => listener.onError(message));
         if (current.ranked.length === 0) {
-          cache.delete(mediaKey);
+          if (cache.get(mediaKey) === current) dispose(mediaKey, current);
         }
       },
     });
-    return () => release(mediaKey, callbacks);
+    return () => release(mediaKey, current, callbacks);
   }
 
+  clearTimeout(entry.releaseTimer);
+  entry.releaseTimer = undefined;
   entry.listeners.add(callbacks);
   if (entry.ranked.length > 0) {
     callbacks.onStreams?.({
@@ -156,7 +186,7 @@ export function subscribeDirectStreamDiscovery(
     }
   }
 
-  return () => release(mediaKey, callbacks);
+  return () => release(mediaKey, entry, callbacks);
 }
 
 export function prefetchDirectStreamDiscovery(

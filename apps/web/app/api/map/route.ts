@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const response = await getCachedTmdbResponse({
-      cacheKey: `map:${showId}:${seasonNumber ?? "all"}:${sourceAnilistId ?? "none"}:${debug}`,
+      cacheKey: `map:v2:${showId}:${seasonNumber ?? "all"}:${sourceAnilistId ?? "none"}:${debug}`,
       tags: [`map:${showId}`],
       revalidateSeconds: 3600,
       load: () =>

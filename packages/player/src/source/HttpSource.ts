@@ -390,7 +390,9 @@ export class HttpSource implements SourceAdapter {
           lastError = new Error(`HTTP ${response.status}`);
         } else {
           // Read the download filename off the HEAD response.
-          this.setFilenameFromDisposition(response.headers.get("Content-Disposition"));
+          this.setFilenameFromDisposition(
+            response.headers.get("Content-Disposition"),
+          );
 
           const contentLength = response.headers.get("Content-Length");
           if (contentLength) return parseInt(contentLength, 10);
@@ -501,10 +503,14 @@ export class HttpSource implements SourceAdapter {
     // greedy was stopping at the first space — capturing only "The"
     // from "The Super Mario ...mkv". Capture up to `;` or end-of-string
     // and trim, so both compliant and lazy servers work.
-    let filenameMatch = disposition.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;]+)/i);
+    let filenameMatch = disposition.match(
+      /filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;]+)/i,
+    );
     if (filenameMatch) {
       try {
-        this._contentDispositionFilename = decodeURIComponent(filenameMatch[1].trim());
+        this._contentDispositionFilename = decodeURIComponent(
+          filenameMatch[1].trim(),
+        );
       } catch {
         this._contentDispositionFilename = filenameMatch[1].trim();
       }
@@ -526,7 +532,10 @@ export class HttpSource implements SourceAdapter {
       }
     }
     if (this._contentDispositionFilename) {
-      Logger.debug(TAG, `Content-Disposition filename: ${this._contentDispositionFilename}`);
+      Logger.debug(
+        TAG,
+        `Content-Disposition filename: ${this._contentDispositionFilename}`,
+      );
     }
   }
 
@@ -542,9 +551,10 @@ export class HttpSource implements SourceAdapter {
    *              that sign the range (e.g. HMAC over `offset/length`) need
    *              this; pass-through callers can ignore it.
    */
-  protected async buildRequestHeaders(
-    range?: { offset: number; length: number },
-  ): Promise<Record<string, string>> {
+  protected async buildRequestHeaders(range?: {
+    offset: number;
+    length: number;
+  }): Promise<Record<string, string>> {
     if (range) {
       return {
         ...this.headers,
@@ -567,12 +577,12 @@ export class HttpSource implements SourceAdapter {
       const maxBufferBytes = this.maxBufferSizeMB * 1024 * 1024;
       const canCacheEntireFile = this.size <= maxBufferBytes;
       const calculatedBufferSize = canCacheEntireFile
-        ? this.size  // Cache entire file in memory
+        ? this.size // Cache entire file in memory
         : Math.floor(this.size * BUFFER_PERCENTAGE);
       this.resizeBuffer(calculatedBufferSize);
       Logger.info(
         TAG,
-        `Buffer: ${(this.bufferSize / 1024 / 1024).toFixed(1)}MB ${canCacheEntireFile ? '(full file cache)' : `(${(BUFFER_PERCENTAGE * 100)}% sliding window)`} for ${(this.size / 1024 / 1024).toFixed(1)}MB file`,
+        `Buffer: ${(this.bufferSize / 1024 / 1024).toFixed(1)}MB ${canCacheEntireFile ? "(full file cache)" : `(${BUFFER_PERCENTAGE * 100}% sliding window)`} for ${(this.size / 1024 / 1024).toFixed(1)}MB file`,
       );
 
       return this.size;
@@ -586,7 +596,7 @@ export class HttpSource implements SourceAdapter {
 
       if (isCorsError) {
         throw new Error(
-          "Failed to fetch video resource. Check your connection or CORS settings."
+          "Failed to fetch video resource. Check your connection or CORS settings.",
         );
       }
 
@@ -695,9 +705,10 @@ export class HttpSource implements SourceAdapter {
   peekRange(offset: number, length: number): Uint8Array | null {
     if (length <= 0) return null;
     // Seqlock snapshot: capture version, bounds; re-check after copy.
-    const v1 = this.useSharedBuffer && this.headerView
-      ? Atomics.load(this.headerView, HEADER.VERSION)
-      : 0;
+    const v1 =
+      this.useSharedBuffer && this.headerView
+        ? Atomics.load(this.headerView, HEADER.VERSION)
+        : 0;
     const start = this.atomicGetBufferStart();
     const writePos = this.atomicGetWritePos();
     if (offset < start || offset + length > start + writePos) return null;
@@ -722,7 +733,10 @@ export class HttpSource implements SourceAdapter {
   private async startStream(fromOffset: number): Promise<void> {
     // If the entire file is already cached, no need to start a new stream.
     if (this.fullyBuffered) {
-      Logger.debug(TAG, `startStream(${fromOffset}): skipped — file fully cached`);
+      Logger.debug(
+        TAG,
+        `startStream(${fromOffset}): skipped — file fully cached`,
+      );
       return;
     }
 
@@ -807,20 +821,24 @@ export class HttpSource implements SourceAdapter {
         // so we don't leave a gap at the end that forces a second fetch.
         const fileCanFit = this.size > 0 && this.bufferSize >= this.size;
         const maxDownload = fileCanFit
-          ? this.size  // Full file — no limit needed
+          ? this.size // Full file — no limit needed
           : Math.floor(Math.min(MAX_STREAM_BUFFER_SIZE, this.bufferSize * 0.9));
-        const rangeEnd = this.size > 0
-          ? Math.min(resumeOffset + maxDownload - 1, this.size - 1)
-          : resumeOffset + maxDownload - 1;
+        const rangeEnd =
+          this.size > 0
+            ? Math.min(resumeOffset + maxDownload - 1, this.size - 1)
+            : resumeOffset + maxDownload - 1;
 
         // Fetch with bounded range
-        Logger.debug(TAG, `Fetching range: ${resumeOffset}-${rangeEnd} (max ${(maxDownload / 1024 / 1024).toFixed(1)}MB)`);
+        Logger.debug(
+          TAG,
+          `Fetching range: ${resumeOffset}-${rangeEnd} (max ${(maxDownload / 1024 / 1024).toFixed(1)}MB)`,
+        );
         const response = await fetch(this.url, {
           headers: await this.buildRequestHeaders({
             offset: resumeOffset,
             length: rangeEnd - resumeOffset + 1,
           }),
-          cache: 'no-store', // Prevent cached 200 responses
+          cache: "no-store", // Prevent cached 200 responses
           signal: this.abortController!.signal,
         });
 
@@ -833,13 +851,15 @@ export class HttpSource implements SourceAdapter {
           // concluding the server truly lacks Range support.
           rangeRetryCount++;
           if (rangeRetryCount <= MAX_RANGE_RETRIES) {
-            try { response.body?.cancel(); } catch {}
+            try {
+              response.body?.cancel();
+            } catch {}
             Logger.warn(
               TAG,
               `Server returned 200 instead of 206 (attempt ${rangeRetryCount}/${MAX_RANGE_RETRIES}). ` +
-              `CDN may be caching — retrying in ${RANGE_RETRY_DELAY}ms...`
+                `CDN may be caching — retrying in ${RANGE_RETRY_DELAY}ms...`,
             );
-            await new Promise(r => setTimeout(r, RANGE_RETRY_DELAY));
+            await new Promise((r) => setTimeout(r, RANGE_RETRY_DELAY));
             continue; // Retry the fetch loop
           }
 
@@ -848,14 +868,24 @@ export class HttpSource implements SourceAdapter {
           // (full-cache if it fits the cap, else bounded linear mode). A
           // non-zero offset means a seek, which can't be served without Range.
           if (startOffset === 0) {
-            Logger.warn(TAG, `No Range support after ${MAX_RANGE_RETRIES} retries — falling back to sequential playback.`);
+            Logger.warn(
+              TAG,
+              `No Range support after ${MAX_RANGE_RETRIES} retries — falling back to sequential playback.`,
+            );
             await this.consumeNonRangeStream(response);
             return; // consumeNonRangeStream drives the buffer to EOF + clears streaming
           }
 
-          try { response.body?.cancel(); } catch {}
-          const rangeError = new Error("Server does not support range requests.");
-          Logger.error(TAG, `Server returned 200 for offset ${startOffset}; range requests not supported.`);
+          try {
+            response.body?.cancel();
+          } catch {}
+          const rangeError = new Error(
+            "Server does not support range requests.",
+          );
+          Logger.error(
+            TAG,
+            `Server returned 200 for offset ${startOffset}; range requests not supported.`,
+          );
           this.abortController?.abort();
           this.atomicSetStreaming(false);
           this.streamError = rangeError;
@@ -916,7 +946,8 @@ export class HttpSource implements SourceAdapter {
             const now = Date.now();
             const speedElapsed = (now - this.lastSpeedTime) / 1000;
             if (speedElapsed >= 0.5) {
-              const bytesSinceLast = this.totalBytesDownloaded - this.lastSpeedBytes;
+              const bytesSinceLast =
+                this.totalBytesDownloaded - this.lastSpeedBytes;
               this.currentSpeed = bytesSinceLast / speedElapsed;
               this.lastSpeedBytes = this.totalBytesDownloaded;
               this.lastSpeedTime = now;
@@ -934,7 +965,7 @@ export class HttpSource implements SourceAdapter {
               lastLogBytes = downloadedBytes;
             }
 
-            let currentWritePos = this.atomicGetWritePos();
+            const currentWritePos = this.atomicGetWritePos();
             if (currentWritePos + value.length <= buffer.length) {
               // Write data to buffer
               let locked = false;
@@ -957,27 +988,31 @@ export class HttpSource implements SourceAdapter {
                   this.maxBufferedEnd = currentEnd;
                 }
 
-
                 // When the entire file fits in the buffer, skip all limit/compaction
                 // checks — just stream straight to EOF. Buffer has room for everything.
-                const fileCanFitInBuffer = this.size > 0 && this.bufferSize >= this.size;
+                const fileCanFitInBuffer =
+                  this.size > 0 && this.bufferSize >= this.size;
 
                 // Check if buffer is getting full or download limit reached
                 const totalDownloaded = currentEnd - streamBaseOffset;
-                const maxDownload = Math.floor(Math.min(
-                  MAX_STREAM_BUFFER_SIZE,
-                  this.bufferSize * 0.9
-                ));
-                const limitReached = !fileCanFitInBuffer && totalDownloaded >= maxDownload;
-                const bufferAlmostFull = !fileCanFitInBuffer && newWritePos >= buffer.length * 0.9;
+                const maxDownload = Math.floor(
+                  Math.min(MAX_STREAM_BUFFER_SIZE, this.bufferSize * 0.9),
+                );
+                const limitReached =
+                  !fileCanFitInBuffer && totalDownloaded >= maxDownload;
+                const bufferAlmostFull =
+                  !fileCanFitInBuffer && newWritePos >= buffer.length * 0.9;
 
                 if (limitReached || bufferAlmostFull) {
                   // Try buffer compaction for continuous forward streaming
                   const bufStart = this.atomicGetBufferStart();
                   const consumed = this.position - bufStart;
 
-                  if (consumed > this.bufferSize * 0.25 &&
-                      this.size > 0 && currentEnd < this.size) {
+                  if (
+                    consumed > this.bufferSize * 0.25 &&
+                    this.size > 0 &&
+                    currentEnd < this.size
+                  ) {
                     const shift = Math.floor(consumed);
                     if (shift > 0 && newWritePos > shift) {
                       buffer.copyWithin(0, shift, newWritePos);
@@ -985,14 +1020,20 @@ export class HttpSource implements SourceAdapter {
                       this.atomicSetWritePos(newWritePos - shift);
                       streamBaseOffset = bufStart + shift;
                       this.unlock();
-                      Logger.debug(TAG, `Buffer compacted: reclaimed ${(shift / 1024 / 1024).toFixed(1)}MB`);
+                      Logger.debug(
+                        TAG,
+                        `Buffer compacted: reclaimed ${(shift / 1024 / 1024).toFixed(1)}MB`,
+                      );
                       break; // Continue with new fetch in outer loop
                     }
                   }
 
                   // Can't compact - stop stream
                   this.unlock();
-                  Logger.debug(TAG, `Downloaded ${(totalDownloaded / 1024 / 1024).toFixed(1)}MB (${limitReached ? 'limit reached' : 'buffer full'}), stopping stream`);
+                  Logger.debug(
+                    TAG,
+                    `Downloaded ${(totalDownloaded / 1024 / 1024).toFixed(1)}MB (${limitReached ? "limit reached" : "buffer full"}), stopping stream`,
+                  );
                   this.atomicSetStreaming(false);
                   break;
                 }
@@ -1006,9 +1047,15 @@ export class HttpSource implements SourceAdapter {
                   const bufStart = this.atomicGetBufferStart();
                   if (bufStart === 0 && this.bufferSize >= this.size) {
                     this.fullyBuffered = true;
-                    Logger.info(TAG, `Entire file cached in memory (${(this.size / 1024 / 1024).toFixed(1)}MB)`);
+                    Logger.info(
+                      TAG,
+                      `Entire file cached in memory (${(this.size / 1024 / 1024).toFixed(1)}MB)`,
+                    );
                   }
-                  Logger.debug(TAG, `Reached EOF (bufferStart=${bufStart}, bufferEnd=${currentEnd}), stopping stream`);
+                  Logger.debug(
+                    TAG,
+                    `Reached EOF (bufferStart=${bufStart}, bufferEnd=${currentEnd}), stopping stream`,
+                  );
                   this.atomicSetStreaming(false);
                   break;
                 }
@@ -1026,7 +1073,9 @@ export class HttpSource implements SourceAdapter {
         }
 
         // Clean up reader before potentially starting new fetch after compaction
-        try { await this.reader?.cancel(); } catch {}
+        try {
+          await this.reader?.cancel();
+        } catch {}
         this.reader = null;
       } catch (error) {
         if ((error as any).name === "AbortError") {
@@ -1041,7 +1090,10 @@ export class HttpSource implements SourceAdapter {
         const isFetchError =
           (error as any).name === "TypeError" &&
           errorMessage.includes("Failed to fetch");
-        const isOffline = typeof self !== "undefined" && self.navigator && !self.navigator.onLine;
+        const isOffline =
+          typeof self !== "undefined" &&
+          self.navigator &&
+          !self.navigator.onLine;
 
         if (isFetchError) {
           if (isOffline) {
@@ -1052,14 +1104,20 @@ export class HttpSource implements SourceAdapter {
             consecutiveOnlineFetchFailures++;
             if (consecutiveOnlineFetchFailures >= CORS_DETECTION_THRESHOLD) {
               const corsError = new Error(
-                "Failed to fetch video resource. Check your connection or CORS settings."
+                "Failed to fetch video resource. Check your connection or CORS settings.",
               );
-              Logger.error(TAG, `CORS error accessing ${this.url} (${consecutiveOnlineFetchFailures} consecutive failures while online)`);
+              Logger.error(
+                TAG,
+                `CORS error accessing ${this.url} (${consecutiveOnlineFetchFailures} consecutive failures while online)`,
+              );
               this.atomicSetStreaming(false);
               this.streamError = corsError;
               throw corsError;
             }
-            Logger.warn(TAG, `Fetch failed while online (${consecutiveOnlineFetchFailures}/${CORS_DETECTION_THRESHOLD}), may be transient network issue`);
+            Logger.warn(
+              TAG,
+              `Fetch failed while online (${consecutiveOnlineFetchFailures}/${CORS_DETECTION_THRESHOLD}), may be transient network issue`,
+            );
           }
         }
 
@@ -1069,7 +1127,10 @@ export class HttpSource implements SourceAdapter {
           (error as any).message.includes("does not support range requests");
 
         if (isRangeError) {
-          Logger.error(TAG, `Range requests not supported, cannot stream this URL`);
+          Logger.error(
+            TAG,
+            `Range requests not supported, cannot stream this URL`,
+          );
           this.atomicSetStreaming(false);
           // streamError already set above
           throw error;
@@ -1082,9 +1143,13 @@ export class HttpSource implements SourceAdapter {
         // surface the real reason to the user.
         const errMsgForFatal = (error as any)?.message || "";
         if (errMsgForFatal.includes("(Fatal)")) {
-          Logger.error(TAG, `Fatal HTTP error, not retrying: ${errMsgForFatal}`);
+          Logger.error(
+            TAG,
+            `Fatal HTTP error, not retrying: ${errMsgForFatal}`,
+          );
           this.atomicSetStreaming(false);
-          this.streamError = error instanceof Error ? error : new Error(errMsgForFatal);
+          this.streamError =
+            error instanceof Error ? error : new Error(errMsgForFatal);
           break;
         }
 
@@ -1110,7 +1175,8 @@ export class HttpSource implements SourceAdapter {
               if (resolved) return;
               resolved = true;
               clearTimeout(timeout);
-              if (typeof self !== "undefined") self.removeEventListener("online", onOnline);
+              if (typeof self !== "undefined")
+                self.removeEventListener("online", onOnline);
               abortSignal?.removeEventListener("abort", onAbort);
               resolve();
             };
@@ -1123,7 +1189,8 @@ export class HttpSource implements SourceAdapter {
               cleanup();
             };
             const onAbort = () => cleanup(); // Stream stopped, exit immediately
-            if (typeof self !== "undefined") self.addEventListener("online", onOnline);
+            if (typeof self !== "undefined")
+              self.addEventListener("online", onOnline);
             abortSignal?.addEventListener("abort", onAbort);
           });
           // If stream was stopped (e.g. by a seek), bail out immediately
@@ -1140,9 +1207,14 @@ export class HttpSource implements SourceAdapter {
           // it instead of spinning forever on the buffering UI. Without
           // this, atomicIsStreaming() flips false silently and consumers
           // can't tell "EOF" apart from "server died mid-stream."
-          this.streamError = (error instanceof Error)
-            ? error
-            : new Error(typeof error === "string" ? error : "Stream failed after maximum retries");
+          this.streamError =
+            error instanceof Error
+              ? error
+              : new Error(
+                  typeof error === "string"
+                    ? error
+                    : "Stream failed after maximum retries",
+                );
           break;
         }
         // Backoff — listen for online event or abort signal to exit early
@@ -1154,13 +1226,17 @@ export class HttpSource implements SourceAdapter {
             if (resolved) return;
             resolved = true;
             clearTimeout(timer);
-            if (typeof self !== "undefined") self.removeEventListener("online", onOnline);
+            if (typeof self !== "undefined")
+              self.removeEventListener("online", onOnline);
             backoffAbortSignal?.removeEventListener("abort", onAbort);
             resolve();
           };
           const timer = setTimeout(cleanup, delay);
           const onOnline = () => {
-            Logger.info(TAG, "Online event during backoff — retrying immediately");
+            Logger.info(
+              TAG,
+              "Online event during backoff — retrying immediately",
+            );
             retryCount = 0;
             consecutiveOnlineFetchFailures = 0;
             cleanup();
@@ -1203,9 +1279,10 @@ export class HttpSource implements SourceAdapter {
     // then read a different version and bail as "superseded". Preserve VERSION
     // across the realloc so that waiter keeps going.
     if (this.size > 0) {
-      const ver = this.useSharedBuffer && this.headerView
-        ? Atomics.load(this.headerView, HEADER.VERSION)
-        : 0;
+      const ver =
+        this.useSharedBuffer && this.headerView
+          ? Atomics.load(this.headerView, HEADER.VERSION)
+          : 0;
       this.resizeBuffer(this.size);
       if (this.useSharedBuffer && this.headerView) {
         Atomics.store(this.headerView, HEADER.VERSION, ver);
@@ -1219,11 +1296,16 @@ export class HttpSource implements SourceAdapter {
       Logger.warn(
         TAG,
         `Linear (non-seekable) playback: ${this.size > 0 ? (this.size / 1048576).toFixed(0) + "MB" : "unknown size"} ` +
-        `exceeds the ${this.maxBufferSizeMB}MB cache cap or size is unknown.`,
+          `exceeds the ${this.maxBufferSizeMB}MB cache cap or size is unknown.`,
       );
-      try { this.onLinearMode?.(); } catch {}
+      try {
+        this.onLinearMode?.();
+      } catch {}
     } else {
-      Logger.info(TAG, `Caching entire ${(this.size / 1048576).toFixed(1)}MB file in memory (no Range support).`);
+      Logger.info(
+        TAG,
+        `Caching entire ${(this.size / 1048576).toFixed(1)}MB file in memory (no Range support).`,
+      );
     }
 
     // The body represents [0, size). Reset the window to the start. NOTE: do
@@ -1260,16 +1342,26 @@ export class HttpSource implements SourceAdapter {
         Logger.error(TAG, "Non-range stream failed", err);
       }
     } finally {
-      try { await reader.cancel(); } catch {}
+      try {
+        await reader.cancel();
+      } catch {}
       this.reader = null;
     }
 
     // EOF housekeeping.
     const end = this.atomicGetBufferStart() + this.atomicGetWritePos();
     if (this.size <= 0) this.size = end; // size was unknown — we know it now
-    if (fullFit && this.atomicGetBufferStart() === 0 && this.size > 0 && end >= this.size) {
+    if (
+      fullFit &&
+      this.atomicGetBufferStart() === 0 &&
+      this.size > 0 &&
+      end >= this.size
+    ) {
       this.fullyBuffered = true;
-      Logger.info(TAG, `Entire file cached (${(this.size / 1048576).toFixed(1)}MB) — full random access.`);
+      Logger.info(
+        TAG,
+        `Entire file cached (${(this.size / 1048576).toFixed(1)}MB) — full random access.`,
+      );
     }
     this.atomicSetStreaming(false);
   }
@@ -1310,10 +1402,16 @@ export class HttpSource implements SourceAdapter {
 
       let locked = false;
       for (let i = 0; i < 50; i++) {
-        if (this.tryLock()) { locked = true; break; }
+        if (this.tryLock()) {
+          locked = true;
+          break;
+        }
         await new Promise((r) => setTimeout(r, 1));
       }
-      if (!locked) { await new Promise((r) => setTimeout(r, 5)); continue; }
+      if (!locked) {
+        await new Promise((r) => setTimeout(r, 5));
+        continue;
+      }
 
       buffer.set(value.subarray(written, written + chunk), writePos);
       const newWritePos = writePos + chunk;
@@ -1355,7 +1453,10 @@ export class HttpSource implements SourceAdapter {
 
     let locked = false;
     for (let i = 0; i < 50; i++) {
-      if (this.tryLock()) { locked = true; break; }
+      if (this.tryLock()) {
+        locked = true;
+        break;
+      }
       await new Promise((r) => setTimeout(r, 1));
     }
     if (!locked) return false;
@@ -1506,13 +1607,19 @@ export class HttpSource implements SourceAdapter {
 
     // Populate LRU on every small read served. Result is a fresh ArrayBuffer
     // (read paths all allocate new Uint8Arrays), safe to keep by-reference.
-    if (result.byteLength > 0 && result.byteLength <= METADATA_CACHE_MAX_CHUNK) {
+    if (
+      result.byteLength > 0 &&
+      result.byteLength <= METADATA_CACHE_MAX_CHUNK
+    ) {
       this.cacheMetadataRead(offset, new Uint8Array(result));
     }
     return result;
   }
 
-  private async _readInternal(offset: number, length: number): Promise<ArrayBuffer> {
+  private async _readInternal(
+    offset: number,
+    length: number,
+  ): Promise<ArrayBuffer> {
     Logger.debug(
       TAG,
       `Read: offset=${offset}, length=${length}, bufferStart=${this.atomicGetBufferStart()}, bufferEnd=${this.bufferEnd}, streaming=${this.atomicIsStreaming()}`,
@@ -1527,7 +1634,11 @@ export class HttpSource implements SourceAdapter {
     // Fast path: entire file is cached in memory — serve directly, no network needed.
     // Use relaxed check: offset must be in buffer, length can extend past EOF
     // (FFmpeg commonly over-reads; readFromBuffer clamps to available data).
-    if (this.fullyBuffered && offset >= this.atomicGetBufferStart() && offset < this.bufferEnd) {
+    if (
+      this.fullyBuffered &&
+      offset >= this.atomicGetBufferStart() &&
+      offset < this.bufferEnd
+    ) {
       this.consecutiveForceRestarts = 0;
       Logger.debug(TAG, `Read: served from full-file cache`);
       return this.readFromBuffer(offset, length);
@@ -1574,14 +1685,18 @@ export class HttpSource implements SourceAdapter {
       // is past (windowStart + bufferSize) can never sit in the window — that's
       // a far forward seek / moov-at-end on an over-cap file, or a single read
       // bigger than the buffer. Bail rather than wait forever.
-      if (this.linearMode && offset + length > this.atomicGetBufferStart() + this.bufferSize) {
+      if (
+        this.linearMode &&
+        offset + length > this.atomicGetBufferStart() + this.bufferSize
+      ) {
         throw new Error("Server does not support range requests.");
       }
       if (this.atomicIsStreaming()) {
         const ok = await this.waitForData(offset, length);
         if (ok) return this.readFromBuffer(offset, length);
       }
-      if (this.isInBuffer(offset, length)) return this.readFromBuffer(offset, length);
+      if (this.isInBuffer(offset, length))
+        return this.readFromBuffer(offset, length);
       if (this.streamError) throw this.streamError;
       throw new Error("Server does not support range requests.");
     }
@@ -1605,7 +1720,10 @@ export class HttpSource implements SourceAdapter {
       offset < streamStart + this.bufferSize &&
       gap <= GAP_RESTART_THRESHOLD;
 
-    Logger.debug(TAG, `Read: isCoveredByStream=${isCoveredByStream}, gap=${(gap / 1024).toFixed(0)}KB`);
+    Logger.debug(
+      TAG,
+      `Read: isCoveredByStream=${isCoveredByStream}, gap=${(gap / 1024).toFixed(0)}KB`,
+    );
 
     if (isCoveredByStream) {
       Logger.debug(TAG, `Read: waiting for data from active stream...`);
@@ -1646,7 +1764,10 @@ export class HttpSource implements SourceAdapter {
         }
 
         // Exponential backoff before restarting: 100ms, 200ms, 400ms
-        const backoffDelay = Math.min(100 * Math.pow(2, this.consecutiveForceRestarts), 500);
+        const backoffDelay = Math.min(
+          100 * Math.pow(2, this.consecutiveForceRestarts),
+          500,
+        );
         Logger.warn(
           TAG,
           `Read timeout for ${offset} but stream is active. Force restarting after ${backoffDelay}ms (attempt ${this.consecutiveForceRestarts + 1}/${this.MAX_FORCE_RESTARTS}).`,
@@ -1677,7 +1798,10 @@ export class HttpSource implements SourceAdapter {
       length <= ONEOFF_RANGE_MAX_BYTES &&
       this.consecutiveOneOffFetches < this.MAX_ONEOFF_BEFORE_RESTART
     ) {
-      Logger.info(TAG, `Read: one-off range fetch for offset=${offset}, length=${length} (outside stream window, main stream continues)`);
+      Logger.info(
+        TAG,
+        `Read: one-off range fetch for offset=${offset}, length=${length} (outside stream window, main stream continues)`,
+      );
       try {
         const rangeEnd =
           this.size > 0
@@ -1729,7 +1853,11 @@ export class HttpSource implements SourceAdapter {
           return result.buffer;
         }
       } catch (e) {
-        Logger.warn(TAG, `One-off range fetch failed, falling back to stream restart`, e);
+        Logger.warn(
+          TAG,
+          `One-off range fetch failed, falling back to stream restart`,
+          e,
+        );
       }
     }
 
@@ -1864,13 +1992,21 @@ export class HttpSource implements SourceAdapter {
   /**
    * Get network stats for nerd stats overlay
    */
-  getNetworkStats(): { totalBytes: number; currentSpeed: number; elapsed: number } {
-    const timeSinceLastRead = this.lastSpeedTime > 0 ? (Date.now() - this.lastSpeedTime) / 1000 : 0;
+  getNetworkStats(): {
+    totalBytes: number;
+    currentSpeed: number;
+    elapsed: number;
+  } {
+    const timeSinceLastRead =
+      this.lastSpeedTime > 0 ? (Date.now() - this.lastSpeedTime) / 1000 : 0;
     const speed = timeSinceLastRead > 1 ? 0 : this.currentSpeed;
     return {
       totalBytes: this.totalBytesDownloaded,
       currentSpeed: speed,
-      elapsed: this.streamStartTime > 0 ? (Date.now() - this.streamStartTime) / 1000 : 0,
+      elapsed:
+        this.streamStartTime > 0
+          ? (Date.now() - this.streamStartTime) / 1000
+          : 0,
     };
   }
 }

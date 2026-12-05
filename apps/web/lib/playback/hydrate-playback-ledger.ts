@@ -6,10 +6,19 @@ import {
   parseProgressStorageKey,
   type ListedPlaybackProgress,
 } from "@/lib/playback/progress-storage";
-import { setSignedInLedger } from "@/lib/playback/progress-ledger-facade";
+import {
+  beginSignedInLedgerHydration,
+  isCurrentSignedInLedgerHydration,
+  setSignedInLedger,
+} from "@/lib/playback/progress-ledger-facade";
+import {
+  readStorageItem,
+  removeStorageItem,
+  writeStorageItem,
+} from "@/lib/storage/legacy-key";
 
 const migrationKeyForUser = (userId: string): string =>
-  `nyumatflix:playback-ledger-migrated:${userId}`;
+  `tvtvme:playback-ledger-migrated:${userId}`;
 
 const readLegacyLocalProgress = (): ListedPlaybackProgress[] => {
   if (typeof window === "undefined") {
@@ -17,7 +26,10 @@ const readLegacyLocalProgress = (): ListedPlaybackProgress[] => {
   }
 
   try {
-    const raw = window.localStorage.getItem(PLAYBACK_PROGRESS_STORAGE_KEY);
+    const raw = readStorageItem(
+      window.localStorage,
+      PLAYBACK_PROGRESS_STORAGE_KEY,
+    );
     if (!raw) {
       return [];
     }
@@ -62,16 +74,48 @@ const clearLegacyLocalProgress = (): void => {
     return;
   }
 
-  window.localStorage.removeItem(PLAYBACK_PROGRESS_STORAGE_KEY);
-  window.localStorage.removeItem(LAST_TV_EPISODE_STORAGE_KEY);
+  try {
+    removeStorageItem(window.localStorage, PLAYBACK_PROGRESS_STORAGE_KEY);
+    removeStorageItem(window.localStorage, LAST_TV_EPISODE_STORAGE_KEY);
+  } catch {
+    // Storage restrictions must not prevent the server ledger from hydrating.
+  }
+};
+
+const hasMigratedForUser = (userId: string): boolean => {
+  try {
+    return (
+      typeof window !== "undefined" &&
+      readStorageItem(window.localStorage, migrationKeyForUser(userId)) ===
+        "true"
+    );
+  } catch {
+    return false;
+  }
+};
+
+const entriesFromPayload = (payload: unknown): ListedPlaybackProgress[] => {
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    !("entries" in payload) ||
+    !Array.isArray(payload.entries)
+  )
+    return [];
+  // Each entry is validated at the ledger boundary before it can be read.
+  return payload.entries as ListedPlaybackProgress[];
 };
 
 const migrateLegacyLocalProgress = async (
   userId: string,
   legacy: ListedPlaybackProgress[],
+  isCurrent: () => boolean,
+  signal?: AbortSignal,
 ): Promise<boolean> => {
+  if (!isCurrent()) return false;
   const response = await fetch("/api/playback/progress", {
     method: "POST",
+    ...(signal ? { signal } : {}),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       entries: legacy.map((entry) => ({
@@ -86,12 +130,20 @@ const migrateLegacyLocalProgress = async (
     }),
   });
 
-  if (!response.ok) {
+  if (!response.ok || !isCurrent()) {
     return false;
   }
 
   if (typeof window !== "undefined") {
-    window.localStorage.setItem(migrationKeyForUser(userId), "true");
+    try {
+      writeStorageItem(
+        window.localStorage,
+        migrationKeyForUser(userId),
+        "true",
+      );
+    } catch {
+      // The server write still succeeded when local storage is unavailable.
+    }
     clearLegacyLocalProgress();
   }
 
@@ -100,44 +152,50 @@ const migrateLegacyLocalProgress = async (
 
 export const hydrateSignedInPlaybackLedger = async (
   userId: string,
+  signal?: AbortSignal,
 ): Promise<void> => {
-  if (!userId) {
+  if (!userId || signal?.aborted) {
     return;
   }
 
-  const response = await fetch("/api/playback/progress");
-  if (!response.ok) {
+  const generation = beginSignedInLedgerHydration(userId);
+  const isCurrent = () =>
+    !signal?.aborted && isCurrentSignedInLedgerHydration(generation);
+  const fetchOptions = signal ? { signal } : undefined;
+  const response = await fetch("/api/playback/progress", fetchOptions);
+  if (!response.ok || !isCurrent()) {
     return;
   }
 
-  const payload = (await response.json()) as {
-    entries?: ListedPlaybackProgress[];
-  };
-  const entries = payload.entries ?? [];
+  const payload: unknown = await response.json();
+  if (!isCurrent()) return;
+  const entries = entriesFromPayload(payload);
 
-  const migrationKey = migrationKeyForUser(userId);
-  const hasMigrated =
-    typeof window !== "undefined" &&
-    window.localStorage.getItem(migrationKey) === "true";
+  const hasMigrated = hasMigratedForUser(userId);
 
   if (entries.length === 0 && !hasMigrated) {
     const legacy = readLegacyLocalProgress();
     if (legacy.length > 0) {
-      const migrated = await migrateLegacyLocalProgress(userId, legacy);
+      const migrated = await migrateLegacyLocalProgress(
+        userId,
+        legacy,
+        isCurrent,
+        signal,
+      );
       if (!migrated) {
         return;
       }
 
-      const refreshed = await fetch("/api/playback/progress");
+      const refreshed = await fetch("/api/playback/progress", fetchOptions);
       if (refreshed.ok) {
-        const refreshedPayload = (await refreshed.json()) as {
-          entries?: ListedPlaybackProgress[];
-        };
-        setSignedInLedger(refreshedPayload.entries ?? []);
+        const refreshedPayload: unknown = await refreshed.json();
+        if (isCurrent()) {
+          setSignedInLedger(entriesFromPayload(refreshedPayload), generation);
+        }
         return;
       }
     }
   }
 
-  setSignedInLedger(entries);
+  if (isCurrent()) setSignedInLedger(entries, generation);
 };

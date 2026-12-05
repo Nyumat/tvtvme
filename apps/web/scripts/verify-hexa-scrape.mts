@@ -5,9 +5,8 @@ import { resolve } from "node:path";
 loadEnv({ path: resolve(process.cwd(), ".env") });
 loadEnv({ path: resolve(process.cwd(), ".env.local"), override: true });
 
-import { scrapeProvider } from "../lib/scrape/index.ts";
-
 const main = async () => {
+  const { scrapeProvider } = await import("../lib/scrape/index.ts");
   const started = Date.now();
   const result = await scrapeProvider("hexa", {
     mediaType: "movie",

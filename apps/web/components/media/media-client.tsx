@@ -24,6 +24,7 @@ import { EpisodeIndicator } from "@/components/watchlist/watchlist";
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import useMedia from "@/hooks/useMedia";
 import { sortWithProfilePathFirst } from "@/lib/media-poster-path";
+import { CastPersonLink } from "@/components/person/cast-person-link";
 import { resolveCastPersonHref } from "@/lib/cast-person-href";
 import { cn } from "@/lib/utils";
 import type { Genre, MediaItem, ProductionCountry } from "@/lib/domain/typings";
@@ -297,7 +298,6 @@ type CastCarouselProps = {
 };
 
 export function CastCarousel({ cast }: CastCarouselProps) {
-  const router = useRouter();
   if (!cast.length) return null;
   const castWithImagesFirst = sortWithProfilePathFirst(cast);
 
@@ -315,64 +315,51 @@ export function CastCarousel({ cast }: CastCarouselProps) {
           <CarouselContent>
             {castWithImagesFirst.slice(0, 20).map((person: Actor) => {
               const personHref = resolveCastPersonHref(person);
-              const handlePersonClick = () => {
-                if (!personHref) return;
-                router.push(personHref);
-              };
-              const handlePersonMouseEnter = () => {
-                if (!personHref) return;
-                router.prefetch(personHref);
-              };
+              const card = (
+                <>
+                  <div className="rounded-lg overflow-hidden mb-3 aspect-2/3 bg-muted">
+                    {person.profile_path ? (
+                      <Image
+                        src={tmdbImage.profile(person.profile_path, "w185")}
+                        alt={person.name}
+                        width={185}
+                        height={278}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-muted-foreground">
+                        <User size={48} />
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-center">
+                    <h3 className="text-foreground font-medium text-sm mb-1 line-clamp-2">
+                      {person.name}
+                    </h3>
+                    <p className="text-muted-foreground text-xs line-clamp-2">
+                      {person.character}
+                    </p>
+                  </div>
+                </>
+              );
 
               return (
                 <CarouselItem
                   key={person.id}
                   className="pl-3 basis-[32%] sm:basis-[23%] md:basis-[18%] lg:basis-[15%] xl:basis-[12.5%]"
                 >
-                  <div
-                    className={cn(
-                      "w-full shrink-0 transition-opacity",
-                      personHref && "cursor-pointer hover:opacity-80",
-                    )}
-                    onClick={handlePersonClick}
-                    onMouseEnter={handlePersonMouseEnter}
-                    onKeyDown={
-                      personHref
-                        ? (event) => {
-                            if (event.key === "Enter" || event.key === " ") {
-                              event.preventDefault();
-                              handlePersonClick();
-                            }
-                          }
-                        : undefined
-                    }
-                    role={personHref ? "link" : undefined}
-                    tabIndex={personHref ? 0 : undefined}
-                  >
-                    <div className="rounded-lg overflow-hidden mb-3 aspect-2/3 bg-muted">
-                      {person.profile_path ? (
-                        <Image
-                          src={tmdbImage.profile(person.profile_path, "w185")}
-                          alt={person.name}
-                          width={185}
-                          height={278}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-muted-foreground">
-                          <User size={48} />
-                        </div>
+                  {personHref ? (
+                    <CastPersonLink
+                      href={personHref}
+                      className={cn(
+                        "block w-full shrink-0 transition-opacity hover:opacity-80",
                       )}
-                    </div>
-                    <div className="text-center">
-                      <h3 className="text-foreground font-medium text-sm mb-1 line-clamp-2">
-                        {person.name}
-                      </h3>
-                      <p className="text-muted-foreground text-xs line-clamp-2">
-                        {person.character}
-                      </p>
-                    </div>
-                  </div>
+                    >
+                      {card}
+                    </CastPersonLink>
+                  ) : (
+                    <div className="w-full shrink-0">{card}</div>
+                  )}
                 </CarouselItem>
               );
             })}
@@ -431,6 +418,8 @@ export function VideoCarousel({ videos }: VideoCarouselProps) {
                       src={`https://www.youtube.com/embed/${video.key}`}
                       title={video.name}
                       className="w-full h-full"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      allow="autoplay; encrypted-media"
                       allowFullScreen
                       onError={() => handleVideoError(video.id, video.name)}
                     />

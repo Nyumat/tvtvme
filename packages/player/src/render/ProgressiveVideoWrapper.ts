@@ -219,7 +219,9 @@ export class ProgressiveVideoWrapper extends EventEmitter<PlayerEventMap> {
 
   getBufferEndTime(): number {
     if (this.videoElement.buffered.length) {
-      return this.videoElement.buffered.end(this.videoElement.buffered.length - 1);
+      return this.videoElement.buffered.end(
+        this.videoElement.buffered.length - 1,
+      );
     }
     return 0;
   }

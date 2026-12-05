@@ -8,6 +8,27 @@ import type { ResolvedHeroBackgroundImage } from "@/lib/hero-background-image";
 import { useEffect, useRef, useState } from "react";
 
 const backdropValidationCache = new Map<string, boolean>();
+const MAX_VALIDATED_BACKDROPS = 256;
+
+const cacheAcceptance = (key: string, accepted: boolean) => {
+  backdropValidationCache.delete(key);
+  backdropValidationCache.set(key, accepted);
+  if (backdropValidationCache.size > MAX_VALIDATED_BACKDROPS) {
+    const oldest = backdropValidationCache.keys().next().value;
+    if (oldest !== undefined) backdropValidationCache.delete(oldest);
+  }
+};
+
+const dimensionProbeUrl = (src: string) =>
+  src
+    .replace(
+      /^https:\/\/image\.tmdb\.org\/t\/p\/(?:original|w\d+)\//,
+      "https://image.tmdb.org/t/p/w300/",
+    )
+    .replace(
+      /\/img\/insecure\/rs:fit:\d+:\d+\/plain\//,
+      "/img/insecure/rs:fit:300:0/plain/",
+    );
 
 type UseValidatedHeroBackdropArgs = {
   heroImage: ResolvedHeroBackgroundImage | null;
@@ -31,23 +52,32 @@ export const useValidatedHeroBackdrop = ({
   preferPosterWhenNoBackdrop,
   minAspectRatio = MIN_HERO_BACKDROP_ASPECT_RATIO,
 }: UseValidatedHeroBackdropArgs): ValidatedHeroBackdropState => {
-  const cachedAcceptance =
-    heroImageSrc != null
-      ? (backdropValidationCache.get(heroImageSrc) ?? null)
-      : null;
-  const [backdropAccepted, setBackdropAccepted] = useState<boolean | null>(
-    cachedAcceptance,
-  );
+  const imageKind = heroImage?.kind;
+  const cacheKey = heroImageSrc ? `${minAspectRatio}|${heroImageSrc}` : null;
+  const cachedAcceptance = cacheKey
+    ? (backdropValidationCache.get(cacheKey) ?? null)
+    : null;
+  const [acceptance, setAcceptance] = useState({
+    key: cacheKey,
+    accepted: cachedAcceptance,
+  });
+  const backdropAccepted =
+    acceptance.key === cacheKey ? acceptance.accepted : cachedAcceptance;
   const lastAcceptedRef = useRef<boolean | null>(cachedAcceptance);
 
   useEffect(() => {
-    if (!preferPosterWhenNoBackdrop) {
+    if (!preferPosterWhenNoBackdrop) return;
+
+    const key = heroImageSrc ? `${minAspectRatio}|${heroImageSrc}` : null;
+    if (imageKind !== "backdrop" || !heroImageSrc || !key) {
+      setAcceptance({ key, accepted: false });
+      lastAcceptedRef.current = false;
       return;
     }
-
-    if (!heroImage || heroImage.kind !== "backdrop" || !heroImageSrc) {
-      setBackdropAccepted(false);
-      lastAcceptedRef.current = false;
+    const cached = backdropValidationCache.get(key);
+    if (cached !== undefined) {
+      lastAcceptedRef.current = cached;
+      setAcceptance({ key, accepted: cached });
       return;
     }
 
@@ -59,25 +89,22 @@ export const useValidatedHeroBackdrop = ({
         minAspectRatio,
       );
       lastAcceptedRef.current = accepted;
-      if (heroImageSrc) {
-        backdropValidationCache.set(heroImageSrc, accepted);
-      }
-      setBackdropAccepted(accepted);
+      cacheAcceptance(key, accepted);
+      setAcceptance({ key, accepted });
     };
     image.onerror = () => {
       lastAcceptedRef.current = false;
-      if (heroImageSrc) {
-        backdropValidationCache.set(heroImageSrc, false);
-      }
-      setBackdropAccepted(false);
+      setAcceptance({ key, accepted: false });
     };
-    image.src = heroImageSrc;
+    // Dimensions only need the aspect ratio; avoid decoding full hero art again.
+    image.src = dimensionProbeUrl(heroImageSrc);
 
     return () => {
       image.onload = null;
       image.onerror = null;
+      image.removeAttribute("src");
     };
-  }, [heroImage, heroImageSrc, minAspectRatio, preferPosterWhenNoBackdrop]);
+  }, [imageKind, heroImageSrc, minAspectRatio, preferPosterWhenNoBackdrop]);
 
   const isPosterKind = heroImage?.kind === "poster";
   const isBackdropKind = heroImage?.kind === "backdrop";

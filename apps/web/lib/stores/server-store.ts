@@ -5,7 +5,6 @@
 
 import { useEmbedServerStore } from "@/lib/stores/embed-server-store";
 import { usePlaybackModeStore } from "@/lib/stores/playback-mode-store";
-import { videoServers } from "@/lib/stores/video-servers";
 
 export type {
   ServerAvailabilityInput,
@@ -39,28 +38,10 @@ type CombinedServerState = ReturnType<typeof usePlaybackModeStore.getState> &
 const getCombinedState = (): CombinedServerState => {
   const playback = usePlaybackModeStore.getState();
   const embed = useEmbedServerStore.getState();
-  const currentServer = playback.selectedServer;
-  const override = embed.serverOverrides.find(
-    (entry) => entry.serverId === currentServer.id,
-  );
-
-  let resolvedServer = currentServer;
-  if (override && !override.isAvailable) {
-    for (const server of videoServers) {
-      const serverOverride = embed.serverOverrides.find(
-        (entry) => entry.serverId === server.id,
-      );
-      if (!serverOverride || serverOverride.isAvailable) {
-        resolvedServer = server;
-        break;
-      }
-    }
-  }
-
   return {
     ...playback,
     ...embed,
-    getAvailableServer: () => resolvedServer,
+    getAvailableServer: () => playback.selectedServer,
   };
 };
 

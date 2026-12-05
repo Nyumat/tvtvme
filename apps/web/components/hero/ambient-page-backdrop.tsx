@@ -5,13 +5,14 @@ import {
   HERO_CROSSFADE_DURATION_MS,
   HERO_CROSSFADE_EASE_CSS,
 } from "@/lib/hero-crossfade";
-import Image from "next/image";
+import { HeroBackdropImage } from "./hero-backdrop-image";
 import { useEffect, useState } from "react";
 
 export type PageBackdrop = {
   imageUrl: string;
   alt: string;
   priority?: boolean;
+  imageKind?: "backdrop" | "poster";
 };
 
 type AmbientPageBackdropProps = {
@@ -66,26 +67,17 @@ export function AmbientPageBackdrop({ backdrop }: AmbientPageBackdropProps) {
         transitionTimingFunction: HERO_CROSSFADE_EASE_CSS,
       }}
     >
-      <div className="absolute -inset-20">
-        <Image
+      <div className="absolute -inset-8">
+        <HeroBackdropImage
           src={item.imageUrl}
+          imageKind={item.imageKind}
           alt=""
           fill
-          priority={item.priority}
-          sizes="100vw"
-          className="scale-[1.2] object-cover opacity-50 blur-[80px] saturate-100"
+          sizes="(min-width: 1024px) 50vw, 1px"
+          className="scale-110 object-cover opacity-50 blur-[32px] saturate-100"
         />
       </div>
-      <div className="absolute left-0 top-0 hidden h-[40dvh] w-full mix-blend-screen opacity-20 lg:block">
-        <Image
-          src={item.imageUrl}
-          alt=""
-          fill
-          priority={item.priority}
-          sizes="100vw"
-          className="scale-[1.2] object-cover blur-[50px] saturate-100 [mask-image:linear-gradient(to_bottom,black_0%,transparent_100%)]"
-        />
-      </div>
+      <div className="absolute inset-0 bg-linear-to-b from-white/5 to-transparent" />
     </div>
   );
 

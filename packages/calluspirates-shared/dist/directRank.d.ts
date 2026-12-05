@@ -2,6 +2,7 @@
 import { type StreamRankInput } from "./streamRank.js";
 export type DirectStreamRankInput = StreamRankInput;
 export declare function isStereoscopicDirectStream(stream: DirectStreamRankInput): boolean;
+export declare function isBonusDirectStream(stream: DirectStreamRankInput): boolean;
 export declare function directStreamPickScore(stream: DirectStreamRankInput): number;
 export declare function rankDirectStreams<T extends DirectStreamRankInput>(streams: T[]): T[];
 export declare function pickBestDirectStream<T extends DirectStreamRankInput>(streams: T[]): T | null;

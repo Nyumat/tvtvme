@@ -31,7 +31,7 @@ export const selectWatchingShowsForEpisodeCheck = (
     )
     .slice(0, limit);
 
-const upNextEpisodeQuery = (
+export const upNextEpisodeQuery = (
   nextUnwatchedEpisode: EpisodeCoordinates | null,
   fallbackSeason?: number | null,
   fallbackEpisode?: number | null,

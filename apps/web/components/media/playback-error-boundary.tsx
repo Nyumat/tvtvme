@@ -1,9 +1,13 @@
 "use client";
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { AlertCircle } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { PlaybackErrorView } from "@/components/media/controls/playback-error-view";
+import {
+  errorRecoveryActions,
+  playbackFailureFromMessage,
+  type PlaybackStatusAction,
+} from "@/lib/playback/playback-failure";
 
 type PlaybackErrorBoundaryProps = {
   children: ReactNode;
@@ -41,33 +45,45 @@ export class PlaybackErrorBoundary extends Component<
     this.props.onRetry?.();
   };
 
+  private handleAction = (action: PlaybackStatusAction): void => {
+    switch (action.id) {
+      case "retry":
+        this.handleRetry();
+        return;
+      case "close":
+        this.props.onClose?.();
+        return;
+      case "next-source":
+      case "iframe":
+      case "change-source":
+      case "resume-scraping":
+        return;
+      default: {
+        const exhaustive: never = action.id;
+        return exhaustive;
+      }
+    }
+  };
+
   render(): ReactNode {
     if (!this.state.hasError) {
       return this.props.children;
     }
 
+    const failure = playbackFailureFromMessage(this.state.message);
+    const actions = errorRecoveryActions({
+      failure,
+      canNextSource: false,
+      canClose: Boolean(this.props.onClose),
+    });
+
     return (
-      <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/95 px-6">
-        <div className="max-w-md space-y-4 text-center">
-          <AlertCircle className="mx-auto h-12 w-12 text-destructive/70" />
-          <p className="text-lg font-medium text-white">Playback error</p>
-          <p className="text-sm text-white/60">{this.state.message}</p>
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <Button type="button" onClick={this.handleRetry}>
-              Try again
-            </Button>
-            {this.props.onClose ? (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={this.props.onClose}
-              >
-                Close player
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      </div>
+      <PlaybackErrorView
+        failure={failure}
+        actions={actions}
+        onAction={this.handleAction}
+        tone="fullscreen"
+      />
     );
   }
 }

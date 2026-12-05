@@ -3,8 +3,8 @@ import { getWatchProviderBrands } from "@/lib/watch-providers";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Manifesto - NyumatFlix",
-  description: "What NyumatFlix is for.",
+  title: "Manifesto - tvtvme",
+  description: "What tvtvme is for.",
 };
 
 export default async function Page() {
@@ -27,7 +27,7 @@ export default async function Page() {
             I created this site because I got{" "}
             <a
               className="text-purple-500"
-              href="https://nyuma.dev/b/downloader#nyumatflix"
+              href="https://nyuma.dev/b/downloader#tvtvme"
               target="_blank"
               rel="noopener"
             >

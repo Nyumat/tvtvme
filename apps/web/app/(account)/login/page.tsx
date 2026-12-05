@@ -26,10 +26,10 @@ import {
 import { AuthShell } from "./auth-shell";
 
 export const metadata: Metadata = {
-  title: "Login | NyumatFlix",
-  description: "Login to NyumatFlix | Access Your Watchlist & More",
+  title: "Login | tvtvme",
+  description: "Login to tvtvme | Access Your Watchlist & More",
   keywords: [
-    "NyumatFlix",
+    "tvtvme",
     "Login",
     "Sign In",
     "Authentication",
@@ -42,27 +42,27 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     url: `${SITE_URL}/login`,
-    title: "Login | NyumatFlix",
-    description: "Login to NyumatFlix | Access Your Watchlist & More",
+    title: "Login | tvtvme",
+    description: "Login to tvtvme | Access Your Watchlist & More",
     images: [
       {
         url: DEFAULT_OG_IMAGE,
         width: OG_IMAGE_SIZE.width,
         height: OG_IMAGE_SIZE.height,
         type: DEFAULT_OG_IMAGE_TYPE,
-        alt: "Login | NyumatFlix",
+        alt: "Login | tvtvme",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
     site: `${SITE_URL}/login`,
-    title: "Login | NyumatFlix",
-    description: "Login to NyumatFlix | Access Your Watchlist & More",
+    title: "Login | tvtvme",
+    description: "Login to tvtvme | Access Your Watchlist & More",
     images: [
       {
         url: DEFAULT_OG_IMAGE,
-        alt: "Login | NyumatFlix",
+        alt: "Login | tvtvme",
       },
     ],
   },
@@ -134,11 +134,7 @@ export default async function LoginPage(props: LoginPageProps) {
   };
 
   return (
-    <AuthShell
-      eyebrow="Create an account to keep everything synced."
-      title="Make NyumatFlix yours."
-      description="Unlock watchlists, progress, and direct feature requests."
-    >
+    <AuthShell title="Keep your watchlist">
       <Card className="overflow-hidden rounded-2xl border-white/12 bg-zinc-950/82 text-white shadow-[0_28px_90px_rgba(0,0,0,0.58)] backdrop-blur-xl">
         <LoginMethodHeader signupDisabled={flags.signupDisabled} />
         <CardContent className="px-6 pb-7 sm:px-8 sm:pb-8">

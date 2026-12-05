@@ -103,11 +103,11 @@ jobs:
           NODE_ENV: production
         run: |
           if [[ "${{ steps.player-wasm.outputs.cache-hit }}" != "true" ]]; then
-            bunx turbo build:wasm --filter=@nyumatflix/player
+            bunx turbo build:wasm --filter=@tvtvme/player
           else
             echo "player wasm unchanged — using cached packages/player/dist/wasm"
           fi
-          bunx turbo build --filter=@nyumatflix/web...
+          bunx turbo build --filter=@tvtvme/web...
 
       - name: Save player WASM
         if: success() && github.event_name == 'push' && steps.player-wasm.outputs.cache-hit != 'true'
@@ -117,13 +117,13 @@ jobs:
           key: ${{ runner.os }}-player-wasm-${{ hashFiles('packages/player/wasm/**', 'packages/player/docker/**', 'packages/player/compose.yaml') }}
 
       - name: Check formatting
-        run: bunx turbo check-format --filter=@nyumatflix/web
+        run: bunx turbo check-format --filter=@tvtvme/web
 
       - name: Run lint
-        run: bunx turbo lint --filter=@nyumatflix/web...
+        run: bunx turbo lint --filter=@tvtvme/web...
 
       - name: Type check
-        run: bunx turbo typecheck --filter=@nyumatflix/web...
+        run: bunx turbo typecheck --filter=@tvtvme/web...
 
       - name: Prepare anime mappings
         working-directory: apps/web
@@ -132,7 +132,7 @@ jobs:
       - name: Run tests
         env:
           NODE_ENV: test
-        run: bunx turbo test --filter=@nyumatflix/web...
+        run: bunx turbo test --filter=@tvtvme/web...
 
   build-push:
     runs-on: ubuntu-latest
@@ -191,7 +191,7 @@ jobs:
 
       - name: Build WASM for Docker image
         if: steps.player-wasm.outputs.cache-hit != 'true'
-        run: bunx turbo build:wasm --filter=@nyumatflix/player
+        run: bunx turbo build:wasm --filter=@tvtvme/player
 
       - name: Save player WASM
         if: success() && steps.player-wasm.outputs.cache-hit != 'true'

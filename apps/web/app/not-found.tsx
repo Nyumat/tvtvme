@@ -16,16 +16,16 @@ export default function NotFound() {
     <div className="relative isolate flex min-h-[calc(100dvh-10rem)] w-full flex-1 flex-col items-center justify-center overflow-x-hidden px-4 py-20 sm:min-h-[calc(100dvh-9rem)] sm:py-24">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-hidden bg-background"
+        className="pointer-events-none fixed inset-0 z-0 h-dvh w-full overflow-hidden bg-background"
       >
         <SilkShaderBackground className="h-full w-full opacity-70" />
-        <div className="absolute inset-0 bg-linear-to-b from-black/45 via-background/60 to-background" />
+        <div className="absolute inset-0 bg-linear-to-b from-black/62 via-background/72 to-background" />
         <div className="absolute inset-x-0 bottom-0 h-2/5 bg-linear-to-b from-transparent to-background" />
         <div
           className="absolute inset-0 opacity-80"
           style={{
             background:
-              "radial-gradient(ellipse 70% 55% at 50% 22%, rgba(212, 71, 191, 0.16), transparent 68%)",
+              "radial-gradient(ellipse 70% 55% at 50% 22%, rgba(212, 71, 191, 0.08), transparent 68%)",
           }}
         />
       </div>

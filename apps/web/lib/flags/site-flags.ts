@@ -51,7 +51,6 @@ export type SiteFlags = {
   cardHoverPreviews: boolean;
   youtubeHoverFallback: boolean;
   adblockPrompt: boolean;
-  devtoolsTrap: boolean;
   malSync: boolean;
   homeTop10: boolean;
   experienceDefaults: ExperienceDefaultsConfig;
@@ -98,7 +97,7 @@ export function resolveSiteFlags(
     proxyModeOnly,
     iframeModeOnly: proxyModeOnly ? false : iframeModeOnly,
     staticHeroBackdrops,
-    ambientGlowEnabled: raw["global.ambient_glow_enabled"] ?? false,
+    ambientGlowEnabled: raw["global.ambient_glow_enabled"] ?? true,
     signupDisabled: raw["global.signup_disabled"] ?? false,
     authEnabled: raw["global.auth_enabled"] ?? true,
     passkeysEnabled: raw["global.passkeys_enabled"] ?? false,
@@ -111,7 +110,6 @@ export function resolveSiteFlags(
     cardHoverPreviews: raw["global.card_hover_previews"] ?? true,
     youtubeHoverFallback: raw["global.youtube_hover_fallback"] ?? true,
     adblockPrompt: raw["global.adblock_prompt"] ?? true,
-    devtoolsTrap: raw["global.devtools_trap"] ?? true,
     malSync: raw["global.mal_sync"] ?? true,
     homeTop10: raw["global.home_top10"] ?? true,
     experienceDefaults: sanitizeExperienceDefaultsConfig(
@@ -167,12 +165,12 @@ export function canOfferEmbedPlayback(input: {
   flagsReady: boolean;
   proxyModeOnly: boolean;
   iframeModeOnly: boolean;
-  noAdsMode: boolean;
 }): boolean {
   if (!input.flagsReady) return false;
   if (input.proxyModeOnly) return false;
   if (input.iframeModeOnly) return true;
-  return !input.noAdsMode;
+  // A proxy preference does not prohibit a user-requested iframe switch.
+  return true;
 }
 
 export function shouldSeedDefaultProxyPlayback(input: {

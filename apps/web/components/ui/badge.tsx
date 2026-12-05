@@ -3,6 +3,7 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { useRouter } from "next/navigation";
 import * as React from "react";
+import { navigateToHref } from "@/lib/view-transitions";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
@@ -54,7 +55,7 @@ const Badge = React.forwardRef<HTMLDivElement, BadgeProps>(
         onClick={(e) => {
           props.onClick?.(e);
           if (href) {
-            router.push(href);
+            navigateToHref(router, href);
           }
         }}
         onMouseEnter={handleMouseEnter}

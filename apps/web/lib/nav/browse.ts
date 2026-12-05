@@ -1,12 +1,12 @@
 import type { NavItem } from "@/config/site";
 import {
-  BookOpen,
   Clapperboard,
   Flame,
   Layers3,
   LayoutGrid,
   RadioTower,
   Tv,
+  TvMinimalPlay,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -14,7 +14,7 @@ import {
 export const parentIcons: Record<string, LucideIcon> = {
   Movies: Clapperboard,
   "TV Shows": Tv,
-  Anime: BookOpen,
+  Anime: TvMinimalPlay,
   "Live TV": RadioTower,
   People: Users,
   Collections: Layers3,

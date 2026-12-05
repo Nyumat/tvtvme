@@ -29,7 +29,7 @@ const loadPaths = async () => {
 const warmPath = async (path, { rsc = false } = {}) => {
   const url = `${baseUrl}${path}`;
   const headers = {
-    "User-Agent": "nyumatflix-isr-warm/2",
+    "User-Agent": "tvtvme-isr-warm/2",
     Accept: rsc ? "text/x-component" : "text/html",
   };
   if (rsc) {

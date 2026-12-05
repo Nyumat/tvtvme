@@ -1,7 +1,8 @@
 import { rankDirectMovieStreams } from "@calluspirates/shared";
+import { match } from "ts-pattern";
 
-import type { DirectPlaybackEngine } from "@nyumatflix/playback";
-import type { DirectStream } from "@nyumatflix/playback";
+import type { DirectPlaybackEngine } from "@tvtvme/playback";
+import type { DirectStream } from "@tvtvme/playback";
 import { streamIdentity } from "@/lib/direct/streamUtils";
 
 export type PlaybackFailureReason =
@@ -142,20 +143,21 @@ export function streamAdvanceNote(
   const shortName =
     nextName.length > 48 ? `${nextName.slice(0, 45).trimEnd()}…` : nextName;
 
-  switch (reason) {
-    case "source_forbidden":
-      return `Link expired — trying ${shortName}`;
-    case "source_not_found":
-      return `File missing — trying ${shortName}`;
-    case "source_unavailable":
-      return `Source unreachable — trying ${shortName}`;
-    case "transcode_failed":
-      return `Transcode failed — trying ${shortName}`;
-    case "decode_failed":
-      return `Decode failed — trying ${shortName}`;
-    case "start_timeout":
-      return `Timed out — trying ${shortName}`;
-    default:
-      return `Trying next stream — ${shortName}`;
-  }
+  return match(reason)
+    .with("source_forbidden", () => `Link expired — trying ${shortName}`)
+    .with("source_not_found", () => `File missing — trying ${shortName}`)
+    .with(
+      "source_unavailable",
+      () => `Source unreachable — trying ${shortName}`,
+    )
+    .with("transcode_failed", () => `Transcode failed — trying ${shortName}`)
+    .with("decode_failed", () => `Decode failed — trying ${shortName}`)
+    .with("start_timeout", () => `Timed out — trying ${shortName}`)
+    .with(
+      "no_engine",
+      "all_exhausted",
+      "unknown",
+      () => `Trying next stream — ${shortName}`,
+    )
+    .exhaustive();
 }

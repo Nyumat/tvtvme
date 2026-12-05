@@ -15,6 +15,10 @@ type BackdropCardCaptionProps = {
   /** When a title logo is shown above, omit the text title. */
   hideTitle?: boolean;
   className?: string;
+  showType?: boolean;
+  wrapTitle?: boolean;
+  singleLineTitle?: boolean;
+  titleTooltip?: boolean;
 };
 
 const Dot = () => (
@@ -29,19 +33,33 @@ const Dot = () => (
 export function BackdropCardCaption({
   item,
   hideTitle = false,
+  showType = true,
+  wrapTitle = false,
+  singleLineTitle = false,
+  titleTooltip = false,
   className,
 }: BackdropCardCaptionProps) {
   const title = getDisplayTitle(item);
   const rating = getRatingDisplay(item);
   const year = getDisplayYear(item);
-  const typeLabel = getMediaLabel(item);
+  const typeLabel = showType ? getMediaLabel(item) : null;
 
   const showMeta = Boolean(rating || year || typeLabel);
 
   return (
     <div className={cn("min-w-0 space-y-1 px-0.5", className)}>
       {!hideTitle && title ? (
-        <p className="line-clamp-2 text-sm font-normal leading-snug text-white">
+        <p
+          title={titleTooltip ? title : undefined}
+          className={cn(
+            "text-sm font-normal leading-snug text-white",
+            singleLineTitle
+              ? "truncate"
+              : wrapTitle
+                ? "break-words"
+                : "line-clamp-2",
+          )}
+        >
           {title}
         </p>
       ) : null}

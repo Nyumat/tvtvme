@@ -1,5 +1,6 @@
 import "server-only";
 
+import { fetchJsonEffect, runEffectOrNull } from "@/lib/effect";
 import { KITSU_API_BASE, type KitsuAnimeResource } from "@/lib/kitsu/client";
 
 const KITSU_FETCH_TIMEOUT_MS = 8_000;
@@ -69,28 +70,24 @@ const readMappings = (
   return { anilistId, malId };
 };
 
+const fetchKitsuJson = <T>(path: string) =>
+  runEffectOrNull(
+    fetchJsonEffect<T>({
+      service: "kitsu",
+      input: `${KITSU_API_BASE}${path}`,
+      timeoutMs: KITSU_FETCH_TIMEOUT_MS,
+      init: {
+        headers: { Accept: "application/vnd.api+json" },
+        cache: "no-store",
+      },
+    }),
+  );
+
 const fetchKitsuDetail = async (
   path: string,
 ): Promise<KitsuDetailResult | null> => {
-  let response: Response;
-  try {
-    response = await fetch(`${KITSU_API_BASE}${path}`, {
-      signal: AbortSignal.timeout(KITSU_FETCH_TIMEOUT_MS),
-      headers: { Accept: "application/vnd.api+json" },
-      cache: "no-store",
-    });
-  } catch {
-    return null;
-  }
-  if (!response.ok) return null;
-
-  let payload: KitsuDetailResponse;
-  try {
-    payload = (await response.json()) as KitsuDetailResponse;
-  } catch {
-    return null;
-  }
-  if (!payload.data || payload.data.type !== "anime") return null;
+  const payload = await fetchKitsuJson<KitsuDetailResponse>(path);
+  if (!payload?.data || payload.data.type !== "anime") return null;
 
   const { anilistId, malId } = readMappings(payload.included);
   return { item: payload.data, anilistId, malId };
@@ -121,19 +118,7 @@ export const readKitsuAnimeByMalId = async (
     "page[limit]": "1",
   });
 
-  let response: Response;
-  try {
-    response = await fetch(`${KITSU_API_BASE}/mappings?${params.toString()}`, {
-      signal: AbortSignal.timeout(KITSU_FETCH_TIMEOUT_MS),
-      headers: { Accept: "application/vnd.api+json" },
-      cache: "no-store",
-    });
-  } catch {
-    return null;
-  }
-  if (!response.ok) return null;
-
-  let payload: {
+  const payload = await fetchKitsuJson<{
     data?: Array<{
       relationships?: {
         item?: {
@@ -142,12 +127,8 @@ export const readKitsuAnimeByMalId = async (
       } | null;
     }>;
     included?: KitsuAnimeResource[];
-  };
-  try {
-    payload = (await response.json()) as typeof payload;
-  } catch {
-    return null;
-  }
+  }>(`/mappings?${params.toString()}`);
+  if (!payload) return null;
 
   const kitsuId = parsePositiveInt(
     payload.data?.[0]?.relationships?.item?.data?.type === "anime"

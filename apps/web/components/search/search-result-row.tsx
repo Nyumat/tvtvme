@@ -1,127 +1,115 @@
 "use client";
 
-import { useMediaCardPrefetch } from "@/hooks/use-media-card-prefetch";
+import useMedia from "@/hooks/useMedia";
+import { PosterCaptionCard } from "@/components/cards/poster-caption-card";
 import {
   getDisplayTitle,
-  getDisplayYear,
   getHref,
-  getPosterPath,
-  getRatingDisplay,
-  getSearchMediaTypeLabel,
   isAnimeSearchCard,
 } from "@/lib/cards/selectors";
+import { useSearchCardStyle } from "./use-search-card-style";
 import type { CanonicalMediaCard } from "@/lib/domain/typings";
+import { requestDetailPlay } from "@/lib/playback/detail-autoplay-href";
+import type { DetailPlayIntent } from "@/lib/playback/prepare-detail-playback";
+import { usePrepareDetailPlayback } from "@/hooks/use-prepare-detail-playback";
+import { resolveLocalTvWatchCoords } from "@/lib/tv-watch-target";
 import { cn } from "@/lib/utils";
-import { Film, Star, Tv } from "lucide-react";
-import { SearchAnimeMark } from "./search-anime-mark";
-import { HighlightedText } from "./highlighted-text";
-import { SearchListRow } from "./search-list-row";
-import { SearchPosterThumb } from "./search-poster-thumb";
+import { Info, Play } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import styles from "./search-gallery.module.css";
 
 type SearchResultRowProps = {
   item: CanonicalMediaCard;
   query?: string;
   testIdPrefix?: string;
   className?: string;
-  isSelected?: boolean;
-  onSelect?: () => void;
   onPrefetch?: () => void;
-  optionIndex?: number;
+  onNavigate?: () => void;
+  showMediaType?: boolean;
 };
 
 export function SearchResultRow({
   item,
-  query,
+  query: _query,
   testIdPrefix = "search-result-row",
   className,
-  isSelected = false,
-  onSelect,
   onPrefetch,
-  optionIndex,
+  onNavigate,
+  showMediaType = true,
 }: SearchResultRowProps) {
+  const router = useRouter();
   const title = getDisplayTitle(item);
   const href = getHref(item);
-  const posterPath = getPosterPath(item) ?? undefined;
-  const year = getDisplayYear(item);
-  const rating = getRatingDisplay(item);
-  const mediaTypeLabel = getSearchMediaTypeLabel(item);
-  const isAnime = isAnimeSearchCard(item);
-  const isMovie = item.media_type === "movie" && !isAnime;
-  const { schedulePrefetch, cancelPrefetch } = useMediaCardPrefetch(item, href);
-
-  const typeIcon = isAnime ? (
-    <SearchAnimeMark className="size-3 text-[11px]" />
-  ) : isMovie ? (
-    <Film className="size-3 shrink-0" aria-hidden />
-  ) : (
-    <Tv className="size-3 shrink-0" aria-hidden />
-  );
-
-  const posterFallbackIcon = isAnime ? (
-    <SearchAnimeMark className="text-sm" />
-  ) : isMovie ? (
-    <Film className="size-4" aria-hidden />
-  ) : (
-    <Tv className="size-4" aria-hidden />
+  const presentation = useSearchCardStyle();
+  const { prepare, playIntentHandlers } = usePrepareDetailPlayback();
+  const playIntent = (): DetailPlayIntent => {
+    const mediaType =
+      item.media_type === "tv" || isAnimeSearchCard(item) ? "tv" : "movie";
+    return {
+      href,
+      mediaType,
+      contentId: item.id,
+      localCoords:
+        mediaType === "tv" ? resolveLocalTvWatchCoords(item.id) : null,
+    };
+  };
+  const canHover = useMedia(
+    "(min-width: 769px) and (hover: hover) and (pointer: fine)",
+    false,
   );
 
   return (
-    <SearchListRow
-      role="option"
-      aria-selected={isSelected}
-      id={
-        optionIndex !== undefined
-          ? `search-result-option-${optionIndex}`
-          : undefined
-      }
-      onClick={onSelect}
-      onPointerEnter={() => {
-        schedulePrefetch();
-        onPrefetch?.();
-      }}
-      onPointerLeave={cancelPrefetch}
+    <article
       onFocus={onPrefetch}
-      isSelected={isSelected}
-      className={cn("gap-3.5 py-2.5", className)}
+      className={cn(styles.tile, className)}
       data-testid={`${testIdPrefix}-${item.id}`}
-      data-media-type={isAnime ? "anime" : item.media_type}
-      data-selected={isSelected ? "true" : undefined}
+      data-media-type={item.media_type}
     >
-      <SearchPosterThumb
-        posterPath={posterPath}
-        alt={title}
-        className="h-20 w-14"
-        imageSize="w342"
-        sizes="56px"
-        fallback={
-          <div className="flex h-full w-full items-center justify-center text-muted-foreground/70">
-            {posterFallbackIcon}
+      <PosterCaptionCard
+        item={item}
+        href={href}
+        presentation={presentation}
+        className={styles.catalogCard}
+        onNavigate={onNavigate}
+        captionProps={{
+          showType: showMediaType,
+          singleLineTitle: true,
+          titleTooltip: canHover,
+          className: styles.caption,
+        }}
+        frameOverlay={
+          <div className={styles.actions}>
+            <button
+              type="button"
+              aria-label={`Play ${title}`}
+              {...playIntentHandlers(playIntent())}
+              onClick={(event) => {
+                event.stopPropagation();
+                const intent = playIntent();
+                prepare(intent, true);
+                onNavigate?.();
+                requestDetailPlay(router, href, {
+                  mediaType: intent.mediaType,
+                  localCoords: intent.localCoords,
+                });
+              }}
+            >
+              <Play aria-hidden="true" />
+            </button>
+            <Link
+              href={href}
+              aria-label={`Details for ${title}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onNavigate?.();
+              }}
+            >
+              <Info aria-hidden="true" />
+            </Link>
           </div>
         }
       />
-      <div className="min-w-0 flex-1">
-        <p
-          className={cn(
-            "truncate font-medium transition-colors",
-            isSelected ? "text-foreground" : "text-foreground/95",
-          )}
-        >
-          {query ? <HighlightedText text={title} query={query} /> : title}
-        </p>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            {typeIcon}
-            {mediaTypeLabel}
-          </span>
-          {year ? <span>{year}</span> : null}
-          {rating ? (
-            <span className="inline-flex items-center gap-0.5 text-yellow-400/90">
-              <Star className="size-3 shrink-0 fill-current" aria-hidden />
-              {rating}
-            </span>
-          ) : null}
-        </div>
-      </div>
-    </SearchListRow>
+    </article>
   );
 }

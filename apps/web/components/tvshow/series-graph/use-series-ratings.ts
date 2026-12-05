@@ -35,6 +35,10 @@ export function useSeriesRatings(
             rating: ep.vote_average ?? 0,
             name: ep.name,
             id: ep.id,
+            sourceTmdbSeasonNumber: ep.sourceTmdbSeasonNumber,
+            sourceTmdbEpisodeNumber: ep.sourceTmdbEpisodeNumber,
+            sourceAnilistId: ep.sourceAnilistId,
+            sourceEpisodeNumber: ep.sourceEpisodeNumber,
           }));
 
         const average =

@@ -1,3 +1,5 @@
+import { match } from "ts-pattern";
+
 export type SubtitleFontFamily =
   | "pro-sans"
   | "pro-serif"
@@ -62,12 +64,12 @@ export const DEFAULT_SUBTITLE_APPEARANCE: SubtitleAppearance = {
   lineHeight: 120,
   textColor: "#ffffff",
   textOpacity: 100,
-  textShadow: "none",
+  textShadow: "drop-shadow",
   textBgColor: "#000000",
-  textBgOpacity: 70,
+  textBgOpacity: 0,
   displayBgColor: "#000000",
   displayBgOpacity: 0,
-  backdropBlur: 8,
+  backdropBlur: 0,
   borderRadius: 2,
   paddingScale: 100,
   baseFontScale: 4.5,
@@ -238,46 +240,64 @@ const hexToRgb = (hex: string): string => {
   const { style } = new Option();
   style.color = hex;
   const match = style.color.match(/\((.*?)\)/);
-  return match?.[1]?.replace(/,/g, " ") ?? "255 255 255";
+  return (
+    match?.[1]?.replace(/,/g, " ").replace(/\s+/g, " ").trim() ?? "255 255 255"
+  );
 };
 
-export const resolveSubtitleFontFamily = (
-  family: SubtitleFontFamily,
-): string => {
-  switch (family) {
-    case "mono-serif":
-      return '"Courier New", Courier, "Nimbus Mono L", "Cutive Mono", monospace';
-    case "mono-sans":
-      return '"Deja Vu Sans Mono", "Lucida Console", Monaco, Consolas, "PT Mono", monospace';
-    case "pro-sans":
-      return 'Roboto, "Arial Unicode Ms", Arial, Helvetica, Verdana, "PT Sans Caption", sans-serif';
-    case "casual":
-      return '"Comic Sans MS", Impact, Handlee, fantasy';
-    case "cursive":
-      return '"Monotype Corsiva", "URW Chancery L", "Apple Chancery", "Dancing Script", cursive';
-    case "capitals":
-      return '"Arial Unicode Ms", Arial, Helvetica, Verdana, "Marcellus SC", sans-serif';
-    default:
-      return '"Times New Roman", Times, Georgia, Cambria, "PT Serif Caption", serif';
-  }
-};
+export const resolveSubtitleFontFamily = (family: SubtitleFontFamily): string =>
+  match(family)
+    .with(
+      "mono-serif",
+      () => '"Courier New", Courier, "Nimbus Mono L", "Cutive Mono", monospace',
+    )
+    .with(
+      "mono-sans",
+      () =>
+        '"Deja Vu Sans Mono", "Lucida Console", Monaco, Consolas, "PT Mono", monospace',
+    )
+    .with(
+      "pro-sans",
+      () =>
+        'Roboto, "Arial Unicode Ms", Arial, Helvetica, Verdana, "PT Sans Caption", sans-serif',
+    )
+    .with("casual", () => '"Comic Sans MS", Impact, Handlee, fantasy')
+    .with(
+      "cursive",
+      () =>
+        '"Monotype Corsiva", "URW Chancery L", "Apple Chancery", "Dancing Script", cursive',
+    )
+    .with(
+      "capitals",
+      () =>
+        '"Arial Unicode Ms", Arial, Helvetica, Verdana, "Marcellus SC", sans-serif',
+    )
+    .with(
+      "pro-serif",
+      () =>
+        '"Times New Roman", Times, Georgia, Cambria, "PT Serif Caption", serif',
+    )
+    .exhaustive();
 
-export const resolveSubtitleTextShadow = (
-  shadow: SubtitleTextShadow,
-): string => {
-  switch (shadow) {
-    case "drop-shadow":
-      return "rgb(34, 34, 34) 1.86389px 1.86389px 2.79583px, rgb(34, 34, 34) 1.86389px 1.86389px 3.72778px, rgb(34, 34, 34) 1.86389px 1.86389px 4.65972px";
-    case "raised":
-      return "rgb(34, 34, 34) 1px 1px, rgb(34, 34, 34) 2px 2px";
-    case "depressed":
-      return "rgb(204, 204, 204) 1px 1px, rgb(34, 34, 34) -1px -1px";
-    case "outline":
-      return "rgb(34, 34, 34) 0px 0px 1.86389px, rgb(34, 34, 34) 0px 0px 1.86389px, rgb(34, 34, 34) 0px 0px 1.86389px, rgb(34, 34, 34) 0px 0px 1.86389px, rgb(34, 34, 34) 0px 0px 1.86389px";
-    default:
-      return "";
-  }
-};
+export const resolveSubtitleTextShadow = (shadow: SubtitleTextShadow): string =>
+  match(shadow)
+    .with(
+      "drop-shadow",
+      () =>
+        "rgb(34, 34, 34) 1.86389px 1.86389px 2.79583px, rgb(34, 34, 34) 1.86389px 1.86389px 3.72778px, rgb(34, 34, 34) 1.86389px 1.86389px 4.65972px",
+    )
+    .with("raised", () => "rgb(34, 34, 34) 1px 1px, rgb(34, 34, 34) 2px 2px")
+    .with(
+      "depressed",
+      () => "rgb(204, 204, 204) 1px 1px, rgb(34, 34, 34) -1px -1px",
+    )
+    .with(
+      "outline",
+      () =>
+        "rgb(34, 34, 34) 0px 0px 1.86389px, rgb(34, 34, 34) 0px 0px 1.86389px, rgb(34, 34, 34) 0px 0px 1.86389px, rgb(34, 34, 34) 0px 0px 1.86389px, rgb(34, 34, 34) 0px 0px 1.86389px",
+    )
+    .with("none", () => "")
+    .exhaustive();
 
 const percentToRatio = (percent: number): string => (percent / 100).toString();
 
@@ -325,6 +345,25 @@ export const applySubtitleAppearanceToElement = (
     "--media-user-text-bg-opacity",
     percentToRatio(config.textBgOpacity),
   );
+  // Vidstack's font menu deletes --media-user-text-bg when the color is its
+  // default black, and the theme then falls back to a 70% black cue box
+  // plus backdrop-filter: blur(8px). Own variables survive that reset.
+  // Zero opacity is `transparent`, not rgb(... / 0), so the cue does not
+  // keep a backdrop layer.
+  style.setProperty(
+    "--nyumat-cue-bg",
+    config.textBgOpacity <= 0
+      ? "transparent"
+      : `rgb(${hexToRgb(config.textBgColor)} / ${percentToRatio(config.textBgOpacity)})`,
+  );
+  style.setProperty(
+    "--nyumat-cue-backdrop",
+    config.backdropBlur > 0 ? `blur(${config.backdropBlur}px)` : "none",
+  );
+  style.setProperty(
+    "--nyumat-cue-text-shadow",
+    resolveSubtitleTextShadow(config.textShadow) || "none",
+  );
   style.setProperty(
     "--media-user-display-bg",
     `rgb(${hexToRgb(config.displayBgColor)} / var(--media-user-display-bg-opacity, 1))`,
@@ -363,6 +402,9 @@ export const clearSubtitleAppearanceFromElement = (
     "--media-user-text-shadow",
     "--media-user-text-bg",
     "--media-user-text-bg-opacity",
+    "--nyumat-cue-bg",
+    "--nyumat-cue-backdrop",
+    "--nyumat-cue-text-shadow",
     "--media-user-display-bg",
     "--media-user-display-bg-opacity",
     "--media-cue-backdrop",

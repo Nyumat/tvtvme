@@ -1,3 +1,4 @@
+import { readMemoryCacheClock } from "@/lib/cache/memory-cache-clock";
 import {
   ALL_FLAG_DEFINITIONS,
   DEFAULT_FLAG_VALUES,
@@ -84,7 +85,6 @@ let failureCacheExpiresAt = 0;
 let flagsSeeded = false;
 let seedBlockedUntil = 0;
 let seedInFlight: Promise<void> | null = null;
-let readInFlight: Promise<AdminFlagState> | null = null;
 let flagStateGeneration = 0;
 const FAILURE_CACHE_TTL_MS = 5000;
 const SEED_ATTEMPTS = 3;
@@ -195,7 +195,6 @@ export function invalidateFlagCache(): void {
   flagsSeeded = false;
   seedBlockedUntil = 0;
   seedInFlight = null;
-  readInFlight = null;
   flagStateGeneration += 1;
 }
 
@@ -344,28 +343,27 @@ async function seedMissingFlags(): Promise<void> {
     }
   }
 
-  seedBlockedUntil = Date.now() + FAILURE_CACHE_TTL_MS;
+  seedBlockedUntil = readMemoryCacheClock() + FAILURE_CACHE_TTL_MS;
   throw (
     lastConflict ?? new FliptRequestError("Flipt flag seed failed", 409, "")
   );
 }
 
 export async function ensureFlagsSeeded(): Promise<void> {
-  if (flagsSeeded || Date.now() < seedBlockedUntil) {
+  if (flagsSeeded || readMemoryCacheClock() < seedBlockedUntil) {
     return;
   }
 
   if (!seedInFlight) {
-    let pending: Promise<void>;
-    pending = seedMissingFlags().finally(() => {
-      if (seedInFlight === pending) {
+    const run = seedMissingFlags().finally(() => {
+      if (seedInFlight === run) {
         seedInFlight = null;
       }
     });
-    seedInFlight = pending;
+    seedInFlight = run;
   }
 
-  return seedInFlight;
+  await seedInFlight;
 }
 
 async function loadAdminFlagState(generation: number): Promise<AdminFlagState> {
@@ -397,22 +395,11 @@ async function loadAdminFlagState(generation: number): Promise<AdminFlagState> {
 }
 
 async function readAdminFlagStateFromFlipt(): Promise<AdminFlagState> {
-  if (!readInFlight) {
-    const generation = flagStateGeneration;
-    let pending: Promise<AdminFlagState>;
-    pending = loadAdminFlagState(generation).finally(() => {
-      if (readInFlight === pending) {
-        readInFlight = null;
-      }
-    });
-    readInFlight = pending;
-  }
-
-  return readInFlight;
+  return loadAdminFlagState(flagStateGeneration);
 }
 
 export async function readAdminFlagState(): Promise<AdminFlagState> {
-  const now = Date.now();
+  const now = readMemoryCacheClock();
   if (failureCacheExpiresAt > now) {
     return lastKnownFlagState ?? { ...DEFAULT_FLAG_VALUES };
   }
@@ -517,7 +504,7 @@ export async function writeAdminFlagState(
 }
 
 export async function readAnnouncementBannerConfig(): Promise<AnnouncementBannerConfig> {
-  const now = Date.now();
+  const now = readMemoryCacheClock();
   if (failureCacheExpiresAt > now) {
     return { ...DEFAULT_ANNOUNCEMENT_BANNER_CONFIG };
   }
@@ -534,7 +521,7 @@ export async function readAnnouncementBannerConfig(): Promise<AnnouncementBanner
 }
 
 export async function readProviderMenuOrderConfig(): Promise<ProviderMenuOrderConfig> {
-  const now = Date.now();
+  const now = readMemoryCacheClock();
   if (failureCacheExpiresAt > now) {
     return { ...DEFAULT_PROVIDER_MENU_ORDER };
   }
@@ -553,7 +540,7 @@ export async function readProviderMenuOrderConfig(): Promise<ProviderMenuOrderCo
 }
 
 export async function readExperienceDefaultsConfig(): Promise<ExperienceDefaultsConfig> {
-  const now = Date.now();
+  const now = readMemoryCacheClock();
   if (failureCacheExpiresAt > now) {
     return { ...DEFAULT_EXPERIENCE_DEFAULTS };
   }
@@ -570,7 +557,7 @@ export async function readExperienceDefaultsConfig(): Promise<ExperienceDefaults
 }
 
 export async function readHeroBackdropOverridesConfig(): Promise<HeroBackdropOverridesConfig> {
-  const now = Date.now();
+  const now = readMemoryCacheClock();
   if (failureCacheExpiresAt > now) {
     return { ...DEFAULT_HERO_BACKDROP_OVERRIDES };
   }

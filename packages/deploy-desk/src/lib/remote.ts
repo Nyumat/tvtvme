@@ -95,7 +95,7 @@ export const fetchLive = async (): Promise<LiveDeploy | null> => {
 
 export const fetchServices = async (): Promise<ServiceRow[]> => {
   const result = await ssh(
-    "sudo docker ps -a --filter name=^/nyumatflix$ --filter name=^/nyumatflix-imgproxy$ --filter name=^/cap$ --filter name=^/cap-valkey$ --filter name=^/flipt$ --filter name=^/gluetun$ --filter name=^/flaresolverr$ --format '{{.Names}}|{{.Status}}|{{.Image}}'",
+    "sudo docker ps -a --filter name=^/tvtvme$ --filter name=^/tvtvme-imgproxy$ --filter name=^/cap$ --filter name=^/cap-valkey$ --filter name=^/flipt$ --filter name=^/gluetun$ --filter name=^/flaresolverr$ --format '{{.Names}}|{{.Status}}|{{.Image}}'",
   );
   if (!result.ok)
     throw new Error(result.stderr.trim() || "Could not read service status");
@@ -115,7 +115,7 @@ export const runRemoteScript = (
   onLine: (line: string) => void,
 ) =>
   ssh(
-    `set -euo pipefail; cd ~/${remoteAppDir}; export NYUMATFLIX_ROOT=~/${remoteAppDir}; ./scripts/${script} ${args.map(shellQuote).join(" ")}`,
+    `set -euo pipefail; cd ~/${remoteAppDir}; export TVTVME_ROOT=~/${remoteAppDir}; ./scripts/${script} ${args.map(shellQuote).join(" ")}`,
     onLine,
   );
 
@@ -125,6 +125,6 @@ export const remoteServe = async (
   onLine: (line: string) => void,
 ) =>
   ssh(
-    `set -euo pipefail; cd ~/${remoteAppDir}; export NYUMATFLIX_ROOT=~/${remoteAppDir}; export DOCKER_IMAGE=${shellQuote(entry.image)}; export DEPLOY_SHA=${shellQuote(entry.sha)}; export DEPLOY_SHORT_SHA=${shellQuote(entry.shortSha)}; export DEPLOY_MESSAGE=${shellQuote(entry.message)}; export DEPLOY_AUTHOR=${shellQuote(entry.author)}; export DEPLOY_SOURCE=${shellQuote(source)}; ./scripts/deploy.sh serve`,
+    `set -euo pipefail; cd ~/${remoteAppDir}; export TVTVME_ROOT=~/${remoteAppDir}; export DOCKER_IMAGE=${shellQuote(entry.image)}; export DEPLOY_SHA=${shellQuote(entry.sha)}; export DEPLOY_SHORT_SHA=${shellQuote(entry.shortSha)}; export DEPLOY_MESSAGE=${shellQuote(entry.message)}; export DEPLOY_AUTHOR=${shellQuote(entry.author)}; export DEPLOY_SOURCE=${shellQuote(source)}; ./scripts/deploy.sh serve`,
     onLine,
   );

@@ -1,11 +1,14 @@
-import { getSession } from "next-auth/react";
+import { getCachedSession } from "@/lib/auth/client-session";
+import { notifyPlaybackProgressSynced } from "@/lib/playback/progress-change-events";
 
 export type PostWatchProgressInput = {
   contentId: number;
   mediaType: "movie" | "tv";
   seasonNumber?: number;
   episodeNumber?: number;
+  contentCatalog?: "tmdb" | "anime" | null;
   anilistId?: number | null;
+  tmdbId?: number | null;
   episodeCompleted?: boolean;
   watchedSeconds?: number;
   durationSeconds?: number;
@@ -14,12 +17,12 @@ export type PostWatchProgressInput = {
 export async function postWatchProgressIfSignedIn(
   input: PostWatchProgressInput,
 ): Promise<void> {
-  const session = await getSession();
+  const session = await getCachedSession();
   if (!session?.user?.id) {
     return;
   }
 
-  await fetch("/api/watchlist/progress", {
+  const response = await fetch("/api/watchlist/progress", {
     method: "POST",
     keepalive: true,
     headers: {
@@ -34,7 +37,9 @@ export async function postWatchProgressIfSignedIn(
             episodeNumber: input.episodeNumber,
           }
         : {}),
+      ...(input.contentCatalog ? { contentCatalog: input.contentCatalog } : {}),
       ...(input.anilistId ? { anilistId: input.anilistId } : {}),
+      ...(input.tmdbId ? { tmdbId: input.tmdbId } : {}),
       ...(input.episodeCompleted ? { episodeCompleted: true } : {}),
       ...(input.watchedSeconds != null
         ? { watchedSeconds: input.watchedSeconds }
@@ -44,4 +49,6 @@ export async function postWatchProgressIfSignedIn(
         : {}),
     }),
   });
+  if (!response.ok) throw new Error("Failed to save watch progress");
+  notifyPlaybackProgressSynced(session.user.id);
 }

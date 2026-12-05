@@ -180,7 +180,8 @@ export class Demuxer {
     }
 
     switch (info.type) {
-      case 0: // Video
+      case 0: {
+        // Video
         track = {
           id: info.index,
           type: "video",
@@ -307,6 +308,7 @@ export class Demuxer {
           `Video Track Metadata: codec=${videoTrack.codec}, primaries=${videoTrack.colorPrimaries}, transfer=${videoTrack.colorTransfer}, matrix=${videoTrack.colorSpace}`,
         );
         break;
+      }
 
       case 1: // Audio
         track = {

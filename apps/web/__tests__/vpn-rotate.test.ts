@@ -14,9 +14,8 @@ describe("vpn-rotate", () => {
     delete process.env.SCRAPE_VPN_ROTATE_COUNTRIES;
   });
 
-  it("flags VidKing API host for rotate-on-429", () => {
-    expect(scrapeRateLimitRotateHostname("api.speedracelight.com")).toBe(true);
-    expect(scrapeRateLimitRotateHostname("api.wingsdatabase.com")).toBe(false);
+  it("does not rotate VPN on rate limits", () => {
+    expect(scrapeRateLimitRotateHostname("api.example.com")).toBe(false);
     expect(scrapeRateLimitRotateHostname("kaa.lt")).toBe(false);
   });
 

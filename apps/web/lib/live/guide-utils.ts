@@ -27,6 +27,8 @@ const buildCategoryOptions = (channels: LiveChannel[]) => {
 };
 
 const preferChannel = (left: LiveChannel, right: LiveChannel) => {
+  if (right.programs?.length && !left.programs?.length) return right;
+  if (left.programs?.length && !right.programs?.length) return left;
   if (left.logoUrl && !right.logoUrl) {
     return left;
   }
@@ -66,16 +68,15 @@ export const dedupeLiveChannels = (channels: LiveChannel[]) => {
   }
 
   for (const channel of bySourceUrl.values()) {
-    const existingById = byId.get(channel.id);
-    byId.set(
-      channel.id,
-      existingById ? preferChannel(existingById, channel) : channel,
-    );
+    // Incoming guide data owns the latest stream URL, even if schedule loading failed.
+    byId.set(channel.id, channel);
   }
 
   const hidiveChannels = [...byId.values()].filter(isAnimeXHidiveChannel);
   const preferredHidive =
-    hidiveChannels.find(isPlutoChannel) ?? hidiveChannels[0];
+    hidiveChannels.find((channel) => channel.programs?.length) ??
+    hidiveChannels.find(isPlutoChannel) ??
+    hidiveChannels[0];
 
   const dedupedChannels = [...byId.values()].filter((channel) => {
     if (!isAnimeXHidiveChannel(channel)) {
@@ -116,14 +117,75 @@ export const buildLiveChannelsResponse = (
   };
 };
 
+const GENERIC_GUIDE_NAMES = new Set(["tv", "hd", "sd", "channel", "live"]);
+
+export const normalizeGuideName = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\b(?:720p|1080p|480p|2160p|432p|4k|fhd|uhd|hd|sd)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const scheduleSignature = (programs: NonNullable<LiveChannel["programs"]>) =>
+  `${programs.length}|${programs[0]?.startsAt ?? ""}|${programs[0]?.title ?? ""}|${programs.at(-1)?.startsAt ?? ""}`;
+
+export const fillProgramsByUniqueName = (channels: LiveChannel[]) => {
+  const index = new Map<
+    string,
+    { programs: NonNullable<LiveChannel["programs"]>; signature: string } | null
+  >();
+
+  for (const channel of channels) {
+    const programs = channel.programs;
+
+    if (!programs?.length) {
+      continue;
+    }
+
+    const key = normalizeGuideName(channel.name);
+
+    if (key.length < 3 || GENERIC_GUIDE_NAMES.has(key)) {
+      continue;
+    }
+
+    const signature = scheduleSignature(programs);
+    const existing = index.get(key);
+
+    if (existing === undefined) {
+      index.set(key, { programs, signature });
+      continue;
+    }
+
+    if (existing && existing.signature !== signature) {
+      index.set(key, null);
+    }
+  }
+
+  return channels.map((channel) => {
+    if (channel.programs?.length) {
+      return channel;
+    }
+
+    const match = index.get(normalizeGuideName(channel.name));
+
+    if (!match?.programs.length) {
+      return channel;
+    }
+
+    return { ...channel, programs: match.programs };
+  });
+};
+
 export const mergeLiveChannelGuides = (
   current: LiveChannelsResponse,
   incoming: LiveChannelsResponse,
 ): LiveChannelsResponse => {
-  const channels = dedupeLiveChannels([
-    ...current.channels,
-    ...incoming.channels,
-  ]);
+  const channels = fillProgramsByUniqueName(
+    dedupeLiveChannels([...current.channels, ...incoming.channels]),
+  );
 
   return buildLiveChannelsResponse(channels, {
     guidePhase: "full",

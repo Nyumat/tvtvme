@@ -9,8 +9,14 @@ import {
   CarouselContent,
   CarouselItem,
 } from "@/components/ui/carousel";
+import {
+  useDetailPlayIntent,
+  usePrepareDetailPlayback,
+} from "@/hooks/use-prepare-detail-playback";
 import { Icons } from "@/lib/icons";
+import { cn } from "@/lib/utils";
 import { requestDetailPlay } from "@/lib/playback/detail-autoplay-href";
+import { navigateForward } from "@/lib/view-transitions";
 import { useMediaCardPrefetch } from "@/hooks/use-media-card-prefetch";
 import { tmdbImage } from "@/tmdb/utils";
 import Fade from "embla-carousel-fade";
@@ -22,6 +28,12 @@ import { match, P } from "ts-pattern";
 import { CarouselDetails } from "./hero-carousel";
 import type { MediaCarouselProps } from "./types";
 
+const detailHrefFor = (item: MediaCarouselProps["items"][number] | undefined) =>
+  match(item)
+    .with({ title: P.string, id: P.number }, (movie) => `/movies/${movie.id}`)
+    .with({ name: P.string, id: P.number }, (tvShow) => `/tvshows/${tvShow.id}`)
+    .otherwise(() => "#");
+
 export function MediaCarousel({ items }: MediaCarouselProps) {
   const [desktopCarouselApi, setDesktopCarouselApi] = useState<CarouselApi>();
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -32,6 +44,14 @@ export function MediaCarousel({ items }: MediaCarouselProps) {
   const mobileCurrent = items[currentIndex] ?? items[0];
   const { prefetch: prefetchMobileCurrent } =
     useMediaCardPrefetch(mobileCurrent);
+  const mobileHref = detailHrefFor(mobileCurrent);
+  const { prepare, playIntentHandlers } = usePrepareDetailPlayback();
+  const { intent: mobilePlayIntent, canPlay: canPlayMobileCurrent } =
+    useDetailPlayIntent({
+      href: mobileHref,
+      mediaType: mobileHref.startsWith("/tvshows/") ? "tv" : "movie",
+      contentId: mobileCurrent?.id ?? 0,
+    });
 
   const getMediaType = (item: (typeof items)[0]) => {
     return match(item)
@@ -276,55 +296,41 @@ export function MediaCarousel({ items }: MediaCarouselProps) {
         </div>
 
         <div className="flex justify-center gap-3 px-4 mt-4">
-          <span
+          {canPlayMobileCurrent ? (
+            <span
+              onPointerEnter={prefetchMobileCurrent}
+              onFocus={prefetchMobileCurrent}
+              onTouchStart={prefetchMobileCurrent}
+              className="inline-flex flex-1"
+            >
+              <Button
+                {...playIntentHandlers(mobilePlayIntent)}
+                onClick={() => {
+                  prepare(mobilePlayIntent, true);
+                  requestDetailPlay(router, mobileHref, {
+                    media: mobileCurrent,
+                    localCoords: mobilePlayIntent.localCoords,
+                  });
+                }}
+                size="lg"
+                variant="outline"
+                className="bg-white/10 backdrop-blur-xs text-white border-white/30 hover:bg-white/20 flex-1"
+              >
+                <Icons.play className="mr-2 h-4 w-4" />
+                Play
+              </Button>
+            </span>
+          ) : null}
+          <Button
             onPointerEnter={prefetchMobileCurrent}
             onFocus={prefetchMobileCurrent}
-            onTouchStart={prefetchMobileCurrent}
-            className="inline-flex flex-1"
-          >
-            <Button
-              onClick={() => {
-                const current = items[currentIndex];
-                const href = match(current)
-                  .with(
-                    { title: P.string, id: P.number },
-                    (movie) => `/movies/${movie.id}`,
-                  )
-                  .with(
-                    { name: P.string, id: P.number },
-                    (tvShow) => `/tvshows/${tvShow.id}`,
-                  )
-                  .otherwise(() => "#");
-                requestDetailPlay((target) => router.push(target), href, {
-                  media: current,
-                });
-              }}
-              size="lg"
-              variant="outline"
-              className="bg-white/10 backdrop-blur-xs text-white border-white/30 hover:bg-white/20 flex-1"
-            >
-              <Icons.play className="mr-2 h-4 w-4" />
-              Play
-            </Button>
-          </span>
-          <Button
-            onClick={() => {
-              const current = items[currentIndex];
-              const href = match(current)
-                .with(
-                  { title: P.string, id: P.number },
-                  (movie) => `/movies/${movie.id}`,
-                )
-                .with(
-                  { name: P.string, id: P.number },
-                  (tvShow) => `/tvshows/${tvShow.id}`,
-                )
-                .otherwise(() => "#");
-              router.push(href);
-            }}
-            size="default"
+            onClick={() => navigateForward(router, mobileHref)}
+            size={canPlayMobileCurrent ? "default" : "lg"}
             variant="outline"
-            className="bg-white/10 backdrop-blur-xs text-white border-white/30 hover:bg-white/20"
+            className={cn(
+              "bg-white/10 backdrop-blur-xs text-white border-white/30 hover:bg-white/20",
+              !canPlayMobileCurrent && "flex-1",
+            )}
           >
             <Info className="mr-2 h-4 w-4" />
             More Info

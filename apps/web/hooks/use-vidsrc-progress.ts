@@ -1,136 +1,127 @@
 "use client";
 
 import {
-  isSingleVidsrcProgressEntry,
+  normalizeVidsrcProgressPayload,
   persistVidsrcProgressPayload,
-  type VidsrcProgressEntry,
-  type VidsrcProgressMap,
+  type NormalizedVidsrcProgress,
   VIDSRC_PROGRESS_STORAGE_KEY,
 } from "@/lib/playback/vidsrc-progress-storage";
-import { logger } from "@/lib/utils";
+import { progressStorageKey } from "@/lib/playback/progress-storage";
+import { isContinueWatchingDismissalActive } from "@/lib/playback/continue-watching-dismiss";
 import { postWatchProgressIfSignedIn } from "@/lib/watchlist/post-watch-progress";
+import { logger } from "@/lib/utils";
 import { useEffect, useRef } from "react";
+import { useSession } from "next-auth/react";
 
 export { VIDSRC_PROGRESS_STORAGE_KEY };
 
-interface VidsrcMediaMessage {
-  type: "MEDIA_DATA";
-  data: VidsrcProgressEntry | VidsrcProgressMap;
-}
+const SYNC_INTERVAL_MS = 30_000;
 
-function isVidsrcOrigin(origin: string): boolean {
+/** Bind the existing VidSrc origin allowlist to the actual active embed window. */
+export function trustedVidsrcProgressEntries(
+  event: MessageEvent,
+): NormalizedVidsrcProgress[] {
+  if (
+    !event.source ||
+    !event.data ||
+    typeof event.data !== "object" ||
+    event.data.type !== "MEDIA_DATA"
+  )
+    return [];
+  let origin: URL;
   try {
-    const host = new URL(origin).hostname;
-    return host === "vidsrc.wtf" || host.endsWith(".vidsrc.wtf");
+    origin = new URL(event.origin);
   } catch {
-    return false;
+    return [];
   }
-}
+  if (
+    origin.protocol !== "https:" ||
+    origin.port ||
+    origin.origin !== event.origin ||
+    !(
+      origin.hostname === "vidsrc.wtf" ||
+      origin.hostname.endsWith(".vidsrc.wtf")
+    )
+  )
+    return [];
 
-function isMediaMessage(data: unknown): data is VidsrcMediaMessage {
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    (data as { type?: unknown }).type === "MEDIA_DATA" &&
-    "data" in data
-  );
-}
-
-/**
- * Picks the most recently updated entry so we can sync a single item to the
- * app's watchlist progress endpoint even when the player emits its full map.
- */
-function pickLatestEntry(
-  data: VidsrcProgressEntry | VidsrcProgressMap,
-): VidsrcProgressEntry | null {
-  if (isSingleVidsrcProgressEntry(data)) {
-    return data;
-  }
-
-  let latest: VidsrcProgressEntry | null = null;
-  for (const entry of Object.values(data)) {
-    if (!entry || typeof entry.id !== "string") continue;
-    if (!latest || (entry.last_updated ?? 0) > (latest.last_updated ?? 0)) {
-      latest = entry;
+  for (const frame of document.querySelectorAll<HTMLIFrameElement>(
+    "[data-hero-playback] iframe",
+  )) {
+    if (frame.contentWindow !== event.source) continue;
+    let url: URL;
+    try {
+      url = new URL(frame.src);
+    } catch {
+      continue;
     }
+    if (url.origin !== origin.origin) continue;
+    const match =
+      /^\/[1-4]\/(movie|tv)\/([1-9]\d*)(?:\/([1-9]\d*)\/([1-9]\d*))?\/?$/.exec(
+        url.pathname,
+      );
+    if (!match) continue;
+    return normalizeVidsrcProgressPayload(event.data.data).filter(
+      ({ key }) =>
+        key.mediaType === match[1] &&
+        key.contentId === Number(match[2]) &&
+        (key.mediaType === "movie" ||
+          (key.seasonNumber === Number(match[3]) &&
+            key.episodeNumber === Number(match[4]))),
+    );
   }
-  return latest;
+  return [];
 }
 
-/**
- * Listens for watch-progress messages emitted by the VidSrc Mirror embed.
- *
- * Two things happen on each `MEDIA_DATA` event:
- * 1. The payload is persisted to localStorage under the key the embed expects,
- *    powering its native "Continue Watching" UI.
- * 2. The most-recently-updated title is synced to our own
- *    `/api/watchlist/progress` endpoint (authenticated users only) so the
- *    in-app continue-watching stays in sync with what the user actually watched.
- */
+/** Persist only the active embed's title/episode through the app's normalized ledger. */
 export function useVidsrcProgress(): void {
-  const lastSyncedRef = useRef<string | null>(null);
+  const { data: session } = useSession();
+  const userId = session?.user?.id;
+  const lastSyncedRef = useRef<{ key: string; at: number } | null>(null);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-
-    const syncToWatchlist = async (entry: VidsrcProgressEntry) => {
-      const contentId = Number.parseInt(entry.id, 10);
-      if (!Number.isFinite(contentId) || contentId <= 0) return;
-
-      let seasonNumber: number | undefined;
-      let episodeNumber: number | undefined;
-
-      if (entry.type === "tv") {
-        seasonNumber = entry.last_season_watched
-          ? Number.parseInt(entry.last_season_watched, 10)
-          : undefined;
-        episodeNumber = entry.last_episode_watched
-          ? Number.parseInt(entry.last_episode_watched, 10)
-          : undefined;
-        if (
-          !seasonNumber ||
-          !episodeNumber ||
-          !Number.isFinite(seasonNumber) ||
-          !Number.isFinite(episodeNumber)
-        ) {
-          return;
-        }
-      }
-
-      const syncKey = `${contentId}-${entry.type}-${seasonNumber ?? ""}-${episodeNumber ?? ""}`;
-      if (lastSyncedRef.current === syncKey) return;
-
-      lastSyncedRef.current = syncKey;
-
-      await postWatchProgressIfSignedIn({
-        contentId,
-        mediaType: entry.type,
-        seasonNumber,
-        episodeNumber,
-      });
-    };
-
+    lastSyncedRef.current = null;
+    let active = true;
     const handleMessage = (event: MessageEvent) => {
-      if (!isVidsrcOrigin(event.origin)) return;
-      if (!isMediaMessage(event.data)) return;
-
-      const mediaData = event.data.data;
-
-      try {
-        persistVidsrcProgressPayload(mediaData);
-      } catch (error) {
-        logger.error("Failed to persist VidSrc progress", error);
-      }
-
-      const latest = pickLatestEntry(mediaData);
-      if (latest) {
-        void syncToWatchlist(latest).catch((error) => {
+      const entries = trustedVidsrcProgressEntries(event);
+      for (const { key, watched, duration } of entries) {
+        // Reuse the same validated ledger writer as native playback. Keep all
+        // writes synchronous so guest progress survives pagehide immediately.
+        if (isContinueWatchingDismissalActive(key.mediaType, key.contentId)) {
+          continue;
+        }
+        persistVidsrcProgressPayload({
+          id: String(key.contentId),
+          type: key.mediaType,
+          progress: { watched, duration },
+          ...(key.mediaType === "tv"
+            ? {
+                last_season_watched: String(key.seasonNumber),
+                last_episode_watched: String(key.episodeNumber),
+              }
+            : {}),
+        });
+        if (!userId) continue;
+        const syncKey = progressStorageKey(key);
+        const previous = lastSyncedRef.current;
+        const now = Date.now();
+        if (previous?.key === syncKey && now - previous.at < SYNC_INTERVAL_MS)
+          continue;
+        lastSyncedRef.current = { key: syncKey, at: now };
+        void postWatchProgressIfSignedIn({
+          ...key,
+          watchedSeconds: watched,
+          durationSeconds: duration,
+        }).catch((error) => {
+          if (active) lastSyncedRef.current = null;
           logger.error("Failed to sync VidSrc progress to watchlist", error);
         });
       }
     };
-
     window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
-  }, []);
+    return () => {
+      active = false;
+      window.removeEventListener("message", handleMessage);
+    };
+  }, [userId]);
 }

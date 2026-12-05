@@ -8,23 +8,21 @@ export const HERO_MEDIA_TRANSITION: Transition = {
   ease: "easeInOut",
 };
 
+/** CSS opacity transition — keep in sync with {@link HERO_MEDIA_TRANSITION}. */
+export const HERO_MEDIA_OPACITY_TRANSITION_CLASS =
+  "transition-opacity duration-[1400ms] ease-in-out";
+
 export const HERO_AMBIENT_VIDEO_MASK =
   "linear-gradient(to top, transparent 0%, black 34%)";
 
-interface HeroMediaOverlayProps {
-  isAmbientBackdropActive: boolean;
-}
-
-export function HeroMediaOverlay({
-  isAmbientBackdropActive,
-}: HeroMediaOverlayProps) {
+export function HeroMediaOverlay() {
   return (
     <motion.div
       aria-hidden
       className="pointer-events-none absolute inset-0 z-10"
       style={{ backgroundImage: HERO_STATIC_OVERLAY }}
       initial={false}
-      animate={{ opacity: isAmbientBackdropActive ? 0 : 1 }}
+      animate={{ opacity: 1 }}
       transition={HERO_MEDIA_TRANSITION}
     />
   );

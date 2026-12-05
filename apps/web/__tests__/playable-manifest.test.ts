@@ -6,7 +6,7 @@ import {
   toPlayableManifestFromDirect,
   toPlayableManifestFromScrape,
 } from "@/lib/playback/to-playable-manifest";
-import type { DirectStream } from "@nyumatflix/playback";
+import type { DirectStream } from "@tvtvme/playback";
 import { selectPlaybackShellEngine } from "@/lib/playback/select-playback-engine";
 
 const directStream: DirectStream = {
@@ -23,8 +23,8 @@ const directStream: DirectStream = {
 describe("toPlayableManifestFromScrape", () => {
   it("maps scrape HLS payload", () => {
     const manifest = toPlayableManifestFromScrape({
-      providerId: "vidking",
-      providerName: "VidKing",
+      providerId: "vidsrc",
+      providerName: "VidSrc",
       playUrl: "/api/scrape/play/token/master.m3u8",
       streamKind: "hls",
       subtitles: [{ lang: "en", url: "/subs/en.vtt" }],
@@ -32,7 +32,7 @@ describe("toPlayableManifestFromScrape", () => {
 
     expect(manifest.origin).toBe("scrape");
     expect(manifest.kind).toBe("hls");
-    expect(manifest.providerId).toBe("vidking");
+    expect(manifest.providerId).toBe("vidsrc");
     expect(manifest.subtitles).toHaveLength(1);
   });
 
@@ -48,6 +48,32 @@ describe("toPlayableManifestFromScrape", () => {
     expect(manifest.origin).toBe("direct");
     expect(manifest.fallbackUrl).toBe("https://example.com/fallback.mp4");
   });
+
+  it.each([undefined, 0, 2])(
+    "handles direct sidecars with %s native tracks",
+    (nativeSubtitleTrackCount) => {
+      const manifest = toPlayableManifestFromScrape({
+        providerId: "direct",
+        providerName: "Direct",
+        playUrl: "https://example.com/avatar.mkv",
+        directPlayback: "extended",
+        nativeSubtitleTrackCount,
+        subtitles: [{ lang: "en", url: "https://sub.example/en.vtt" }],
+        qualities: [
+          {
+            label: "source",
+            url: "https://example.com/avatar.mkv",
+            subtitles: [{ lang: "en", url: "https://sub.example/en.vtt" }],
+          },
+        ],
+      });
+
+      expect(manifest.subtitles).toHaveLength(nativeSubtitleTrackCount ? 0 : 1);
+      expect(manifest.qualities?.[0]?.subtitles?.length ?? 0).toBe(
+        nativeSubtitleTrackCount ? 0 : 1,
+      );
+    },
+  );
 
   it("infers dash kind from play url", () => {
     const manifest = toPlayableManifestFromScrape({
@@ -99,8 +125,8 @@ describe("selectPlaybackShellEngine", () => {
 
   it("routes movi preference for scrape hls", () => {
     const manifest = toPlayableManifestFromScrape({
-      providerId: "vidking",
-      providerName: "VidKing",
+      providerId: "vidsrc",
+      providerName: "VidSrc",
       playUrl: "https://example.com/play.m3u8",
     });
     expect(selectPlaybackShellEngine(manifest, { userEngine: "movi" })).toBe(

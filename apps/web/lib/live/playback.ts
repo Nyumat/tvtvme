@@ -2,37 +2,16 @@ import {
   getOpenStreamPlaybackConfig,
   isAllowedOpenStreamHost,
   isAllowedOpenStreamUrl,
+  registerOpenStreamUrl,
 } from "@/lib/live/open-stream-registry";
 
-export const DULO_REFERER = "https://dulo.tv/";
 const DEFAULT_OPEN_STREAM_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-const DULO_STREAM_HOSTS = new Set([
-  "images.dulo.tv",
-  "hey.dulo.tv",
-  "bridge.dulo.tv",
-]);
-
-const MAX_ENCODED_URL_LENGTH = 4096;
-
-export const isAllowedDuloStreamUrl = (value: string) => {
-  try {
-    const parsed = new URL(value);
-    const isAllowedPath = /^\/memfs\/.+\.(?:m3u8|ts)$/i.test(parsed.pathname);
-
-    return (
-      parsed.protocol === "https:" &&
-      DULO_STREAM_HOSTS.has(parsed.hostname) &&
-      isAllowedPath
-    );
-  } catch {
-    return false;
-  }
-};
+const MAX_ENCODED_URL_LENGTH = 16_384;
 
 export const isAllowedLiveStreamUrl = (value: string) =>
-  isAllowedDuloStreamUrl(value) || isAllowedOpenStreamUrl(value);
+  isAllowedOpenStreamUrl(value);
 
 export const encodeLiveStreamUrl = (url: string) =>
   Buffer.from(url, "utf8").toString("base64url");
@@ -65,6 +44,82 @@ const suffixForUrl = (url: string) => {
 export const buildLivePlayUrl = (upstreamUrl: string) =>
   `/api/live/play/${encodeLiveStreamUrl(upstreamUrl)}/${suffixForUrl(upstreamUrl)}`;
 
+const STREAM_ASSET = /\.(?:m3u8|ts|key|m4s|mp4|vtt)(?:[?#].*|$)/i;
+
+const playbackConfigFor = (url: string) =>
+  getOpenStreamPlaybackConfig(url) ?? {};
+
+export const allowLiveStreamRedirect = (
+  sourceUrl: string,
+  finalUrl: string,
+) => {
+  if (!finalUrl || finalUrl === sourceUrl) {
+    return;
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(finalUrl);
+  } catch {
+    return;
+  }
+
+  if (parsed.protocol !== "https:") {
+    return;
+  }
+
+  registerOpenStreamUrl(parsed.toString(), playbackConfigFor(sourceUrl));
+};
+
+export const registerReachedLiveAssets = (
+  content: string,
+  manifestUrl: string,
+  sourceUrl = manifestUrl,
+) => {
+  const config = playbackConfigFor(sourceUrl);
+  const register = (value: string) => {
+    try {
+      const resolved = new URL(value, manifestUrl);
+
+      if (resolved.protocol !== "https:") {
+        return;
+      }
+
+      const target = `${resolved.pathname}${resolved.search}`;
+
+      if (!STREAM_ASSET.test(target) || /beacon/i.test(resolved.toString())) {
+        return;
+      }
+
+      registerOpenStreamUrl(resolved.toString(), config);
+    } catch {
+      void 0;
+    }
+  };
+
+  register(manifestUrl);
+
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      continue;
+    }
+
+    if (trimmed.startsWith("#")) {
+      for (const match of trimmed.matchAll(/URI="([^"]+)"/g)) {
+        if (match[1]) {
+          register(match[1]);
+        }
+      }
+      continue;
+    }
+
+    register(trimmed);
+  }
+};
+
 const resolvePlaylistLine = (line: string, manifestUrl: string) => {
   const trimmed = line.trim();
 
@@ -83,6 +138,18 @@ export const rewriteLivePlaylist = (content: string, manifestUrl: string) =>
   content
     .split(/\r?\n/)
     .map((line) => {
+      if (line.trim().startsWith("#")) {
+        return line.replace(/URI="([^"]+)"/g, (attribute, uri: string) => {
+          try {
+            const resolved = new URL(uri, manifestUrl).toString();
+            return isAllowedLiveStreamUrl(resolved)
+              ? `URI="${buildLivePlayUrl(resolved)}"`
+              : attribute;
+          } catch {
+            return attribute;
+          }
+        });
+      }
       const resolved = resolvePlaylistLine(line, manifestUrl);
 
       if (!resolved || !isAllowedLiveStreamUrl(resolved)) {
@@ -109,15 +176,11 @@ export const liveUpstreamHeaders = (
     }
   } else {
     try {
-      const hostname = new URL(upstreamUrl).hostname;
-
-      if (isAllowedOpenStreamHost(hostname)) {
+      if (isAllowedOpenStreamHost(new URL(upstreamUrl).hostname)) {
         headers["User-Agent"] = DEFAULT_OPEN_STREAM_USER_AGENT;
-      } else {
-        headers.Referer = DULO_REFERER;
       }
     } catch {
-      headers.Referer = DULO_REFERER;
+      void 0;
     }
   }
 

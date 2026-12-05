@@ -1,5 +1,6 @@
 /** player integration: load element.js as an ES module script (never webpack-bundle it). */
 import { PLAYER_ASSET_VERSION } from "@/lib/player/player-asset.generated";
+import { toStreamOriginUrl } from "@/lib/stream-origin";
 
 export const PLAYER_SCRIPT = `/vendor/player/element.js?v=${PLAYER_ASSET_VERSION}`;
 export const MOVI_PLAYER_SCRIPT = PLAYER_SCRIPT;
@@ -170,7 +171,10 @@ function injectPlayerScript(src: string, datasetKey: string): Promise<void> {
       );
       script.addEventListener(
         "error",
-        () => reject(new Error(`Failed to load ${src}`)),
+        () => {
+          script.remove();
+          reject(new Error(`Failed to load ${src}`));
+        },
         { once: true },
       );
       document.head.appendChild(script);
@@ -236,9 +240,11 @@ export const loadPlayer = loadMoviPlayer;
 
 export function resolveMoviMediaUrl(src: string): string {
   if (src.startsWith("http://") || src.startsWith("https://")) {
-    return src;
+    return toStreamOriginUrl(src);
   }
-  return `${window.location.origin}${src.startsWith("/") ? src : `/${src}`}`;
+  const path = src.startsWith("/") ? src : `/${src}`;
+  const streamUrl = toStreamOriginUrl(path);
+  return streamUrl !== path ? streamUrl : `${window.location.origin}${path}`;
 }
 
 export const resolvePlayerMediaUrl = resolveMoviMediaUrl;

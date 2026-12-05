@@ -2,6 +2,15 @@ import type { EpisodeInfo } from "@/lib/domain/episodes";
 import type { BecauseYouWatchedResult } from "@/lib/personalization/because-you-watched";
 import type { RecentlyWatchedItem } from "@/lib/playback/recently-watched";
 
+export const PERSONALIZED_HOME_SECTIONS = [
+  "recentlyWatched",
+  "upNext",
+  "becauseYouWatched",
+] as const;
+
+export type PersonalizedHomeSection =
+  (typeof PERSONALIZED_HOME_SECTIONS)[number];
+
 export type SerializedEpisodeInfo = Omit<
   EpisodeInfo,
   "nextEpisodeDate" | "latestEpisodeAirDate"

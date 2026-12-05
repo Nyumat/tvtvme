@@ -6,7 +6,11 @@ import {
   resolveAniBridgePlaybackCoords,
 } from "@/lib/anime/anibridge-mappings";
 import { advanceFribbPlaybackAcrossSpecialSequels } from "@/lib/anime/split-cour-appendix";
-import { getKnownSpecialSequelIds } from "@/lib/anime/special-sequel-appendix";
+import {
+  isSpecialAnilistEntry,
+  resolveSpecialSequelChain,
+  type SpecialSeasonContext,
+} from "@/lib/anime/special-seasons";
 import { resolveAnilistToTmdbShow } from "@/lib/anime/cross-id-resolver";
 import { resolveSeasonSegments } from "@/lib/anime/resolve-season-segments";
 import { resolveSegmentEpisodeCoords } from "@/lib/anime/resolve-segment-episode-coords";
@@ -58,23 +62,28 @@ const enrichCoordsWithAnilistMeta = async (
   };
 };
 
-const applySpecialSequelAdvance = async (input: {
-  anilistId: number;
-  relativeEpisode: number;
-  segmentStart: number;
-}): Promise<{
+const applySpecialSequelAdvance = async (
+  input: {
+    anilistId: number;
+    relativeEpisode: number;
+    segmentStart: number;
+  },
+  ctx: SpecialSeasonContext,
+): Promise<{
   anilistId: number;
   relativeEpisode: number;
   segmentStart: number;
 }> => {
-  const knownSequelId = getKnownSpecialSequelIds(input.anilistId)[0];
-  if (knownSequelId) {
+  const offlineSequelId = isSpecialAnilistEntry(ctx, input.anilistId)
+    ? resolveSpecialSequelChain(ctx, input.anilistId)[0]
+    : undefined;
+  if (offlineSequelId) {
     return advanceFribbPlaybackAcrossSpecialSequels({
       anilistId: input.anilistId,
       relativeEpisode: input.relativeEpisode,
       segmentStart: input.segmentStart,
       episodeCount: peekAnilistMediaMeta(input.anilistId)?.episodes,
-      sequelSpecialId: knownSequelId,
+      sequelSpecialId: offlineSequelId,
     });
   }
 
@@ -246,7 +255,11 @@ const resolveAnimePlaybackCoordsFromTmdb = async (input: {
   );
   if (!fribb) return null;
 
-  const adjusted = await applySpecialSequelAdvance(fribb);
+  const adjusted = await applySpecialSequelAdvance(fribb, {
+    mappings,
+    fribbRows,
+    tmdbShowId: input.tmdbShowId,
+  });
 
   return enrichCoordsWithAnilistMeta({
     anilistId: adjusted.anilistId,

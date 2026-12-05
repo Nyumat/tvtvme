@@ -16,6 +16,7 @@
       "!**/yarn.lock",
       "!**/package-lock.json",
       "!**/public",
+      "!apps/web/seek.tmp.mjs",
       "!**/lodash.d.ts",
       "!**/jest.config.js"
     ]
@@ -132,6 +133,15 @@
     }
   },
   "overrides": [
+    {
+      "includes": ["**/__tests__/fixtures/moviesapi-spa-bundle-snippet.js"],
+      "formatter": {
+        "enabled": false
+      },
+      "linter": {
+        "enabled": false
+      }
+    },
     {
       "includes": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
       "linter": {

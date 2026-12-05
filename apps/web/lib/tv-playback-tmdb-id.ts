@@ -13,12 +13,33 @@ export function readMappedTmdbTvIdFromMedia(media: MediaItem): number | null {
     : null;
 }
 
+const readMappedTmdbIdForRoute = (
+  media: MediaItem,
+  tvShowId: string | null,
+  catalog: TvDetailCatalog | null,
+): number | null => {
+  const mappedTmdbId = readMappedTmdbTvIdFromMedia(media);
+  if (mappedTmdbId === null) {
+    return null;
+  }
+
+  const isAnilistBacked =
+    catalog === "anime" ||
+    (tvShowId !== null && isAnilistBackedTvRouteId(tvShowId, catalog));
+  return isAnilistBacked ? mappedTmdbId : null;
+};
+
 /** TMDB id for stream discovery / direct playback — never the AniList route slug. */
 export function resolveTvPlaybackTmdbId(
   tvShowId: string | null,
   media: MediaItem,
   catalog: TvDetailCatalog | null = null,
 ): number | null {
+  const mappedTmdbId = readMappedTmdbIdForRoute(media, tvShowId, catalog);
+  if (mappedTmdbId !== null) {
+    return mappedTmdbId;
+  }
+
   if (!tvShowId) {
     return normalizeTvContentKey(media.id);
   }

@@ -8,7 +8,7 @@ import {
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
 import { useFeatureFlagsOptional } from "@/components/providers/feature-flags-provider";
 import { useHasUserInteracted } from "@/lib/media/autoplay-unlock";
-import { useVideasyTrailerStream } from "@/hooks/use-videasy-trailer-stream";
+import { useImdbTrailerStream } from "@/hooks/use-imdb-trailer-stream";
 import useMedia from "@/hooks/useMedia";
 import type { CardPreviewSource } from "@/lib/catalog-card-presentation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -26,13 +26,12 @@ export type UseCardHoverPreviewResult = {
   isPreviewActive: boolean;
   isPreviewEligible: boolean;
   isPreviewPlaying: boolean;
-  /** True once a playable trailer is known for this card. */
   isTrailerAvailable: boolean;
   isUnmuted: boolean;
   toggleUnmute: () => void;
   mp4Url: string | null;
   hlsUrl: string | null;
-  streamStatus: ReturnType<typeof useVideasyTrailerStream>["status"];
+  streamStatus: ReturnType<typeof useImdbTrailerStream>["status"];
   handleStreamError: () => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
@@ -80,7 +79,7 @@ export const useCardHoverPreview = ({
   const streamSource =
     previewSource?.kind === "stream" ? previewSource : undefined;
 
-  const { mp4Url, hlsUrl, status, handleStreamError } = useVideasyTrailerStream(
+  const { mp4Url, hlsUrl, status, handleStreamError } = useImdbTrailerStream(
     streamSource,
     streamEnabled && Boolean(streamSource),
     { initialStreamDelayMs: CARD_STREAM_DELAY_MS },
@@ -109,8 +108,6 @@ export const useCardHoverPreview = ({
     dwellTimerRef.current = window.setTimeout(() => {
       claimCardHoverPreview(previewId);
       setHoverArmed(true);
-      // With sound only when the browser will allow it (post-gesture) and the
-      // user hasn't explicitly muted a previous preview.
       if (userInteractedRef.current && !manualMuteRef.current) {
         setIsUnmuted(true);
       }
@@ -147,8 +144,6 @@ export const useCardHoverPreview = ({
     });
   }, []);
 
-  // If the user interacts while a preview is already playing muted, upgrade it
-  // to sound (the gesture unlocks unmuted playback).
   useEffect(() => {
     if (userInteracted && hoverArmed && !manualMuteRef.current) {
       setIsUnmuted(true);

@@ -43,6 +43,12 @@ export const EpisodeSchema = z.object({
   vote_count: z.number().optional(),
   sourceAnilistId: z.number().int().positive().optional(),
   sourceEpisodeNumber: z.number().int().positive().optional(),
+  /** TMDB season that owns this episode (0 for specials). Display season index can differ. */
+  sourceTmdbSeasonNumber: z.number().int().nonnegative().optional(),
+  /** Absolute episode number inside `sourceTmdbSeasonNumber`. */
+  sourceTmdbEpisodeNumber: z.number().int().positive().optional(),
+  /** SPECIAL/OVA entry; never counted as a cour in the part picker. */
+  isSpecial: z.boolean().optional(),
 });
 
 export const SeasonSchema = z.object({

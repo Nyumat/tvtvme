@@ -1,13 +1,19 @@
 import type { ScrapePlaybackPayload } from "@/lib/playback/to-playable-manifest";
 import type { ScrapeItemStatus } from "@/lib/scrape/types";
 
+import { logSourceResolveTelemetry } from "@/lib/playback/source-resolve-telemetry";
+
 export const SOURCE_LOOKUP_CACHE_MAX_ENTRIES = 3;
-export const SOURCE_LOOKUP_CACHE_TTL_MS = 60_000;
+/** Only bridge discovery and Play. Resolved media URLs can expire independently. */
+export const SOURCE_LOOKUP_CACHE_TTL_MS = 10_000;
+/** Grace window so play can join an in-flight prefetch before it is aborted. */
+export const SOURCE_LOOKUP_RELEASE_GRACE_MS = 250;
 
 export type SourceLookupItemPatch = {
   providerId: string;
   status: ScrapeItemStatus;
   error?: string;
+  payload?: ScrapePlaybackPayload;
 };
 
 export type SourceLookupWinner = {
@@ -62,7 +68,7 @@ export const createSourceLookupCache = ({
   maxEntries = SOURCE_LOOKUP_CACHE_MAX_ENTRIES,
   ttlMs = SOURCE_LOOKUP_CACHE_TTL_MS,
   now = Date.now,
-  releaseGraceMs = 0,
+  releaseGraceMs = SOURCE_LOOKUP_RELEASE_GRACE_MS,
 }: {
   maxEntries?: number;
   ttlMs?: number;
@@ -186,6 +192,16 @@ export const createSourceLookupCache = ({
       };
 
       const handleAbort = () => {
+        const successfulProviderIds = [...entry.items.values()]
+          .filter((patch) => patch.status === "success")
+          .map((patch) => patch.providerId);
+        if (successfulProviderIds.length > 0) {
+          logSourceResolveTelemetry({
+            type: "lookup_aborted_with_success",
+            lookupKey: key,
+            providerIds: successfulProviderIds,
+          });
+        }
         release();
         resolve({ winner: null, cached: false });
       };

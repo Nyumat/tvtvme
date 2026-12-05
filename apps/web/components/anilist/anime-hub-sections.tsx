@@ -3,6 +3,7 @@ import {
   type IndexFeatureHeroItem,
 } from "@/components/catalog/index-feature-hero";
 import { ContentRow } from "@/components/content/content-row";
+import { getTvPlayEligibleIds } from "@/lib/server/tv-play-eligibility";
 import type { PageBackdrop } from "@/components/hero/ambient-page-backdrop";
 import { ContentReveal } from "@/components/layout/page-loading/content-reveal";
 import { buildHeroBackdropFromItem } from "@/lib/hero-hub-backdrops";
@@ -26,9 +27,10 @@ import {
   fetchAnimeHubSeasonPopularRaw,
   fetchAnimeHubTopRatedRaw,
   fetchAnimeHubTrendingRaw,
+  buildAnimeHubSeasonPopularLink,
   getAnimeHubLinks,
-  getAnimeHubSeasonLabel,
 } from "@/lib/server/anime-hub-data";
+import { getRequestAnimeSeasonContext } from "@/lib/server/anime-season-request";
 import {
   ANIME_HUB_MIN_VISIBLE_ROW,
   ANIME_HUB_ROW_CAROUSEL,
@@ -133,6 +135,7 @@ export async function AnimeHubHero() {
   if (!feature) {
     return null;
   }
+  const mediaType = feature.item.media_type === "movie" ? "movie" : "tv";
 
   return (
     <ContentReveal>
@@ -140,9 +143,18 @@ export async function AnimeHubHero() {
         variant="anime"
         item={feature.item}
         items={feature.items}
-        mediaType={feature.item.media_type === "movie" ? "movie" : "tv"}
+        mediaType={mediaType}
         label="Trending"
         priority
+        playEligibleIds={
+          mediaType === "tv"
+            ? getTvPlayEligibleIds(
+                (feature.items?.length ? feature.items : [feature.item]).map(
+                  (item) => item.id,
+                ),
+              )
+            : undefined
+        }
       />
     </ContentReveal>
   );
@@ -192,14 +204,14 @@ export async function AnimeHubPopularCarousel() {
 }
 
 export async function AnimeHubSeasonCarousel() {
+  const season = await getRequestAnimeSeasonContext();
   const raw = await fetchAnimeHubSeasonPopularRaw();
   const items = await enrichAnimeHubStandardRow(raw);
-  const links = getAnimeHubLinks();
 
   return (
     <HubTrendCarousel
-      title={getAnimeHubSeasonLabel()}
-      href={links.seasonPopular}
+      title={season.featuredLabel}
+      href={buildAnimeHubSeasonPopularLink(season)}
       items={items}
     />
   );

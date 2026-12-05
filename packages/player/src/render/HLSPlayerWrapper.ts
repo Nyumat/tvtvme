@@ -1,16 +1,15 @@
-import Hls from "hls.js";
+import Hls, { type ManifestParsedData } from "hls.js";
 import { EventEmitter } from "../events/EventEmitter";
 import {
   PlayerEventMap,
   PlayerState,
   PlayerConfig,
-  Track,
   VideoTrack,
   AudioTrack,
   SubtitleTrack,
 } from "../types";
 import { CanvasRenderer } from "./CanvasRenderer";
-import { TrackManager } from "../core/TrackManager";
+import { isTilesPlaylistUrl, TrackManager } from "../core/TrackManager";
 import { Logger } from "../utils/Logger";
 import {
   applyStreamVideoVisibility,
@@ -22,12 +21,18 @@ import { applyNativeManifestTextTrackSelection } from "./native-manifest-subtitl
 
 const TAG = "HLSPlayerWrapper";
 
+const hlsLevelPlaylistUrl = (url: string | string[] | undefined): string => {
+  if (Array.isArray(url)) return url[0] ?? "";
+  return url ?? "";
+};
+
 // Scrape/VOD recovery tuning — mirrors apps/web/lib/scrape/hls-quality.ts
 // (PLAYING_FRAG_LOADING_TIMEOUT_MS / MAX_RETRY, stall grace + cooldown).
 const PLAYING_FRAG_LOADING_TIMEOUT_MS = 45_000;
 const PLAYING_FRAG_LOADING_MAX_RETRY = 2;
 const STALL_RECOVERY_STARTUP_GRACE_MS = 5_000;
 const STALL_RECOVERY_COOLDOWN_MS = 2_000;
+const MAX_STALL_RECOVERIES = 3;
 const SCRAPE_STALL_RECOVERY_DETAILS = new Set([
   "bufferStalledError",
   "bufferSeekOverHole",
@@ -133,6 +138,10 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
   private frameCallbackId: number | null = null;
   private _framesRendered: number = 0;
   private readonly videoPlayGate = new VideoPlayGate();
+  private spinnerWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private spinnerWatchdogGeneration = 0;
+  private onHlsPlaybackProgress: ((reset?: boolean) => void) | null = null;
+  private onHlsStallTimeout: (() => void) | null = null;
 
   constructor(config: PlayerConfig) {
     super();
@@ -156,19 +165,22 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
     this.setupEventHandlers();
 
-    this.trackManager.on("subtitleTrackChange", (track: SubtitleTrack | null) => {
-      if (this.hls) {
-        this.hls.subtitleTrack = track ? track.id : -1;
-        Logger.info(
-          TAG,
-          track
-            ? `Selected HLS subtitle track ${track.id} (${track.language || track.label || ""})`
-            : "HLS subtitles disabled",
-        );
-        return;
-      }
-      this.applyNativeTextTrackSelection(track);
-    });
+    this.trackManager.on(
+      "subtitleTrackChange",
+      (track: SubtitleTrack | null) => {
+        if (this.hls) {
+          this.hls.subtitleTrack = track ? track.id : -1;
+          Logger.info(
+            TAG,
+            track
+              ? `Selected HLS subtitle track ${track.id} (${track.language || track.label || ""})`
+              : "HLS subtitles disabled",
+          );
+          return;
+        }
+        this.applyNativeTextTrackSelection(track);
+      },
+    );
 
     this.trackManager.on("audioTrackChange", (track: AudioTrack | null) => {
       if (!track) {
@@ -192,6 +204,7 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
         // Handle Auto (-1)
         if (levelId === -1) {
+          this.hls.autoLevelCapping = -1;
           if (!this.hls.autoLevelEnabled) {
             this.hls.currentLevel = -1;
             Logger.info(TAG, "Switched to Auto Quality (ABR)");
@@ -228,6 +241,7 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
   private setupEventHandlers(): void {
     this.videoElement.addEventListener("play", () => this.setState("playing"));
     this.videoElement.addEventListener("playing", () => {
+      this.clearSpinnerWatchdog();
       this.setState("playing");
       this.emit("playing", undefined);
     });
@@ -236,10 +250,14 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
     });
     this.videoElement.addEventListener("ended", () => this.setState("ended"));
     this.videoElement.addEventListener("seeking", () => {
+      this.onHlsPlaybackProgress?.(true);
       this.setState("seeking");
       this.emit("seeking", this.videoElement.currentTime);
+      this.armSpinnerWatchdog();
     });
     this.videoElement.addEventListener("seeked", () => {
+      this.onHlsPlaybackProgress?.(true);
+      this.clearSpinnerWatchdog();
       this.emit("seeked", this.videoElement.currentTime);
       if (this.videoElement.paused) this.setState("paused");
       else this.setState("playing");
@@ -247,8 +265,10 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
     this.videoElement.addEventListener("waiting", () => {
       this.setState("buffering");
       this.emit("waiting", undefined);
+      this.armSpinnerWatchdog();
     });
     this.videoElement.addEventListener("timeupdate", () => {
+      this.onHlsPlaybackProgress?.();
       this.emit("timeUpdate", this.videoElement.currentTime);
     });
     this.videoElement.addEventListener("durationchange", () => {
@@ -348,7 +368,10 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
     }
 
     if (this.config.drm) {
-      Logger.info(TAG, "DRM mode enabled — using native video element (no canvas)");
+      Logger.info(
+        TAG,
+        "DRM mode enabled — using native video element (no canvas)",
+      );
       if (this.config.licenseUrl) {
         this.setupEME(this.config.licenseUrl, this.config.licenseHeaders);
       }
@@ -360,16 +383,41 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
     this.hls = new Hls({
       enableWorker: true,
       lowLatencyMode: false,
-      backBufferLength: 90,
+      // Append fragment bytes as they arrive, and do not spend the first
+      // fragment on a bandwidth test. Must be set here: hls.js only enables
+      // progressive streaming inside the constructor.
+      progressive: true,
+      startFragPrefetch: true,
+      testBandwidth: false,
+      backBufferLength: 30,
       maxBufferLength: 30,
       maxMaxBufferLength: 90,
       maxBufferHole: 0.5,
-      maxStarvationDelay: 12,
+      maxStarvationDelay: 4,
+      maxLoadingDelay: 2,
+      abrEwmaDefaultEstimate: 200_000,
+      detectStallWithCurrentTimeMs: 750,
       nudgeOffset: 0.1,
       nudgeMaxRetry: 6,
       highBufferWatchdogPeriod: 2,
       fragLoadingTimeOut: 60_000,
-      fragLoadingMaxRetry: 6,
+      fragLoadingMaxRetry: 2,
+      fragLoadPolicy: {
+        default: {
+          maxTimeToFirstByteMs: 20_000,
+          maxLoadTimeMs: 60_000,
+          timeoutRetry: {
+            maxNumRetry: 2,
+            retryDelayMs: 0,
+            maxRetryDelayMs: 0,
+          },
+          errorRetry: {
+            maxNumRetry: 2,
+            retryDelayMs: 250,
+            maxRetryDelayMs: 1_000,
+          },
+        },
+      },
       levelLoadingMaxRetry: 4,
       manifestLoadingMaxRetry: 4,
       enableWebVTT: true,
@@ -381,6 +429,19 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
             xhr.setRequestHeader(k, v);
           }
         },
+        // Progressive streaming uses FetchLoader, which ignores xhrSetup.
+        fetchSetup: (context: { url: string }, initParams: RequestInit) => {
+          const headers = new Headers(initParams?.headers);
+          for (const [key, value] of Object.entries(mediaHeaders)) {
+            if (!headers.has(key)) {
+              headers.set(key, value);
+            }
+          }
+          return new Request(context.url, {
+            ...initParams,
+            headers,
+          });
+        },
       }),
     });
 
@@ -391,6 +452,25 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
       // load failure the caller (MoviPlayer) handles via its fallback chain —
       // we reject only. After it, errors are runtime and we emit them.
       let settled = false;
+      let failed = false;
+
+      const emitFatal = (message: string) => {
+        if (failed) return;
+        failed = true;
+        this.clearSpinnerWatchdog();
+        this.onHlsPlaybackProgress = null;
+        this.onHlsStallTimeout = null;
+        this.hls?.destroy();
+        const error = new Error(message);
+        if (!settled) {
+          // Pre-load failures belong to MoviPlayer's engine fallback chain.
+          settled = true;
+          reject(error);
+        } else {
+          this.emit("error", error);
+          this.setState("error");
+        }
+      };
 
       this.hls!.on(Hls.Events.MEDIA_ATTACHED, () => {
         Logger.info(TAG, "HLS Media Attached");
@@ -416,10 +496,7 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
       // (e.g. 720p → 1080p flips the gear pill from blank to "HD").
       this.hls!.on(Hls.Events.LEVEL_SWITCHED, (_e, data) => {
         Logger.debug(TAG, `LEVEL_SWITCHED → level ${data.level}`);
-        this.trackManager.emit(
-          "tracksChange",
-          this.trackManager.getTracks(),
-        );
+        this.trackManager.emit("tracksChange", this.trackManager.getTracks());
       });
 
       this.hls!.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
@@ -430,27 +507,37 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
         this.syncAudioTracksFromHls();
       });
 
-      this.hls!.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_event: string, data: { id: number }) => {
-        const active = this.trackManager
-          .getAudioTracks()
-          .find((track) => track.id === data.id);
-        if (!active || active.id === this.trackManager.getActiveAudioTrack()?.id) {
-          return;
-        }
-        this.trackManager.selectAudioTrack(data.id);
-      });
+      this.hls!.on(
+        Hls.Events.AUDIO_TRACK_SWITCHED,
+        (_event: string, data: { id: number }) => {
+          const active = this.trackManager
+            .getAudioTracks()
+            .find((track) => track.id === data.id);
+          if (
+            !active ||
+            active.id === this.trackManager.getActiveAudioTrack()?.id
+          ) {
+            return;
+          }
+          this.trackManager.selectAudioTrack(data.id);
+        },
+      );
 
-      this.hls!.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_event: string, data: { id: number }) => {
-        const active =
-          data.id >= 0
-            ? (this.trackManager.getSubtitleTracks().find((t) => t.id === data.id) ??
-              null)
-            : null;
-        if (active?.id === this.trackManager.getActiveSubtitleTrack()?.id) {
-          return;
-        }
-        this.trackManager.selectSubtitleTrack(data.id >= 0 ? data.id : null);
-      });
+      this.hls!.on(
+        Hls.Events.SUBTITLE_TRACK_SWITCH,
+        (_event: string, data: { id: number }) => {
+          const active =
+            data.id >= 0
+              ? (this.trackManager
+                  .getSubtitleTracks()
+                  .find((t) => t.id === data.id) ?? null)
+              : null;
+          if (active?.id === this.trackManager.getActiveSubtitleTrack()?.id) {
+            return;
+          }
+          this.trackManager.selectSubtitleTrack(data.id >= 0 ? data.id : null);
+        },
+      );
 
       let networkRetries = 0;
       let mediaRetries = 0;
@@ -459,14 +546,76 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
       let manifestLoadedAt = 0;
       let lastStallRecoveryAt = 0;
       let tightenedLoading = false;
+      let stallRecoveries = 0;
+      let progressAt = this.videoElement.currentTime;
+
+      // Downloaded bytes can keep arriving while decoding remains wedged.
+      // Replenish recovery budgets only after the playhead really advances.
+      this.onHlsPlaybackProgress = (reset = false) => {
+        const video = this.videoElement;
+        if (reset || video.seeking || video.paused || video.readyState < 2) {
+          progressAt = video.currentTime;
+          return;
+        }
+        if (video.currentTime < progressAt) progressAt = video.currentTime;
+        if (video.currentTime - progressAt < 2) return;
+        progressAt = video.currentTime;
+        networkRetries = 0;
+        mediaRetries = 0;
+        stallRecoveries = 0;
+      };
+
+      const downshiftAutoLevel = (failedLevel?: number) => {
+        const hls = this.hls;
+        if (!hls?.autoLevelEnabled) return;
+        const activeLevel =
+          failedLevel !== undefined && failedLevel >= 0
+            ? failedLevel
+            : hls.currentLevel >= 0
+              ? hls.currentLevel
+              : hls.loadLevel;
+        const ceiling = hls.autoLevelCapping;
+        const nextLevel = Math.min(
+          activeLevel - 1,
+          ceiling >= 0 ? ceiling - 1 : activeLevel - 1,
+        );
+        if (nextLevel < 0 || nextLevel >= hls.levels.length) return;
+        // hls.js sorts levels by bitrate. Cap ABR without turning this into
+        // a manual lock or immediately retrying the failing high rendition.
+        hls.autoLevelCapping = nextLevel;
+        hls.nextAutoLevel = nextLevel;
+      };
+
+      const recoverStall = (detail: string, failedLevel?: number) => {
+        if (failed) return;
+        const now = Date.now();
+        if (now - manifestLoadedAt < STALL_RECOVERY_STARTUP_GRACE_MS) return;
+        if (now - lastStallRecoveryAt < STALL_RECOVERY_COOLDOWN_MS) return;
+        lastStallRecoveryAt = now;
+        if (stallRecoveries >= MAX_STALL_RECOVERIES) {
+          emitFatal(
+            `Playback stalled after ${MAX_STALL_RECOVERIES} recovery attempts`,
+          );
+          return;
+        }
+        stallRecoveries++;
+        downshiftAutoLevel(failedLevel);
+        const resumeAt = this.videoElement.currentTime;
+        Logger.info(
+          TAG,
+          `Stall recovery ${stallRecoveries}/${MAX_STALL_RECOVERIES} at ${resumeAt.toFixed(1)}s (${detail})`,
+        );
+        this.hls!.stopLoad();
+        this.hls!.startLoad(Number.isFinite(resumeAt) ? resumeAt : -1);
+        this.armSpinnerWatchdog();
+      };
+      this.onHlsStallTimeout = () => recoverStall("playback watchdog");
 
       this.hls!.on(Hls.Events.MANIFEST_PARSED, () => {
         manifestLoadedAt = Date.now();
       });
 
       this.hls!.on(Hls.Events.FRAG_LOADED, () => {
-        networkRetries = 0;
-        mediaRetries = 0;
         if (tightenedLoading) {
           return;
         }
@@ -476,6 +625,22 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
         // wedged fragment fails over instead of hanging.
         this.hls!.config.fragLoadingTimeOut = PLAYING_FRAG_LOADING_TIMEOUT_MS;
         this.hls!.config.fragLoadingMaxRetry = PLAYING_FRAG_LOADING_MAX_RETRY;
+        const playingPolicy = this.hls!.config.fragLoadPolicy?.default;
+        if (playingPolicy) {
+          playingPolicy.maxLoadTimeMs = PLAYING_FRAG_LOADING_TIMEOUT_MS;
+          playingPolicy.maxTimeToFirstByteMs = Math.min(
+            playingPolicy.maxTimeToFirstByteMs,
+            20_000,
+          );
+          if (playingPolicy.timeoutRetry) {
+            playingPolicy.timeoutRetry.maxNumRetry =
+              PLAYING_FRAG_LOADING_MAX_RETRY;
+          }
+          if (playingPolicy.errorRetry) {
+            playingPolicy.errorRetry.maxNumRetry =
+              PLAYING_FRAG_LOADING_MAX_RETRY;
+          }
+        }
         Logger.info(
           TAG,
           `Tightened frag loading budget to ${PLAYING_FRAG_LOADING_TIMEOUT_MS}ms/2 retries`,
@@ -483,68 +648,49 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
       });
 
       this.hls!.on(Hls.Events.ERROR, (_event, data) => {
+        if (failed) return;
         if (
           !data.fatal &&
           data.details &&
           SCRAPE_STALL_RECOVERY_DETAILS.has(data.details)
         ) {
-          const now = Date.now();
-          if (now - manifestLoadedAt < STALL_RECOVERY_STARTUP_GRACE_MS) {
-            return;
-          }
-          if (now - lastStallRecoveryAt < STALL_RECOVERY_COOLDOWN_MS) {
-            return;
-          }
-          lastStallRecoveryAt = now;
-          const resumeAt = this.videoElement.currentTime;
-          Logger.info(
-            TAG,
-            `Stall recovery: startLoad at ${resumeAt.toFixed(1)}s (${data.details})`,
-          );
-          this.hls!.startLoad(
-            Number.isFinite(resumeAt) ? resumeAt : -1,
-          );
+          recoverStall(data.details, data.frag?.level);
           return;
         }
 
         if (data.fatal) {
-          Logger.error(TAG, `HLS Fatal Error: ${data.details} (response: ${data.response?.code})`);
-
-          const emitFatal = (msg: string) => {
-            this.hls!.destroy();
-            const err = new Error(msg);
-            if (!settled) {
-              // Pre-load failure: reject ONLY (no emit). hls.js is a fallback
-              // behind Shaka; MoviPlayer surfaces the final classified error
-              // itself. Emitting here flashes the error overlay mid-fallback —
-              // a manifest 403 gets misread as a decode failure and briefly
-              // shows an irrelevant "Try Software Decoding" button.
-              settled = true;
-              reject(err);
-            } else {
-              this.emit("error", err);
-              this.setState("error");
-            }
-          };
+          Logger.error(
+            TAG,
+            `HLS Fatal Error: ${data.details} (response: ${data.response?.code})`,
+          );
 
           switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
+            case Hls.ErrorTypes.NETWORK_ERROR: {
               // Don't retry 404/403 — resource doesn't exist or is forbidden
               const status = data.response?.code;
               if (status === 404 || status === 403) {
                 emitFatal(`Stream unavailable (HTTP ${status})`);
               } else if (networkRetries < MAX_NETWORK_RETRIES) {
                 networkRetries++;
-                Logger.info(TAG, `Network retry ${networkRetries}/${MAX_NETWORK_RETRIES}`);
+                downshiftAutoLevel(data.frag?.level);
+                Logger.info(
+                  TAG,
+                  `Network retry ${networkRetries}/${MAX_NETWORK_RETRIES}`,
+                );
                 this.hls!.startLoad();
               } else {
                 emitFatal(`Network error: ${data.details}`);
               }
               break;
+            }
             case Hls.ErrorTypes.MEDIA_ERROR:
               if (mediaRetries < MAX_MEDIA_RETRIES) {
                 mediaRetries++;
-                Logger.info(TAG, `Media recovery ${mediaRetries}/${MAX_MEDIA_RETRIES}`);
+                downshiftAutoLevel(data.frag?.level);
+                Logger.info(
+                  TAG,
+                  `Media recovery ${mediaRetries}/${MAX_MEDIA_RETRIES}`,
+                );
                 this.hls!.recoverMediaError();
               } else {
                 emitFatal(`Media error: ${data.details}`);
@@ -562,7 +708,10 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
   }
 
   private async loadNative(): Promise<void> {
-    const url = this.config.source && this.config.source.type === "url" ? this.config.source.url : "";
+    const url =
+      this.config.source && this.config.source.type === "url"
+        ? this.config.source.url
+        : "";
     if (!url) throw new Error("Invalid URL");
 
     return new Promise((resolve, reject) => {
@@ -589,8 +738,18 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
     });
   }
 
-  private updateTracks(data: any) {
-    const tracks: Track[] = [];
+  private updateTracks(data: Pick<ManifestParsedData, "levels">) {
+    if (this.hls) {
+      const kept = this.hls.levels.filter(
+        (level) => !isTilesPlaylistUrl(hlsLevelPlaylistUrl(level.url)),
+      );
+      if (kept.length > 0 && kept.length !== this.hls.levels.length) {
+        this.hls.levels.splice(0, this.hls.levels.length, ...kept);
+      }
+    }
+
+    const levels = this.hls?.levels?.length ? this.hls.levels : data.levels;
+    const tracks: VideoTrack[] = [];
 
     // Add Auto track
     const autoTrack: VideoTrack = {
@@ -606,11 +765,13 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
     // Count how many levels share the same resolution
     const heightCount = new Map<number, number>();
-    data.levels.forEach((level: any) => {
+    levels.forEach((level) => {
       heightCount.set(level.height, (heightCount.get(level.height) || 0) + 1);
     });
 
-    data.levels.forEach((level: any, index: number) => {
+    levels.forEach((level, index) => {
+      const playlistUrl = hlsLevelPlaylistUrl(level.url);
+      if (isTilesPlaylistUrl(playlistUrl)) return;
       const hasDuplicates = (heightCount.get(level.height) || 0) > 1;
       const label = hasDuplicates
         ? `${level.height}p · ${(level.bitrate / 1000).toFixed(0)} kbps`
@@ -619,24 +780,31 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
       const videoTrack: VideoTrack = {
         id: index,
         type: "video",
-        codec: level.videoCodec,
+        codec: level.videoCodec ?? "",
         bitRate: level.bitrate,
         width: level.width,
         height: level.height,
         frameRate: level.frameRate,
         label: label,
+        ...(playlistUrl ? { url: playlistUrl } : {}),
       };
       tracks.push(videoTrack);
     });
 
+    const previous = this.trackManager.getActiveVideoTrack();
     this.trackManager.setTracks(tracks);
-
-    this.trackManager.selectHighestVideoTrack();
+    // Auto (-1) sticks only after the viewer picks it. A fresh manifest
+    // starts on the highest rendition instead of ABR.
+    if (previous && tracks.some((track) => track.id === previous.id)) {
+      this.trackManager.selectVideoTrack(previous.id);
+    } else {
+      this.trackManager.selectHighestVideoTrack();
+    }
     this.syncAudioTracksFromHls();
     this.syncSubtitleTracksFromHls();
 
-    if (this.canvasRenderer && data.levels.length > 0) {
-      const level = data.levels[0];
+    if (this.canvasRenderer && levels.length > 0) {
+      const level = levels[0]!;
       const applyDims = (w: number, h: number) => {
         if (!this.canvasRenderer || w <= 0 || h <= 0) return;
         this.canvasRenderer.configure(w, h);
@@ -646,7 +814,8 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
         // ResizeObserver tick — manifests as a black frame that clears
         // only after the user resizes the window.
         const canvas = this.canvasRenderer.getCanvas();
-        const parent = canvas instanceof HTMLCanvasElement ? canvas.parentElement : null;
+        const parent =
+          canvas instanceof HTMLCanvasElement ? canvas.parentElement : null;
         const cw = parent?.clientWidth || w;
         const ch = parent?.clientHeight || h;
         if (cw > 0 && ch > 0) {
@@ -660,13 +829,25 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
         // Manifest didn't include RESOLUTION — wait for the <video>
         // element to surface real dimensions, otherwise we configure
         // a 0×0 framebuffer and render black until the next resize.
-        Logger.info(TAG, "HLS manifest lacks RESOLUTION; deferring canvas configure to loadedmetadata");
+        Logger.info(
+          TAG,
+          "HLS manifest lacks RESOLUTION; deferring canvas configure to loadedmetadata",
+        );
         const onMeta = () => {
           this.videoElement.removeEventListener("loadedmetadata", onMeta);
-          applyDims(this.videoElement.videoWidth, this.videoElement.videoHeight);
+          applyDims(
+            this.videoElement.videoWidth,
+            this.videoElement.videoHeight,
+          );
         };
-        if (this.videoElement.videoWidth > 0 && this.videoElement.videoHeight > 0) {
-          applyDims(this.videoElement.videoWidth, this.videoElement.videoHeight);
+        if (
+          this.videoElement.videoWidth > 0 &&
+          this.videoElement.videoHeight > 0
+        ) {
+          applyDims(
+            this.videoElement.videoWidth,
+            this.videoElement.videoHeight,
+          );
         } else {
           this.videoElement.addEventListener("loadedmetadata", onMeta);
         }
@@ -746,14 +927,23 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
     const video = this.videoElement;
 
     video.addEventListener("encrypted", async (event) => {
-      Logger.info(TAG, `EME: encrypted event — initDataType=${event.initDataType}`);
+      Logger.info(
+        TAG,
+        `EME: encrypted event — initDataType=${event.initDataType}`,
+      );
 
       try {
-        const config: MediaKeySystemConfiguration[] = [{
-          initDataTypes: [event.initDataType],
-          videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }],
-          audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }],
-        }];
+        const config: MediaKeySystemConfiguration[] = [
+          {
+            initDataTypes: [event.initDataType],
+            videoCapabilities: [
+              { contentType: 'video/mp4; codecs="avc1.42E01E"' },
+            ],
+            audioCapabilities: [
+              { contentType: 'audio/mp4; codecs="mp4a.40.2"' },
+            ],
+          },
+        ];
 
         // Try key systems in order: Widevine, PlayReady (Edge), FairPlay (Safari).
         const keySystems = [
@@ -773,7 +963,9 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
           }
         }
         if (!access) {
-          throw new Error("No supported DRM key system (Widevine/PlayReady/FairPlay)");
+          throw new Error(
+            "No supported DRM key system (Widevine/PlayReady/FairPlay)",
+          );
         }
 
         Logger.info(TAG, `EME: Using ${keySystem}`);
@@ -793,8 +985,14 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
           });
 
           if (!response.ok) {
-            Logger.error(TAG, `EME: License request failed (HTTP ${response.status})`);
-            this.emit("error", new Error(`DRM license request failed (HTTP ${response.status})`));
+            Logger.error(
+              TAG,
+              `EME: License request failed (HTTP ${response.status})`,
+            );
+            this.emit(
+              "error",
+              new Error(`DRM license request failed (HTTP ${response.status})`),
+            );
             return;
           }
 
@@ -806,7 +1004,10 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
         await session.generateRequest(event.initDataType, event.initData!);
       } catch (err) {
         Logger.error(TAG, "EME: DRM setup failed", err);
-        this.emit("error", new Error(`DRM not supported or license server unreachable`));
+        this.emit(
+          "error",
+          new Error(`DRM not supported or license server unreachable`),
+        );
       }
     });
   }
@@ -995,8 +1196,23 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
       stats["Resolution"] = `${w}x${h}`;
       // See MoviPlayer.getStats — use effective (16:9-normalised) height
       // so ultrawide / letterboxed renditions don't drop a tier.
-      const eff = Math.max(h, Math.round(w * 9 / 16));
-      stats["Quality"] = eff >= 8640 ? "16K" : eff >= 4320 ? "8K" : eff >= 2160 ? "4K" : eff >= 1440 ? "2K" : eff >= 1080 ? "1080p" : eff >= 720 ? "720p" : eff >= 480 ? "480p" : "SD";
+      const eff = Math.max(h, Math.round((w * 9) / 16));
+      stats["Quality"] =
+        eff >= 8640
+          ? "16K"
+          : eff >= 4320
+            ? "8K"
+            : eff >= 2160
+              ? "4K"
+              : eff >= 1440
+                ? "2K"
+                : eff >= 1080
+                  ? "1080p"
+                  : eff >= 720
+                    ? "720p"
+                    : eff >= 480
+                      ? "480p"
+                      : "SD";
       if (level?.frameRate) stats["Frame Rate"] = `${level.frameRate} fps`;
       stats["Video Bitrate"] = level?.bitrate
         ? `${(level.bitrate / 1000).toFixed(0)} kbps`
@@ -1033,7 +1249,9 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
     // --- Buffer ---
     if (this.videoElement.buffered.length > 0) {
-      const buffEnd = this.videoElement.buffered.end(this.videoElement.buffered.length - 1);
+      const buffEnd = this.videoElement.buffered.end(
+        this.videoElement.buffered.length - 1,
+      );
       const ahead = buffEnd - this.videoElement.currentTime;
       stats["Buffer Ahead"] = `${ahead.toFixed(1)}s`;
     }
@@ -1046,12 +1264,13 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
         stats["HLS Level"] = this.hls.autoLevelEnabled
           ? `Auto (${activeLabel})`
           : activeLabel;
-        const minH = Math.min(...levels.map(l => l.height));
-        const maxH = Math.max(...levels.map(l => l.height));
+        const minH = Math.min(...levels.map((l) => l.height));
+        const maxH = Math.max(...levels.map((l) => l.height));
         stats["Available Levels"] = `${levels.length} (${minH}p–${maxH}p)`;
       }
       if (this.hls.bandwidthEstimate) {
-        stats["Bandwidth Estimate"] = `${(this.hls.bandwidthEstimate / 1000).toFixed(0)} kbps`;
+        stats["Bandwidth Estimate"] =
+          `${(this.hls.bandwidthEstimate / 1000).toFixed(0)} kbps`;
       }
       // Latency (live streams)
       const latency = this.hls.latency;
@@ -1086,7 +1305,39 @@ export class HLSPlayerWrapper extends EventEmitter<PlayerEventMap> {
     return false;
   }
 
+  /**
+   * hls.js may report a stall only once. Keep recovery bounded even when no
+   * further errors arrive, instead of presenting a stuck stream as playing.
+   */
+  private armSpinnerWatchdog(): void {
+    this.clearSpinnerWatchdog();
+    const generation = ++this.spinnerWatchdogGeneration;
+    this.spinnerWatchdog = setTimeout(() => {
+      if (generation !== this.spinnerWatchdogGeneration) {
+        return;
+      }
+      if (this.state === "seeking" || this.state === "buffering") {
+        if (this.onHlsStallTimeout) {
+          this.onHlsStallTimeout();
+        } else {
+          this.setState(this.videoElement.paused ? "paused" : "playing");
+        }
+      }
+    }, 8_000);
+  }
+
+  private clearSpinnerWatchdog(): void {
+    if (this.spinnerWatchdog != null) {
+      clearTimeout(this.spinnerWatchdog);
+      this.spinnerWatchdog = null;
+    }
+  }
+
   destroy(): void {
+    this.onHlsPlaybackProgress = null;
+    this.onHlsStallTimeout = null;
+    this.spinnerWatchdogGeneration += 1;
+    this.clearSpinnerWatchdog();
     this.stopFrameLoop();
 
     if (this.hls) {

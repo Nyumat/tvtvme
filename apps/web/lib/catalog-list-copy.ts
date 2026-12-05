@@ -1,68 +1,49 @@
+import { match } from "ts-pattern";
+
 import { pages } from "@/config/pages";
 import type { MovieCatalogView, TvCatalogView } from "@/lib/catalog-query";
 
 export const getMovieCatalogListCopy = (
   view: MovieCatalogView,
-): { title: string; description?: string } => {
-  switch (view) {
-    case "discover":
-      return {
-        title: pages.movie.discover.title,
-      };
-    case "popular":
-      return {
-        title: pages.movie.popular.title,
-      };
-    case "now_playing":
-      return {
-        title: pages.movie.nowPlaying.title,
-      };
-    case "top_rated":
-      return {
-        title: pages.movie.topRated.title,
-      };
-    case "trending":
-      return {
-        title: pages.trending.movie.title,
-      };
-    default:
-      return {
-        title: pages.movie.discover.title,
-      };
-  }
-};
+): { title: string; description?: string } =>
+  match(view)
+    .with("discover", () => ({
+      title: pages.movie.discover.title,
+    }))
+    .with("popular", () => ({
+      title: pages.movie.popular.title,
+    }))
+    .with("now_playing", () => ({
+      title: pages.movie.nowPlaying.title,
+    }))
+    .with("top_rated", () => ({
+      title: pages.movie.topRated.title,
+    }))
+    .with("trending", () => ({
+      title: pages.trending.movie.title,
+    }))
+    .exhaustive();
 
 export const getTvCatalogListCopy = (
   view: TvCatalogView,
-): { title: string; description?: string } => {
-  switch (view) {
-    case "discover":
-      return {
-        title: pages.tv.discover.title,
-      };
-    case "popular":
-      return {
-        title: pages.tv.popular.title,
-      };
-    case "on_the_air":
-      return {
-        title: pages.tv.onTheAir.title,
-      };
-    case "airing_today":
-      return {
-        title: pages.tv.airingToday.title,
-      };
-    case "top_rated":
-      return {
-        title: pages.tv.topRated.title,
-      };
-    case "trending":
-      return {
-        title: pages.trending.tv.title,
-      };
-    default:
-      return {
-        title: pages.tv.discover.title,
-      };
-  }
-};
+): { title: string; description?: string } =>
+  match(view)
+    .with("discover", () => ({
+      title: pages.tv.discover.title,
+    }))
+    .with("popular", () => ({
+      title: pages.tv.popular.title,
+    }))
+    .with("on_the_air", () => ({
+      title: pages.tv.onTheAir.title,
+    }))
+    .with("airing_today", () => ({
+      title: pages.tv.airingToday.title,
+    }))
+    .with("top_rated", () => ({
+      title: pages.tv.topRated.title,
+    }))
+    .with("trending", () => ({
+      title: pages.trending.tv.title,
+    }))
+    .exhaustive();

@@ -2,9 +2,7 @@ const isPlayAbortError = (error: unknown): boolean =>
   (error instanceof DOMException || error instanceof Error) &&
   error.name === "AbortError";
 
-export const safeVideoPlay = async (
-  video: HTMLVideoElement,
-): Promise<void> => {
+export const safeVideoPlay = async (video: HTMLVideoElement): Promise<void> => {
   try {
     await video.play();
   } catch (error) {

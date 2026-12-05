@@ -13,6 +13,15 @@ export enum LogLevel {
 
 let currentLevel: LogLevel = LogLevel.SILENT;
 
+/** Documented dev switch: `localStorage.setItem("movi-debug", "true")`. */
+export function isMoviDebugEnabled(): boolean {
+  try {
+    return globalThis.localStorage?.getItem("movi-debug") === "true";
+  } catch {
+    return false;
+  }
+}
+
 export const Logger = {
   setLevel(level: LogLevel): void {
     currentLevel = level;

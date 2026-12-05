@@ -30,10 +30,10 @@ export function SearchGenreChips({
   };
 
   return (
-    <div className={cn("space-y-2", className)} data-testid="genre-filter">
+    <div className={cn("space-y-1.5", className)} data-testid="genre-filter">
       {showHeader ? (
         <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+          <p className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/80">
             Genres
           </p>
           <div className="flex items-center gap-1">
@@ -59,7 +59,7 @@ export function SearchGenreChips({
       <div
         className={cn(
           layout === "scroll"
-            ? "flex gap-1.5 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            ? "flex gap-1.5 overflow-x-auto pb-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             : "flex flex-wrap gap-1.5",
         )}
         role="group"
@@ -75,7 +75,7 @@ export function SearchGenreChips({
               aria-pressed={isSelected}
               onClick={() => handleToggle(option.value)}
               className={cn(
-                "shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
+                "shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
                 isSelected
                   ? "border-primary/40 bg-primary/15 text-primary"
                   : "border-white/8 bg-white/[0.03] text-muted-foreground hover:border-white/15 hover:bg-white/[0.06] hover:text-foreground",

@@ -1,3 +1,5 @@
+import { match } from "ts-pattern";
+
 import type { SearchPreviewResult } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { SearchPosterThumb } from "./search-poster-thumb";
@@ -79,18 +81,11 @@ export function getSearchResultTitle(result: SearchPreviewResult): string {
 }
 
 function getFooterLabel(footer: SearchAutocompleteFooter): string {
-  switch (footer) {
-    case "go-to-search":
-      return "Go to search page";
-    case "view-all":
-      return "Show all results";
-    case "none":
-      return "";
-    default: {
-      const _exhaustive: never = footer;
-      return _exhaustive;
-    }
-  }
+  return match(footer)
+    .with("go-to-search", () => "Go to search page")
+    .with("view-all", () => "Show all results")
+    .with("none", () => "")
+    .exhaustive();
 }
 
 export interface SearchAutocompleteProps {
@@ -223,18 +218,8 @@ export function SearchAutocomplete({
           </div>
         ) : null}
         {isLoading ? (
-          <div className="p-3" aria-hidden="true">
-            <div className="space-y-2">
-              {[...Array(3)].map((_, index) => (
-                <div key={index} className="flex items-center gap-3">
-                  <div className="h-8 w-8 rounded bg-muted/40 animate-pulse" />
-                  <div className="space-y-1 flex-1">
-                    <div className="h-3 w-32 rounded bg-muted/40 animate-pulse" />
-                    <div className="h-2 w-24 rounded bg-muted/30 animate-pulse" />
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div role="status" className="p-3 text-xs text-muted-foreground">
+            Searching…
           </div>
         ) : query.trim().length > 0 && hasContent ? (
           <>

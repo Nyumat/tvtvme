@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("server-only", () => ({}));
+
 import type { WatchlistItem } from "@/lib/domain/watchlist";
-import type { MovieWithMediaType } from "@/tmdb/models";
+import type { MovieWithMediaType, TvShowWithMediaType } from "@/tmdb/models";
 import { buildPersonalizedHomeResponse } from "@/lib/server/home-personalized";
+import { resolveTmdbTvRecommendationsId } from "@/lib/server/resolve-watchlist-tv-tmdb-id";
 import { tmdb } from "@/tmdb/api";
 
 const movieDetails = vi.hoisted(
@@ -30,14 +33,31 @@ vi.mock("@/lib/media-detail-cache", () => ({
   getCachedTvShowDetail: vi.fn(),
 }));
 
+const tvRecommendations = vi.hoisted(
+  () => new Map<number, TvShowWithMediaType[]>(),
+);
+
+const fetchTvDetail = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/server/enrich-catalog-backdrops", () => ({
+  enrichLocalizedCatalogBackdrops: vi.fn(async (items: unknown[]) => items),
+}));
+
 vi.mock("@/lib/server/enrich-recently-watched-server", () => ({
-  createTvDetailFetcher: vi.fn(() => vi.fn()),
+  createTvDetailFetcher: vi.fn(() => fetchTvDetail),
   createServerRecentlyWatchedEnrichmentFetchers: vi.fn(() => ({
     fetchMovie: (contentId: number) =>
       Promise.resolve(movieDetails.get(contentId) ?? null),
     fetchTv: vi.fn(),
     isAnimeTvDetail: vi.fn(() => false),
   })),
+}));
+
+vi.mock("@/lib/server/resolve-watchlist-tv-tmdb-id", () => ({
+  resolveWatchlistTvTmdbId: vi.fn(),
+  resolveTmdbTvRecommendationsId: vi.fn(async (ref) =>
+    ref.contentCatalog === "anime" ? null : ref.contentId,
+  ),
 }));
 
 vi.mock("@/lib/server/playback-progress", () => ({
@@ -59,7 +79,11 @@ vi.mock("@/tmdb/api", () => ({
       ),
     },
     tv: {
-      recommendations: vi.fn(),
+      recommendations: vi.fn(({ id }: { id: string }) =>
+        Promise.resolve({
+          results: tvRecommendations.get(Number(id)) ?? [],
+        }),
+      ),
     },
   },
 }));
@@ -85,21 +109,47 @@ const movie = (id: number, title: string): MovieWithMediaType => ({
 const watchlistItem = (
   contentId: number,
   lastWatchedAt: string,
+  mediaType: WatchlistItem["mediaType"] = "movie",
 ): WatchlistItem => ({
   id: `watchlist-${contentId}`,
   userId: "user-1",
   contentId,
-  mediaType: "movie",
+  mediaType,
   status: "watching",
-  lastWatchedSeason: null,
-  lastWatchedEpisode: null,
+  lastWatchedSeason: mediaType === "tv" ? 1 : null,
+  lastWatchedEpisode: mediaType === "tv" ? 1 : null,
   lastWatchedAt: new Date(lastWatchedAt),
   dismissedAt: null,
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   updatedAt: new Date(lastWatchedAt),
 });
 
+const tvShow = (id: number, name: string): TvShowWithMediaType => ({
+  id,
+  name,
+  poster_path: `/${id}.jpg`,
+  overview: "",
+  first_air_date: "2026-01-01",
+  genre_ids: [],
+  original_name: name,
+  original_language: "ja",
+  backdrop_path: `/${id}-backdrop.jpg`,
+  popularity: 1,
+  vote_count: 1,
+  vote_average: 7,
+  origin_country: ["JP"],
+  media_type: "tv",
+});
+
 describe("because you watched personalization", () => {
+  beforeEach(() => {
+    fetchTvDetail.mockReset();
+    tvRecommendations.clear();
+    vi.mocked(resolveTmdbTvRecommendationsId).mockImplementation(async (ref) =>
+      ref.contentCatalog === "anime" ? null : ref.contentId,
+    );
+  });
+
   it("keeps selectable recommendation seeds for continue-watching titles", async () => {
     movieDetails.set(1, {
       title: "Overflow",
@@ -146,5 +196,47 @@ describe("because you watched personalization", () => {
       "Avatar",
     ]);
     expect(tmdb.movie.recommendations).toHaveBeenCalledTimes(3);
+  });
+
+  it("skips TMDB tv recommendations for anime stubs without Fribb mapping", async () => {
+    vi.mocked(resolveTmdbTvRecommendationsId).mockResolvedValue(null);
+    fetchTvDetail.mockResolvedValue({
+      detail: { name: "Jimihen!!" },
+      catalog: "anime",
+      sourceAnilistId: 126242,
+    });
+
+    const payload = await buildPersonalizedHomeResponse([
+      watchlistItem(126242, "2026-09-12T12:00:00.000Z", "tv"),
+    ]);
+
+    expect(payload.becauseYouWatched).toBeNull();
+    expect(tmdb.tv.recommendations).not.toHaveBeenCalled();
+  });
+
+  it("uses mapped TMDB ids for anime tv recommendation seeds", async () => {
+    vi.mocked(resolveTmdbTvRecommendationsId).mockResolvedValue(98765);
+    fetchTvDetail.mockResolvedValue({
+      detail: { name: "Mapped Anime" },
+      catalog: "anime",
+      sourceAnilistId: 126242,
+    });
+    tvRecommendations.set(98765, [tvShow(501, "Mapped Anime Recommendation")]);
+
+    const payload = await buildPersonalizedHomeResponse([
+      watchlistItem(126242, "2026-09-12T12:00:00.000Z", "tv"),
+    ]);
+
+    expect(tmdb.tv.recommendations).toHaveBeenCalledWith({
+      id: "98765",
+      page: "1",
+    });
+    expect(payload.becauseYouWatched?.seedTitle).toBe("Mapped Anime");
+    if (payload.becauseYouWatched?.mediaType !== "tv") {
+      throw new Error("Expected tv recommendations");
+    }
+    expect(payload.becauseYouWatched.items[0]?.name).toBe(
+      "Mapped Anime Recommendation",
+    );
   });
 });

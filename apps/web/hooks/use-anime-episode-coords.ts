@@ -12,7 +12,7 @@ import {
 } from "@/lib/anime/resolve-coords-tmdb-show-id";
 import { resolveEpisodeAnimeMapping } from "@/lib/anime/resolve-episode-mapping";
 import type { MappingSegment } from "@/lib/anime/tmdb-anilist-map";
-import { queryStaleTime } from "@/lib/cache-policy";
+import { queryDetailStaleTime } from "@/lib/cache-policy";
 import type { Episode } from "@/lib/domain/typings";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { queryKeys } from "@/lib/query-keys";
@@ -79,6 +79,9 @@ export function useAnimeEpisodeCoords({
     (state) => state.defaultIsAdultAnime,
   );
   const playbackTmdbTvId = useEpisodeStore((state) => state.playbackTmdbTvId);
+  const playbackTmdbSeasonNumber = useEpisodeStore(
+    (state) => state.playbackTmdbSeasonNumber,
+  );
   const applyAnimeEpisodeMapping = useEpisodeStore(
     (state) => state.applyAnimeEpisodeMapping,
   );
@@ -90,23 +93,29 @@ export function useAnimeEpisodeCoords({
     typeof mappedTmdbTvId === "number" && mappedTmdbTvId > 0
       ? mappedTmdbTvId
       : null;
+  const mapTmdbSeason =
+    selectedEpisode?.sourceTmdbSeasonNumber ??
+    playbackTmdbSeasonNumber ??
+    seasonNumber;
+  const mapTmdbEpisode =
+    selectedEpisode?.sourceTmdbEpisodeNumber ?? selectedEpisode?.episode_number;
   const canFetchSeasonMap =
     enabled &&
     Number.isInteger(defaultAnilistId) &&
     typeof animeMapTmdbShowId === "number" &&
     animeMapTmdbShowId > 0 &&
-    seasonNumber != null &&
-    seasonNumber > 0;
+    mapTmdbSeason != null &&
+    mapTmdbSeason > 0;
 
   const animeSeasonMapQuery = useQuery({
     queryKey: queryKeys.animeSeasonMap(
       animeMapTmdbShowId ?? 0,
-      seasonNumber ?? 0,
+      mapTmdbSeason ?? 0,
       defaultAnilistId ?? 0,
     ),
     queryFn: async (): Promise<AnimeSeasonMap> => {
       const response = await fetch(
-        `/api/map?tmdbShowId=${encodeURIComponent(String(animeMapTmdbShowId))}&tmdbSeason=${seasonNumber}&sourceAnilistId=${defaultAnilistId}`,
+        `/api/map?tmdbShowId=${encodeURIComponent(String(animeMapTmdbShowId))}&tmdbSeason=${mapTmdbSeason}&sourceAnilistId=${defaultAnilistId}`,
       );
       if (!response.ok) {
         throw new Error("anime season map failed");
@@ -114,7 +123,8 @@ export function useAnimeEpisodeCoords({
       return response.json() as Promise<AnimeSeasonMap>;
     },
     enabled: isHydrated && canFetchSeasonMap,
-    staleTime: queryStaleTime(60 * 60 * 1000),
+    staleTime: queryDetailStaleTime(60 * 60 * 1000),
+    refetchOnMount: false,
   });
 
   useEffect(() => {
@@ -136,13 +146,25 @@ export function useAnimeEpisodeCoords({
       episodeNumber: selectedEpisode.episode_number,
     };
 
+    if (
+      applyEmbeddedEpisodeSelection(
+        selectedEpisode,
+        seasonNumber,
+        defaultIsAdultAnime,
+        mappingContext,
+      )
+    ) {
+      return;
+    }
+
     const segments = animeSeasonMapQuery.data?.segments ?? [];
-    if (segments.length > 0) {
+    if (segments.length > 0 && mapTmdbEpisode) {
       const applied = applySegmentAnimeEpisodeMapping(
         segments,
         selectedEpisode.episode_number,
         {
           ...mappingContext,
+          tmdbEpisodeNumber: mapTmdbEpisode,
           isAdult:
             animeSeasonMapQuery.data?.isAdult === true || defaultIsAdultAnime,
         },
@@ -209,8 +231,8 @@ export function useAnimeEpisodeCoords({
     void resolveEpisodeAnimeMapping({
       tmdbShowId,
       anilistId: defaultAnilistId,
-      seasonNumber,
-      episodeNumber: selectedEpisode.episode_number,
+      seasonNumber: mapTmdbSeason ?? seasonNumber,
+      episodeNumber: mapTmdbEpisode ?? selectedEpisode.episode_number,
       isAdult: defaultIsAdultAnime,
     }).then((coords) => {
       if (cancelled) {
@@ -265,6 +287,8 @@ export function useAnimeEpisodeCoords({
     defaultAnilistId,
     defaultIsAdultAnime,
     enabled,
+    mapTmdbEpisode,
+    mapTmdbSeason,
     playbackTmdbTvId,
     seasonNumber,
     selectedEpisode,

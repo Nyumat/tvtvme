@@ -7,6 +7,7 @@ import { MediaDetailScrollReset } from "@/components/media/media-detail-scroll-r
 import { MovieCard } from "@/components/movie/movie-card";
 import { BackButton } from "@/components/ui/back-button";
 import { enrichLocalizedCatalogBackdrops } from "@/lib/server/enrich-catalog-backdrops";
+import { SITE_URL } from "@/lib/constants";
 import { tmdb } from "@/tmdb/api";
 import { tmdbImage } from "@/tmdb/utils";
 import { Metadata } from "next";
@@ -31,10 +32,10 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     title: `${collection.name} Collection`,
     description: collection.overview
       ? truncateDescription(collection.overview)
-      : `Browse the ${collection.name} movie collection on NyumatFlix.`,
+      : `Browse the ${collection.name} movie collection on tvtvme.`,
     path: `/collection/${id}`,
     includeDefaultImage: false,
-    imageAlt: `${collection.name} on NyumatFlix`,
+    imageAlt: `${collection.name} on tvtvme`,
   });
 }
 
@@ -59,7 +60,7 @@ export default async function CollectionPage(props: Props) {
     "@type": "CollectionPage",
     name: collection.name,
     description: collection.overview,
-    url: `https://nyumatflix.com/collection/${id}`,
+    url: `${SITE_URL}/collection/${id}`,
     numberOfItems: collection.parts.length,
   };
 

@@ -52,6 +52,62 @@ describe("buildAniListTvMediaStubFromTmdb", () => {
     expect(stub.coverImage?.large).toBe("/s1.jpg");
   });
 
+  it("sums every positive TMDB season when Fribb leaves the season unset", () => {
+    const hunterShow = {
+      ...aotTmdbShow,
+      id: 46298,
+      name: "Hunter x Hunter",
+      number_of_episodes: 186,
+      seasons: [
+        {
+          id: 0,
+          name: "Specials",
+          season_number: 0,
+          episode_count: 38,
+          air_date: "2011-10-02",
+          poster_path: null,
+          overview: "",
+        },
+        {
+          id: 1,
+          name: "Season 1",
+          season_number: 1,
+          episode_count: 62,
+          air_date: "2011-10-02",
+          poster_path: "/s1.jpg",
+          overview: "",
+        },
+        {
+          id: 2,
+          name: "Season 2",
+          season_number: 2,
+          episode_count: 74,
+          air_date: "2013-01-20",
+          poster_path: "/s2.jpg",
+          overview: "",
+        },
+        {
+          id: 3,
+          name: "Season 3",
+          season_number: 3,
+          episode_count: 12,
+          air_date: "2014-04-27",
+          poster_path: "/s3.jpg",
+          overview: "",
+        },
+      ],
+    } as TvShowDetails;
+
+    const stub = buildAniListTvMediaStubFromTmdb(11061, hunterShow, {
+      anilist_id: 11061,
+      type: "TV",
+      themoviedb_id: { tv: 46298 },
+    });
+
+    expect(stub.episodes).toBe(148);
+    expect(stub.title.english).toBe("Hunter x Hunter");
+  });
+
   it("uses show-level data when no Fribb row is available", () => {
     const stub = buildAniListTvMediaStubFromTmdb(16498, aotTmdbShow, undefined);
 

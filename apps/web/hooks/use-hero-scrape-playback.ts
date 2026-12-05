@@ -13,10 +13,11 @@ import {
   getAnimePlaybackProviderOrders,
   getTmdbScrapeProviderMenuOrder,
   isAnimeScrapeProviderEnabled,
+  isEmbedProviderEnabled,
+  orderVideoServersByMenu,
   isTmdbScrapeProviderEnabled,
 } from "@/lib/flags/site-flags";
 import { prefetchDirectPlaybackPlayer } from "@/lib/direct/prefetch-playback-player";
-import { prefetchDirectStreamDiscovery } from "@/lib/direct/stream-discovery-cache";
 import {
   isAnimeFirstPlayback,
   shouldAllowTmdbOnlyScrape,
@@ -24,6 +25,13 @@ import {
 } from "@/lib/anime/anime-playback-policy";
 import { scrapeSessionKeyFor } from "@/lib/anime/scrape-start-gate";
 import { prefetchMoviScrapePlayer } from "@/lib/scrape/prefetch-scrape-player";
+import {
+  canPrefetchPlayback,
+  PLAYBACK_PREFETCH_INTENT_EVENT,
+} from "@/lib/player/prefetch-policy";
+import { warmScrapePlaybackStart } from "@/lib/scrape/client-playback-warm";
+import { prefetchDirectStreamDiscovery } from "@/lib/direct/stream-discovery-cache";
+import { logSourceResolveTelemetry } from "@/lib/playback/source-resolve-telemetry";
 import { toPlayableManifestFromDirect } from "@/lib/playback/to-playable-manifest";
 import type { HeroScrapeChrome } from "@/components/hero/hero-scrape-types";
 import { flushPlaybackProgress } from "@/lib/playback/progress-flush";
@@ -45,11 +53,11 @@ import {
   resolveTvPlaybackTmdbId,
 } from "@/lib/tv-playback-tmdb-id";
 import { formatPlaybackTitle } from "@/lib/playback/playback-title";
-import { shouldReScrapeSameProviderOnPlaybackError } from "@/lib/playback/playbackStart";
 import type { PlaybackProgressKey } from "@/lib/playback/progress-storage";
 import {
   buildAnimePlaybackProviderOrder,
   buildGroupedAnimePlaybackProviderOptions,
+  filterAnimePlaybackProvidersForInput,
   withManualDirectMenuOption,
 } from "@/lib/providers/anime-playback-chain";
 import { type AnimePlaybackScrapeProviderId } from "@/lib/providers/registry";
@@ -63,6 +71,8 @@ import {
   type ScrapeMediaInput,
 } from "@/lib/scrape/types";
 import type { ServerAvailabilityInput } from "@/lib/stores/embed-server-store";
+import { resolveEffectiveSettings } from "@/lib/flags/effective-settings";
+import { usePlaybackModeStore } from "@/lib/stores/playback-mode-store";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
 import {
@@ -84,6 +94,7 @@ const NO_SCRAPE_ITEMS: ScrapeItem[] = [];
 type SourcePrefetchStep = {
   key: string;
   start: () => PlaybackPrefetchHandle;
+  warmMedia: boolean;
 };
 
 type UseHeroScrapePlaybackOptions = {
@@ -118,20 +129,68 @@ export function useHeroScrapePlayback({
     advanceToNextEpisode,
   } = useEpisodeStore();
   const {
-    selectedServer,
+    selectedServer: storedSelectedServer,
     setSelectedServer,
     availableServerIds,
     unavailableServerIds,
   } = useServerStore();
-  const noAdsMode = useAppSettingsStore((state) => state.noAdsMode);
   const playbackAudio = useAppSettingsStore((state) => state.playbackAudio);
   const flags = useFeatureFlags();
   const flagsReady = useFeatureFlagsReady();
+  // Use the displayed episode, not asynchronously resolved provider coordinates.
+  const contextMediaType = detectMediaType({ media, mediaType });
+  const playbackContextKey =
+    contextMediaType === "tv"
+      ? `tv:${media.id}:${tvShowId ?? ""}:${seasonNumber ?? ""}:${selectedEpisode?.episode_number ?? providerEpisodeNumber ?? relativeEpisodeNumber ?? ""}`
+      : `movie:${media.id}`;
+  const playbackContext = usePlaybackModeStore(
+    (state) => state.playbackContextKey,
+  );
+  const defaultPlayback = resolveEffectiveSettings(flags);
+  const selectedServer =
+    playbackContext === playbackContextKey
+      ? storedSelectedServer
+      : defaultPlayback.selectedServer;
+
+  const wasPlayingRef = useRef(false);
+  useEffect(() => {
+    if (!flagsReady) return;
+    const stopped = wasPlayingRef.current && !isPlayingVideo;
+    wasPlayingRef.current = isPlayingVideo;
+    const current = usePlaybackModeStore.getState();
+    if (current.playbackContextKey === playbackContextKey && !stopped) return;
+    usePlaybackModeStore.setState({
+      playbackContextKey,
+      selectedServer: defaultPlayback.selectedServer,
+      hasUserSelectedPlaybackServer: false,
+    });
+    useAppSettingsStore.getState().setNoAdsMode(defaultPlayback.noAdsMode);
+    setMovieScrapeOverride(null);
+    setScrapeProviderPreference(null);
+  }, [
+    flagsReady,
+    isPlayingVideo,
+    playbackContextKey,
+    defaultPlayback.selectedServer,
+    defaultPlayback.noAdsMode,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (
+        usePlaybackModeStore.getState().playbackContextKey ===
+        playbackContextKey
+      ) {
+        usePlaybackModeStore.setState({ playbackContextKey: null });
+      }
+    },
+    [playbackContextKey],
+  );
+
   const embedAllowed = canOfferEmbedPlayback({
     flagsReady,
     proxyModeOnly: flags.proxyModeOnly,
     iframeModeOnly: flags.iframeModeOnly,
-    noAdsMode,
   });
   const tvDetailCatalog = useTvDetailCatalog();
   const animePlaybackProviderOrders = useMemo(
@@ -170,7 +229,6 @@ export function useHeroScrapePlayback({
   const scrapeFallbackContextRef = useRef({
     isPlayingVideo,
     isDirectMode: false,
-    noAdsMode,
     selectedServer,
     getCurrentMediaKey: () => null as string | null,
   });
@@ -183,12 +241,11 @@ export function useHeroScrapePlayback({
   });
   const usesDirectPlaybackRef = useRef(false);
 
-  const onAllProvidersFailed = useCallback(() => {
+  const recoverAnimeProvidersFailure = useCallback(() => {
     const ctx = scrapeFallbackContextRef.current;
     if (
       !ctx.isPlayingVideo ||
       !isScrapeServer(ctx.selectedServer) ||
-      ctx.noAdsMode ||
       ctx.isDirectMode
     ) {
       return;
@@ -216,11 +273,14 @@ export function useHeroScrapePlayback({
           ? "Anime sources unavailable — trying Direct. Episode numbering may not match."
           : "Anime sources unavailable — trying Direct.",
       );
+      return;
     }
-  }, [noAdsMode]);
+  }, []);
 
-  const mediaScrape = useScrape({ onAllProvidersFailed });
-  const animePlaybackScrape = useAnimePlaybackScrape({ onAllProvidersFailed });
+  const mediaScrape = useScrape();
+  const animePlaybackScrape = useAnimePlaybackScrape({
+    onAllProvidersFailed: recoverAnimeProvidersFailure,
+  });
 
   const mediaScrapeRef = useRef(mediaScrape);
   mediaScrapeRef.current = mediaScrape;
@@ -228,12 +288,16 @@ export function useHeroScrapePlayback({
   animePlaybackScrapeRef.current = animePlaybackScrape;
 
   const lastScrapeMediaKeyRef = useRef<string | null>(null);
-  const preferredScrapeProviderIdRef = useRef<string | null>(null);
-  const [movieScrapeOverride, setMovieScrapeOverride] =
+  const [storedMovieScrapeOverride, setMovieScrapeOverride] =
     useState<ScrapeProviderId | null>(null);
-  const [scrapeProviderPreference, setScrapeProviderPreference] = useState<
-    string | null
-  >(null);
+  const [storedScrapeProviderPreference, setScrapeProviderPreference] =
+    useState<string | null>(null);
+  const movieScrapeOverride =
+    playbackContext === playbackContextKey ? storedMovieScrapeOverride : null;
+  const scrapeProviderPreference =
+    playbackContext === playbackContextKey
+      ? storedScrapeProviderPreference
+      : null;
   const isScrapeMode = isScrapeServer(selectedServer);
 
   const isAnimeScrapeMode =
@@ -357,9 +421,6 @@ export function useHeroScrapePlayback({
     if (!flags.directScrapeProviderAvailable) {
       return false;
     }
-    if (flags.proxyModeOnly) {
-      return true;
-    }
 
     const base = isAnimeScrapeMode
       ? withManualDirectMenuOption(
@@ -379,7 +440,6 @@ export function useHeroScrapePlayback({
     animePlaybackProviderOrders,
     filterProviderOptions,
     flags.directScrapeProviderAvailable,
-    flags.proxyModeOnly,
     isAnimeScrapeMode,
   ]);
 
@@ -425,13 +485,12 @@ export function useHeroScrapePlayback({
     ) {
       return false;
     }
-    return flags.proxyModeOnly || directIsOnlyScrapeProvider;
+    return directIsOnlyScrapeProvider;
   }, [
     awaitingAnimeCoords,
     directIsOnlyScrapeProvider,
     directPlaybackEligible,
     flags.directScrapeProviderAvailable,
-    flags.proxyModeOnly,
     isScrapeMode,
     movieScrapeOverride,
     scrapeProviderPreference,
@@ -443,8 +502,6 @@ export function useHeroScrapePlayback({
   const isAnimeScrapeActive =
     isAnimeScrapeMode && !usesDirectPlayback && hasEnabledAnimeScrapeProviders;
 
-  const fallbackFromUnavailableDirectRef = useRef<() => void>(() => undefined);
-
   const directPlayback = useDirectPlayback({
     tmdbId: directTmdbId ?? 0,
     mediaType: resolvedMediaType,
@@ -452,12 +509,6 @@ export function useHeroScrapePlayback({
     episodeNumber:
       providerEpisodeNumber ?? selectedEpisode?.episode_number ?? undefined,
     enabled: isDirectMode && directTmdbId !== null,
-    onAllStreamsFailed: (reason) => {
-      if (reason !== "unavailable") {
-        return;
-      }
-      fallbackFromUnavailableDirectRef.current();
-    },
   });
 
   const directPlaybackRef = useRef(directPlayback);
@@ -490,8 +541,23 @@ export function useHeroScrapePlayback({
   const episodeSessionKey = [
     resolvedMediaType,
     media.id,
+    tvShowId ?? "",
+    resolvedTmdbTvId ?? "",
     seasonNumber ?? "",
     selectedEpisode?.episode_number ?? "",
+    providerEpisodeNumber ?? "",
+    isAnimeEpisode ? "anime" : "",
+    episodeAnilistId ?? "",
+    relativeEpisodeNumber ?? "",
+    selectedServer.id,
+    isPlayingVideo ? "active" : "stopped",
+    isDirectMode ? "direct" : "scrape",
+    isDirectMode ? (directPlayback.activeStream?.url ?? "") : "",
+    isDirectMode
+      ? ""
+      : rawActiveScrape.result
+        ? rawActiveScrape.playbackRevision
+        : "idle",
   ].join(":");
   const [episodeSession, setEpisodeSession] = useState({
     key: episodeSessionKey,
@@ -581,9 +647,17 @@ export function useHeroScrapePlayback({
       return null;
     }
 
+    const episodeNumber =
+      providerEpisodeNumber ?? selectedEpisode?.episode_number;
+    // Episode selection arrives with the play action; do not start a default-E1 lookup first.
+    if (isTv && (!seasonNumber || !episodeNumber)) return null;
+
+    // Movies omit this so the scrape body defaults to English. TV stays
+    // untagged-or-English. Anime sub/dub is a separate request.
     return {
       mediaType: resolvedMediaType,
       tmdbId,
+      originalAudioLang: media.original_language || undefined,
       seasonNumber: isTv ? seasonNumber || undefined : undefined,
       episodeNumber: isTv
         ? (providerEpisodeNumber ?? selectedEpisode?.episode_number) ||
@@ -592,6 +666,7 @@ export function useHeroScrapePlayback({
     };
   }, [
     media.id,
+    media.original_language,
     providerEpisodeNumber,
     resolvedMediaType,
     resolvedTmdbTvId,
@@ -685,88 +760,117 @@ export function useHeroScrapePlayback({
     };
   }, [currentEpisodeKey, rawActiveScrape]);
 
-  const startScrapingForCurrentMedia = useCallback(() => {
-    if (!isScrapeServer(selectedServer)) {
-      return;
-    }
-
-    if (awaitingAnimeCoords) {
-      return;
-    }
-
-    if (isDirectMode) {
-      const input = buildScrapeInput();
-      const mediaKey = input ? scrapeMediaKeyFor(input) : String(media.id);
-      const sessionKey = scrapeSessionKeyFor("direct", mediaKey);
-      if (
-        lastScrapeMediaKeyRef.current === sessionKey &&
-        directPlaybackRef.current.status !== "idle"
-      ) {
-        return;
-      }
-
-      animePlaybackScrapeRef.current.stopScraping();
-      mediaScrapeRef.current.stopScraping();
-      lastScrapeMediaKeyRef.current = sessionKey;
-      void directPlaybackRef.current.loadStreams();
-      return;
-    }
-
-    if (isAnimeScrapeActive) {
-      const playbackInput = buildAnimePlaybackInput();
-      if (!playbackInput) {
-        return;
-      }
-
-      const mediaKey = animeScrapeMediaKeyFor(playbackInput.anime);
-      const sessionKey = scrapeSessionKeyFor("anime", mediaKey);
-      if (
-        lastScrapeMediaKeyRef.current === sessionKey &&
-        animePlaybackScrapeRef.current.status !== "idle"
-      ) {
-        return;
-      }
-
-      mediaScrapeRef.current.stopScraping();
-      directPlaybackRef.current.reset();
-
-      lastScrapeMediaKeyRef.current = sessionKey;
-      animePlaybackScrapeRef.current.startScraping(playbackInput);
-      return;
-    }
-
-    if (!shouldAllowTmdbOnlyScrape(animePlaybackHoldInput)) {
-      return;
-    }
-
-    const input = buildScrapeInput();
-    if (!input) {
-      return;
-    }
-
-    const mediaKey = scrapeMediaKeyFor(input);
-    const sessionKey = scrapeSessionKeyFor("tmdb", mediaKey);
+  useEffect(() => {
     if (
-      lastScrapeMediaKeyRef.current === sessionKey &&
-      mediaScrapeRef.current.status !== "idle"
+      rawActiveScrape.episodeKey === null ||
+      rawActiveScrape.episodeKey === currentEpisodeKey ||
+      (!rawActiveScrape.result && !rawActiveScrape.manifest)
     ) {
       return;
     }
 
-    lastScrapeMediaKeyRef.current = sessionKey;
-    animePlaybackScrapeRef.current.stopScraping();
-    directPlaybackRef.current.reset();
-    mediaScrapeRef.current.startScraping(input);
+    logSourceResolveTelemetry({
+      type: "episode_key_masked",
+      resolvedEpisodeKey: rawActiveScrape.episodeKey,
+      currentEpisodeKey: currentEpisodeKey ?? "",
+      providerId: rawActiveScrape.result?.providerId,
+    });
   }, [
-    animePlaybackHoldInput,
-    awaitingAnimeCoords,
-    buildAnimePlaybackInput,
-    buildScrapeInput,
-    isAnimeScrapeActive,
-    isDirectMode,
-    media.id,
-    selectedServer,
+    currentEpisodeKey,
+    rawActiveScrape.episodeKey,
+    rawActiveScrape.manifest,
+    rawActiveScrape.result,
+    rawActiveScrape.result?.providerId,
   ]);
+
+  const startScrapingForCurrentMedia = useCallback(
+    (refreshStale = false) => {
+      if (!isScrapeServer(selectedServer)) {
+        return;
+      }
+
+      if (awaitingAnimeCoords) {
+        return;
+      }
+
+      if (isDirectMode) {
+        const input = buildScrapeInput();
+        const mediaKey = input ? scrapeMediaKeyFor(input) : String(media.id);
+        const sessionKey = scrapeSessionKeyFor("direct", mediaKey);
+        if (
+          lastScrapeMediaKeyRef.current === sessionKey &&
+          directPlaybackRef.current.status !== "idle"
+        ) {
+          return;
+        }
+
+        animePlaybackScrapeRef.current.stopScraping();
+        mediaScrapeRef.current.stopScraping();
+        lastScrapeMediaKeyRef.current = sessionKey;
+        void directPlaybackRef.current.loadStreams();
+        return;
+      }
+
+      if (isAnimeScrapeActive) {
+        const playbackInput = buildAnimePlaybackInput();
+        if (!playbackInput) {
+          return;
+        }
+
+        const mediaKey = animeScrapeMediaKeyFor(playbackInput.anime);
+        const sessionKey = scrapeSessionKeyFor("anime", mediaKey);
+        if (
+          lastScrapeMediaKeyRef.current === sessionKey &&
+          animePlaybackScrapeRef.current.status !== "idle"
+        ) {
+          return;
+        }
+
+        mediaScrapeRef.current.stopScraping();
+        directPlaybackRef.current.reset();
+
+        lastScrapeMediaKeyRef.current = sessionKey;
+        animePlaybackScrapeRef.current.startScraping(playbackInput);
+        return;
+      }
+
+      if (!shouldAllowTmdbOnlyScrape(animePlaybackHoldInput)) {
+        return;
+      }
+
+      const input = buildScrapeInput();
+      if (!input) {
+        return;
+      }
+
+      const mediaKey = scrapeMediaKeyFor(input);
+      const sessionKey = scrapeSessionKeyFor("tmdb", mediaKey);
+      if (
+        lastScrapeMediaKeyRef.current === sessionKey &&
+        mediaScrapeRef.current.status !== "idle"
+      ) {
+        if (refreshStale && mediaScrapeRef.current.isDiscoveryStale()) {
+          mediaScrapeRef.current.retryAllScraping(input);
+        }
+        return;
+      }
+
+      lastScrapeMediaKeyRef.current = sessionKey;
+      animePlaybackScrapeRef.current.stopScraping();
+      directPlaybackRef.current.reset();
+      mediaScrapeRef.current.startScraping(input);
+    },
+    [
+      animePlaybackHoldInput,
+      awaitingAnimeCoords,
+      buildAnimePlaybackInput,
+      buildScrapeInput,
+      isAnimeScrapeActive,
+      isDirectMode,
+      media.id,
+      selectedServer,
+    ],
+  );
 
   useEffect(() => {
     if (!isAnimeScrapeActive) {
@@ -785,14 +889,34 @@ export function useHeroScrapePlayback({
     }
   }, [activeScrape.status, directPlayback.status, isDirectMode, stopScraping]);
 
+  // Resolve the displayed movie/episode before Play. The session key above
+  // makes Play reuse this run, including its progress and cached winner.
+  useEffect(() => {
+    if (
+      flagsReady &&
+      !flags.maintenanceMode &&
+      !isAnimeScrapeActive &&
+      !isDirectMode
+    ) {
+      startScrapingForCurrentMedia();
+    }
+  }, [
+    flagsReady,
+    flags.maintenanceMode,
+    isAnimeScrapeActive,
+    isDirectMode,
+    startScrapingForCurrentMedia,
+  ]);
+
   const onPlaybackStart = useCallback(() => {
     scrapeFallbackHandledRef.current = null;
     if (isScrapeServer(selectedServer)) {
       prefetchDirectPlaybackPlayer();
-      prefetchMoviScrapePlayer();
+      const engine = flags.experienceDefaults.playerEngine;
+      if (engine === "movi") prefetchMoviScrapePlayer();
     }
-    startScrapingForCurrentMedia();
-  }, [selectedServer, startScrapingForCurrentMedia]);
+    startScrapingForCurrentMedia(true);
+  }, [flags.experienceDefaults, selectedServer, startScrapingForCurrentMedia]);
 
   const onPlaybackStop = useCallback(() => {
     scrapeFallbackHandledRef.current = null;
@@ -804,46 +928,9 @@ export function useHeroScrapePlayback({
   scrapeFallbackContextRef.current = {
     isPlayingVideo,
     isDirectMode,
-    noAdsMode,
     selectedServer,
     getCurrentMediaKey,
   };
-
-  useEffect(() => {
-    if (
-      isScrapeMode &&
-      activeScrape.status === "playing" &&
-      activeScrape.result?.providerId
-    ) {
-      preferredScrapeProviderIdRef.current = activeScrape.result.providerId;
-    }
-  }, [activeScrape.result?.providerId, activeScrape.status, isScrapeMode]);
-
-  useEffect(() => {
-    if (!isPlayingVideo || !animeFirstPlayback || !selectedEpisode) {
-      return;
-    }
-    if (isScrapeServer(selectedServer)) {
-      return;
-    }
-    if (
-      !awaitingAnimeCoords &&
-      (!isAnimeScrapeMode || !hasEnabledAnimeScrapeProviders)
-    ) {
-      return;
-    }
-
-    setSelectedServer(scrapeServer);
-  }, [
-    animeFirstPlayback,
-    awaitingAnimeCoords,
-    hasEnabledAnimeScrapeProviders,
-    isAnimeScrapeMode,
-    isPlayingVideo,
-    selectedEpisode,
-    selectedServer.id,
-    setSelectedServer,
-  ]);
 
   useEffect(() => {
     if (!isPlayingVideo) {
@@ -869,15 +956,56 @@ export function useHeroScrapePlayback({
     usesDirectPlayback,
   ]);
 
-  // Warm stream discovery as soon as the hero mounts in direct mode so the
-  // results are already cached when the user presses Play.
+  const [prefetchIntentGeneration, setPrefetchIntentGeneration] = useState<
+    number | null
+  >(null);
+  // Prepare the displayed title without requiring a hover (including touch devices).
   useEffect(() => {
-    if (!isDirectMode || directTmdbId === null) {
+    if (!flagsReady || flags.maintenanceMode || isPlayingVideo || !isScrapeMode)
       return;
-    }
+    const prepare = () => {
+      if (!canPrefetchPlayback()) return;
+      setPrefetchIntentGeneration(playbackGeneration);
+      prefetchDirectPlaybackPlayer();
+      if (flags.experienceDefaults.playerEngine === "movi")
+        prefetchMoviScrapePlayer();
+    };
+    const timer = setTimeout(prepare, 250);
+    document.addEventListener("visibilitychange", prepare);
+    window.addEventListener("online", prepare);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", prepare);
+      window.removeEventListener("online", prepare);
+    };
+  }, [
+    flagsReady,
+    flags.maintenanceMode,
+    flags.experienceDefaults.playerEngine,
+    isScrapeMode,
+    isPlayingVideo,
+    playbackGeneration,
+  ]);
+
+  useEffect(() => {
+    const onIntent = () => setPrefetchIntentGeneration(playbackGeneration);
+    window.addEventListener(PLAYBACK_PREFETCH_INTENT_EVENT, onIntent);
+    return () =>
+      window.removeEventListener(PLAYBACK_PREFETCH_INTENT_EVENT, onIntent);
+  }, [playbackGeneration]);
+
+  useEffect(() => {
+    if (
+      !isDirectMode ||
+      directTmdbId === null ||
+      isPlayingVideo ||
+      prefetchIntentGeneration !== playbackGeneration ||
+      !canPrefetchPlayback()
+    )
+      return;
     const episode =
       providerEpisodeNumber ?? selectedEpisode?.episode_number ?? 0;
-    return prefetchDirectStreamDiscovery(
+    const cancel = prefetchDirectStreamDiscovery(
       resolvedMediaType === "tv"
         ? {
             mediaType: "tv",
@@ -887,9 +1015,17 @@ export function useHeroScrapePlayback({
           }
         : { mediaType: "movie", tmdbId: directTmdbId },
     );
+    const timeoutId = setTimeout(cancel, 15_000);
+    return () => {
+      clearTimeout(timeoutId);
+      cancel();
+    };
   }, [
     directTmdbId,
     isDirectMode,
+    isPlayingVideo,
+    prefetchIntentGeneration,
+    playbackGeneration,
     providerEpisodeNumber,
     resolvedMediaType,
     seasonNumber,
@@ -909,7 +1045,9 @@ export function useHeroScrapePlayback({
 
     const adjacentPhase =
       isPlayingVideo && startedPlaybackGeneration === playbackGeneration;
-    if (isPlayingVideo && !adjacentPhase) {
+    const currentIntent =
+      !isPlayingVideo && prefetchIntentGeneration === playbackGeneration;
+    if (!adjacentPhase && !currentIntent) {
       return [];
     }
 
@@ -923,6 +1061,11 @@ export function useHeroScrapePlayback({
           animeSegmentStart,
           animeSegmentEnd,
         })
+          .filter(
+            (target) =>
+              target.episodeNumber > (selectedEpisode?.episode_number ?? 0),
+          )
+          .slice(0, 1)
       : [];
 
     if (isAnimeScrapeActive) {
@@ -954,6 +1097,7 @@ export function useHeroScrapePlayback({
       return inputs.map((input) => ({
         key: `anime|${animeScrapeMediaKeyFor(input.anime)}`,
         start: () => animePlaybackScrapeRef.current.prefetch(input),
+        warmMedia: currentIntent,
       }));
     }
 
@@ -973,6 +1117,7 @@ export function useHeroScrapePlayback({
     return inputs.map((input) => ({
       key: `tmdb|${scrapeMediaKeyFor(input)}`,
       start: () => mediaScrapeRef.current.prefetch(input),
+      warmMedia: currentIntent,
     }));
   }, [
     animePlaybackHoldInput,
@@ -988,6 +1133,7 @@ export function useHeroScrapePlayback({
     isPlayingVideo,
     isScrapeMode,
     playbackGeneration,
+    prefetchIntentGeneration,
     relativeEpisodeNumber,
     seasonEpisodes,
     selectedEpisode?.episode_number,
@@ -1005,29 +1151,54 @@ export function useHeroScrapePlayback({
 
   useEffect(() => {
     const steps = prefetchPlanRef.current;
-    if (steps.length === 0) {
+    if (steps.length === 0 || !canPrefetchPlayback()) {
       return;
     }
 
     let cancelled = false;
     let activeHandle: PlaybackPrefetchHandle | null = null;
+    let cancelWarm: (() => void) | undefined;
     const runSteps = async () => {
       if (!(await probeCapSession()) || cancelled) {
         return;
       }
       for (const step of steps) {
-        if (cancelled) {
-          return;
-        }
+        if (cancelled || !canPrefetchPlayback()) return;
         activeHandle = step.start();
-        await activeHandle.done;
+        const payload = await activeHandle.done;
+        if (payload && step.warmMedia && !cancelled && canPrefetchPlayback()) {
+          cancelWarm = warmScrapePlaybackStart(
+            payload.playUrl,
+            payload.streamKind,
+          );
+        }
       }
     };
-    void runSteps();
+    const timeoutId = setTimeout(() => {
+      cancelled = true;
+      activeHandle?.cancel();
+      cancelWarm?.();
+    }, 15_000);
+    const pausePrefetch = () => {
+      if (!canPrefetchPlayback()) {
+        cancelled = true;
+        activeHandle?.cancel();
+        cancelWarm?.();
+      }
+    };
+    document.addEventListener("visibilitychange", pausePrefetch);
+    window.addEventListener("offline", pausePrefetch);
+    void runSteps()
+      .catch(() => undefined)
+      .finally(() => clearTimeout(timeoutId));
 
     return () => {
       cancelled = true;
       activeHandle?.cancel();
+      cancelWarm?.();
+      clearTimeout(timeoutId);
+      document.removeEventListener("visibilitychange", pausePrefetch);
+      window.removeEventListener("offline", pausePrefetch);
     };
   }, [prefetchPlanKey]);
 
@@ -1077,17 +1248,25 @@ export function useHeroScrapePlayback({
     useCallback((): readonly string[] => {
       return filterProviderOrder(
         isAnimeScrapeActive
-          ? buildAnimePlaybackProviderOrder(
-              animePlaybackChainContext,
-              animePlaybackProviderOrders,
+          ? filterAnimePlaybackProvidersForInput(
+              buildAnimePlaybackProviderOrder(
+                {
+                  ...animePlaybackChainContext,
+                  translationType: playbackAudio,
+                },
+                animePlaybackProviderOrders,
+              ),
+              Boolean(buildScrapeInput()),
             )
           : ([...tmdbScrapeProviderOrder] as ScrapeProviderId[]),
       );
     }, [
       animePlaybackChainContext,
       animePlaybackProviderOrders,
+      buildScrapeInput,
       filterProviderOrder,
       isAnimeScrapeActive,
+      playbackAudio,
       tmdbScrapeProviderOrder,
     ]);
 
@@ -1109,119 +1288,29 @@ export function useHeroScrapePlayback({
     resolveActiveScrapeProviderOrder,
   ]);
 
-  const recoverFromScrapedPlaybackError = useCallback(
-    (failedProviderId: string, playUrl: string) => {
-      const nextProviderId = resolveNextScrapeProviderId();
-
-      if (isAnimeScrapeActive) {
-        const playbackInput = buildAnimePlaybackInput();
-        if (!playbackInput) {
-          return;
-        }
-
-        if (nextProviderId) {
-          animePlaybackScrapeRef.current.switchToProvider(
-            playbackInput,
-            nextProviderId as AnimePlaybackScrapeProviderId,
-          );
-          return;
-        }
-
-        if (shouldReScrapeSameProviderOnPlaybackError(playUrl)) {
-          animePlaybackScrapeRef.current.resumeScraping(
-            playbackInput,
-            failedProviderId as AnimePlaybackScrapeProviderId,
-          );
-          return;
-        }
-
-        animePlaybackScrapeRef.current.retryAllScraping(playbackInput);
-        return;
-      }
-
-      const input = buildScrapeInput();
-      if (!input) {
-        return;
-      }
-
-      if (nextProviderId) {
-        mediaScrapeRef.current.switchToProvider(
-          input,
-          nextProviderId as ScrapeProviderId,
-        );
-        return;
-      }
-
-      if (shouldReScrapeSameProviderOnPlaybackError(playUrl)) {
-        mediaScrapeRef.current.resumeScraping(
-          input,
-          failedProviderId as ScrapeProviderId,
-        );
-        return;
-      }
-
-      mediaScrapeRef.current.retryAllScraping(input);
-    },
-    [
-      buildAnimePlaybackInput,
-      buildScrapeInput,
-      isAnimeScrapeActive,
-      resolveNextScrapeProviderId,
-    ],
-  );
-
-  /** a cached source that never started is retried fresh before failing over. */
-  const recoverCachedStartFailure = useCallback((): boolean => {
+  const recoverScrapedPlaybackFailure = useCallback(() => {
     if (isAnimeScrapeActive) {
-      const playbackInput = buildAnimePlaybackInput();
-      return playbackInput
-        ? animePlaybackScrapeRef.current.recoverCachedStartFailure(
-            playbackInput,
-          )
-        : false;
+      const input = buildAnimePlaybackInput();
+      if (input) animePlaybackScrapeRef.current.recoverPlaybackFailure(input);
+      return;
     }
     const input = buildScrapeInput();
-    return input
-      ? mediaScrapeRef.current.recoverCachedStartFailure(input)
-      : false;
+    if (input) mediaScrapeRef.current.recoverPlaybackFailure(input);
   }, [buildAnimePlaybackInput, buildScrapeInput, isAnimeScrapeActive]);
 
   const handleScrapedPlaybackError = useCallback(
-    (generation: number, started: boolean) => {
-      if (generation !== playbackGenerationRef.current) {
+    (generation: number, _started: boolean) => {
+      if (
+        generation !== playbackGenerationRef.current ||
+        !isPlayingVideo ||
+        !isScrapeServer(useServerStore.getState().selectedServer)
+      ) {
         return;
       }
       flushPlaybackProgress();
-
-      if (isDirectMode) {
-        directPlaybackRef.current.tryNextStream();
-        return;
-      }
-
-      const scrape = isAnimeScrapeActive
-        ? animePlaybackScrapeRef.current
-        : mediaScrapeRef.current;
-
-      const failedProviderId = scrape.result?.providerId;
-      if (!failedProviderId) {
-        return;
-      }
-
-      if (!started && recoverCachedStartFailure()) {
-        return;
-      }
-      scrape.evictCurrentResult();
-      recoverFromScrapedPlaybackError(
-        failedProviderId,
-        scrape.result?.playUrl ?? "",
-      );
+      recoverScrapedPlaybackFailure();
     },
-    [
-      isAnimeScrapeActive,
-      isDirectMode,
-      recoverCachedStartFailure,
-      recoverFromScrapedPlaybackError,
-    ],
+    [isPlayingVideo, recoverScrapedPlaybackFailure],
   );
 
   const failoverToNextSource = useCallback(() => {
@@ -1234,6 +1323,12 @@ export function useHeroScrapePlayback({
 
     const nextProviderId = resolveNextScrapeProviderId();
     if (!nextProviderId) {
+      const message = "No playable source found.";
+      if (isAnimeScrapeActive) {
+        animePlaybackScrapeRef.current.reportPlaybackFailure(message);
+        return;
+      }
+      mediaScrapeRef.current.reportPlaybackFailure(message);
       return;
     }
 
@@ -1272,13 +1367,20 @@ export function useHeroScrapePlayback({
       if (generation !== playbackGenerationRef.current) {
         return;
       }
-      if (!isDirectMode && recoverCachedStartFailure()) {
-        flushPlaybackProgress();
+      if (
+        !isPlayingVideo ||
+        !isScrapeServer(useServerStore.getState().selectedServer)
+      ) {
         return;
       }
-      failoverToNextSource();
+      flushPlaybackProgress();
+      if (isDirectMode) {
+        directPlaybackRef.current.tryNextStream();
+        return;
+      }
+      recoverScrapedPlaybackFailure();
     },
-    [failoverToNextSource, isDirectMode, recoverCachedStartFailure],
+    [isDirectMode, isPlayingVideo, recoverScrapedPlaybackFailure],
   );
 
   const handleDirectPlaybackExhausted = useCallback((generation: number) => {
@@ -1303,8 +1405,10 @@ export function useHeroScrapePlayback({
       return null;
     }
 
+    const playbackReady = startedPlaybackGeneration === playbackGeneration;
     const itemStatus =
-      directPlayback.status === "loading"
+      directPlayback.status === "loading" ||
+      (directPlayback.status === "playing" && !playbackReady)
         ? ("pending" as const)
         : directPlayback.status === "playing"
           ? ("success" as const)
@@ -1320,13 +1424,23 @@ export function useHeroScrapePlayback({
         error: directPlayback.error ?? undefined,
       },
     ];
-  }, [directPlayback.error, directPlayback.status, isDirectMode]);
+  }, [
+    directPlayback.error,
+    directPlayback.status,
+    isDirectMode,
+    playbackGeneration,
+    startedPlaybackGeneration,
+  ]);
 
   const sourceOverlayItems = useMemo(
     () =>
       buildSourceOverlayItems({
         scrapeItems: directPlaybackScrapeItems ?? activeScrape.items,
-        embedServers: embedAllowed ? videoServers : [],
+        embedServers: embedAllowed
+          ? orderVideoServersByMenu(flags).filter((server) =>
+              isEmbedProviderEnabled(flags, server.id),
+            )
+          : [],
         availableServerIds,
         unavailableServerIds,
       }),
@@ -1335,6 +1449,7 @@ export function useHeroScrapePlayback({
       availableServerIds,
       directPlaybackScrapeItems,
       embedAllowed,
+      flags,
       unavailableServerIds,
     ],
   );
@@ -1345,44 +1460,35 @@ export function useHeroScrapePlayback({
         return;
       }
 
-      const server = videoServers.find((entry) => entry.id === serverId);
+      const server = videoServers.find(
+        (entry) =>
+          entry.id === serverId &&
+          isEmbedProviderEnabled(flags, entry.id) &&
+          !unavailableServerIds.includes(entry.id) &&
+          !useServerStore
+            .getState()
+            .serverOverrides.some(
+              (override) =>
+                override.serverId === entry.id && !override.isAvailable,
+            ),
+      );
       if (!server) {
         return;
       }
 
       scrapeFallbackHandledRef.current = null;
       stopScraping();
+      useAppSettingsStore.getState().setNoAdsMode(false);
       setSelectedServer(server, { userInitiated: true });
     },
-    [embedAllowed, setSelectedServer, stopScraping],
+    [
+      embedAllowed,
+      flags,
+      unavailableServerIds,
+      setSelectedServer,
+      stopScraping,
+    ],
   );
-
-  const fallbackFromUnavailableDirect = useCallback(() => {
-    if (!embedAllowed) {
-      return;
-    }
-
-    const embed = videoServers.find(
-      (server) =>
-        availableServerIds.includes(server.id) &&
-        !unavailableServerIds.includes(server.id),
-    );
-    if (!embed) {
-      return;
-    }
-
-    scrapeFallbackHandledRef.current = null;
-    stopScraping();
-    directPlaybackRef.current.reset();
-    setSelectedServer(embed);
-  }, [
-    availableServerIds,
-    embedAllowed,
-    setSelectedServer,
-    stopScraping,
-    unavailableServerIds,
-  ]);
-  fallbackFromUnavailableDirectRef.current = fallbackFromUnavailableDirect;
 
   const handleSelectScrapeProvider = useCallback(
     (providerId: string) => {
@@ -1401,7 +1507,6 @@ export function useHeroScrapePlayback({
 
         setMovieScrapeOverride(null);
         setScrapeProviderPreference("direct");
-        preferredScrapeProviderIdRef.current = "direct";
         animePlaybackScrapeRef.current.stopScraping();
         mediaScrapeRef.current.stopScraping();
         const input = buildScrapeInput();
@@ -1416,7 +1521,6 @@ export function useHeroScrapePlayback({
       if (!isAnimeScrapeActive && flags.directScrapeProviderAvailable) {
         setMovieScrapeOverride(providerId as ScrapeProviderId);
         setScrapeProviderPreference(providerId);
-        preferredScrapeProviderIdRef.current = providerId;
         directPlaybackRef.current.reset();
 
         const input = buildScrapeInput();
@@ -1484,6 +1588,7 @@ export function useHeroScrapePlayback({
       directPlayback.status,
       directTmdbId,
       flags.directScrapeProviderAvailable,
+      getCurrentEpisodeKey,
       isAnimeScrapeActive,
       isAnimeScrapeMode,
       isDirectMode,
@@ -1524,11 +1629,44 @@ export function useHeroScrapePlayback({
     directPlayback.status === "loading"
       ? ("scraping" as const)
       : directPlayback.status === "playing"
-        ? ("playing" as const)
+        ? startedPlaybackGeneration === playbackGeneration
+          ? ("playing" as const)
+          : ("scraping" as const)
         : directPlayback.status === "error"
           ? ("error" as const)
           : ("idle" as const);
 
+  const playbackIsReady = startedPlaybackGeneration === playbackGeneration;
+  const proxyFailureRef = useRef<{
+    mediaKey: string;
+    items: ScrapeItem[];
+  } | null>(null);
+  const liveProxyStatus = isDirectMode
+    ? directPlaybackScrapeStatus
+    : activeScrape.status;
+  const liveProxyItems = isDirectMode
+    ? (directPlaybackScrapeItems ?? [])
+    : activeScrape.items;
+  if (proxyFailureRef.current?.mediaKey !== scrapeContextKey) {
+    proxyFailureRef.current = null;
+  }
+  if (isScrapeMode && liveProxyStatus === "error") {
+    proxyFailureRef.current = {
+      mediaKey: scrapeContextKey,
+      items: liveProxyItems,
+    };
+  } else if (
+    isScrapeMode &&
+    (liveProxyStatus === "scraping" ||
+      liveProxyStatus === "playing" ||
+      liveProxyStatus === "idle")
+  ) {
+    proxyFailureRef.current = null;
+  }
+  const rememberedProxyFailure =
+    !isScrapeMode && proxyFailureRef.current?.mediaKey === scrapeContextKey
+      ? proxyFailureRef.current
+      : null;
   const canFindNextDirectStream =
     isDirectMode && directPlayback.status === "playing";
 
@@ -1543,7 +1681,13 @@ export function useHeroScrapePlayback({
           directPlayback.status === "loading" ? "direct" : "direct",
         activeProviderName:
           directPlayback.status === "loading" ? "Direct" : "Direct",
-        scrapeItems: directPlaybackScrapeItems ?? [],
+        scrapeItems: [
+          ...(directPlaybackScrapeItems ?? []),
+          ...(isAnimeScrapeMode
+            ? animePlaybackScrape.items
+            : mediaScrape.items
+          ).filter((item) => item.providerId !== "direct"),
+        ],
         scrapeProviders: scrapeProviderOptions,
         onSelectScrapeProvider: handleSelectScrapeProvider,
         onFindNextSource: canFindNextDirectStream ? failoverToNextSource : null,
@@ -1552,15 +1696,33 @@ export function useHeroScrapePlayback({
       };
     }
 
+    const inFlightProviderId =
+      activeScrape.status === "scraping" ? activeScrape.activeProviderId : null;
+    const inFlightProviderName = inFlightProviderId
+      ? (activeScrape.items.find(
+          (item) => item.providerId === inFlightProviderId,
+        )?.name ?? null)
+      : null;
+
     return {
-      scrapeStatus: activeScrape.status,
-      activeProviderId: isScrapeMode
-        ? (activeScrape.result?.providerId ?? activeScrape.activeProviderId)
-        : activeScrape.activeProviderId,
-      activeProviderName: isScrapeMode
-        ? (activeScrape.result?.providerName ?? null)
-        : null,
-      scrapeItems: isScrapeMode ? activeScrape.items : [],
+      scrapeStatus: rememberedProxyFailure
+        ? "error"
+        : activeScrape.status === "playing" && !playbackIsReady
+          ? "scraping"
+          : activeScrape.status,
+      activeProviderId:
+        inFlightProviderId ??
+        (isScrapeMode
+          ? (activeScrape.result?.providerId ?? activeScrape.activeProviderId)
+          : activeScrape.activeProviderId),
+      activeProviderName:
+        inFlightProviderName ??
+        (isScrapeMode ? (activeScrape.result?.providerName ?? null) : null),
+      scrapeItems: rememberedProxyFailure
+        ? rememberedProxyFailure.items
+        : isScrapeMode
+          ? activeScrape.items
+          : [],
       scrapeProviders: scrapeProviderOptions,
       onSelectScrapeProvider: handleSelectScrapeProvider,
       onFindNextSource: canFindNextSource ? failoverToNextSource : null,
@@ -1572,6 +1734,7 @@ export function useHeroScrapePlayback({
     activeScrape.result?.providerId,
     activeScrape.result?.providerName,
     activeScrape.status,
+    animePlaybackScrape.items,
     canFindNextSource,
     directPlayback.status,
     directPlaybackScrapeItems,
@@ -1579,8 +1742,12 @@ export function useHeroScrapePlayback({
     canFindNextDirectStream,
     failoverToNextSource,
     handleSelectScrapeProvider,
+    isAnimeScrapeMode,
     isDirectMode,
     isScrapeMode,
+    mediaScrape.items,
+    playbackIsReady,
+    rememberedProxyFailure,
     scrapeProviderOptions,
   ]);
 
@@ -1614,6 +1781,7 @@ export function useHeroScrapePlayback({
     buildScrapeInput,
     isAnimeScrapeActive,
     isDirectMode,
+    playbackIsReady,
   ]);
 
   const effectiveActiveScrape = useMemo(() => {
@@ -1665,7 +1833,12 @@ export function useHeroScrapePlayback({
           mediaType: "tv",
           seasonNumber: progressKey.seasonNumber,
           episodeNumber: progressKey.episodeNumber,
-          anilistId: progressKey.anilistId,
+          ...(progressKey.anilistId
+            ? {
+                contentCatalog: "anime" as const,
+                anilistId: progressKey.anilistId,
+              }
+            : {}),
           episodeCompleted: true,
         }).catch((error) => {
           console.error("Failed to mark episode complete on watchlist", error);
@@ -1689,7 +1862,12 @@ export function useHeroScrapePlayback({
             mediaType: "tv",
             seasonNumber: nextKey.seasonNumber,
             episodeNumber: nextKey.episodeNumber,
-            anilistId: nextKey.anilistId,
+            ...(nextKey.anilistId
+              ? {
+                  contentCatalog: "anime" as const,
+                  anilistId: nextKey.anilistId,
+                }
+              : {}),
           }).catch((error) => {
             console.error("Failed to update continue-watching episode", error);
           });
@@ -1711,6 +1889,7 @@ export function useHeroScrapePlayback({
   );
 
   return {
+    selectedServer,
     resolvedMediaType,
     playbackTitle,
     buildPlaybackProgressKey,
@@ -1724,6 +1903,7 @@ export function useHeroScrapePlayback({
     onPlaybackStart,
     onPlaybackStop,
     handleSelectEmbedServer,
+    handleSelectScrapeProvider,
     handleScrapedPlaybackError,
     handleScrapedPlaybackStallFailover,
     handleDirectPlaybackExhausted,

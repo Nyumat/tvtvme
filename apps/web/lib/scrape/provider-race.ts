@@ -1,29 +1,37 @@
 export const SCRAPE_RACE_CONCURRENCY = 3;
+/** Bound the whole automatic chain, without truncating individual provider capabilities. */
+export const SCRAPE_LOOKUP_TIMEOUT_MS = 15_000;
+export const SCRAPE_PINNED_LOOKUP_TIMEOUT_MS = 90_000;
 /** Covers typical 2Embed wins (~15s p50) without waiting out slow VidNest hangs. */
 export const SCRAPE_ATTEMPT_TIMEOUT_MS = 18_000;
 /** Direct SSE discovery cap when racing other scrapers in parallel. */
 export const SCRAPE_DIRECT_ATTEMPT_TIMEOUT_MS = 45_000;
 /** Longer budget when the user explicitly pinned Direct. */
-const SCRAPE_DIRECT_PINNED_TIMEOUT_MS = 300_000;
+const SCRAPE_DIRECT_PINNED_TIMEOUT_MS = 60_000;
 
 /** Client-side attempt caps — shorter than upstream when failures are predictable. */
 const PROVIDER_ATTEMPT_TIMEOUT_MS: Partial<Record<string, number>> = {
   vidrock: 8_000,
   "2embed": 25_000,
   bingr: 30_000,
-  vidsrc: 20_000,
+  moviesapi: 25_000,
   vidnest: 30_000,
   kisskh: 20_000,
-  videasy: 60_000,
-  vidking: 30_000,
   vidlink: 25_000,
+  vidsync: 12_000,
   hexa: 25_000,
+  // JSON stream list plus one HLS segment probe. MovieNerds is the fallback host.
+  cineruv: 25_000,
   animegg: 18_000,
-  anizone: 20_000,
+  // Livewire search + episode crawl routinely exceeds the default budget.
+  anizone: 45_000,
   kickassanime: 35_000,
   animekai: 35_000,
   animeonsen: 15_000,
   anipm: 20_000,
+  anikino: 40_000,
+  // Cloudflare-protected catalog: FlareSolverr solves the series and episode pages.
+  wco: 60_000,
 };
 
 export function getScrapeAttemptTimeoutMs(

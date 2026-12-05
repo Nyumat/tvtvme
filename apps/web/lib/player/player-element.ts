@@ -16,6 +16,10 @@ export interface MoviPlayerElement extends MoviHostElement {
   ended: boolean;
   paused: boolean;
   playing?: boolean;
+  /** Vendor flag. Format Unsupported does not emit an error event. */
+  _isUnsupported?: boolean;
+  /** Vendor decoder mode. Silent software fallback sets this to "software". */
+  _sw?: string;
   play?: () => Promise<void>;
   headers?: Record<string, string> | null;
   /** Opt-in hls.js-first engine order for HLS (forwarded as config.preferHlsJs). */
@@ -36,6 +40,48 @@ export interface MoviPlayerElement extends MoviHostElement {
     levelLoadingMaxRetry?: number;
     manifestLoadingMaxRetry?: number;
     backBufferLength?: number;
+    progressive?: boolean;
+    startFragPrefetch?: boolean;
+    testBandwidth?: boolean;
+    maxLoadingDelay?: number;
+    abrEwmaDefaultEstimate?: number;
+    detectStallWithCurrentTimeMs?: number;
+    capLevelToPlayerSize?: boolean;
+    liveSyncDurationCount?: number;
+    liveMaxLatencyDurationCount?: number;
+    maxLiveSyncPlaybackRate?: number;
+    fragLoadPolicy?: {
+      default: {
+        maxTimeToFirstByteMs: number;
+        maxLoadTimeMs: number;
+        timeoutRetry: {
+          maxNumRetry: number;
+          retryDelayMs: number;
+          maxRetryDelayMs: number;
+        } | null;
+        errorRetry: {
+          maxNumRetry: number;
+          retryDelayMs: number;
+          maxRetryDelayMs: number;
+        } | null;
+      };
+    };
+    playlistLoadPolicy?: {
+      default: {
+        maxTimeToFirstByteMs: number;
+        maxLoadTimeMs: number;
+        timeoutRetry: {
+          maxNumRetry: number;
+          retryDelayMs: number;
+          maxRetryDelayMs: number;
+        } | null;
+        errorRetry: {
+          maxNumRetry: number;
+          retryDelayMs: number;
+          maxRetryDelayMs: number;
+        } | null;
+      };
+    };
   } | null;
   source?:
     | ((
@@ -83,6 +129,12 @@ export interface MoviPlayerElement extends MoviHostElement {
     | null;
   getAudioLangs?: () => Array<{ lang: string; label: string; active: boolean }>;
   selectAudioLang?: (lang: string) => boolean;
+  getAudioTracks?: () => Array<{
+    id: number;
+    language?: string;
+    label?: string;
+  }>;
+  selectAudioTrack?: (trackId: number) => boolean;
   getSubtitleLangs?: () => Array<{
     id: string;
     lang: string;

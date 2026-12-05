@@ -1,4 +1,3 @@
-import { SITE_NAME } from "@/lib/constants";
 import { render } from "@react-email/render";
 import MagicLinkEmail from "./magic-link";
 
@@ -27,13 +26,12 @@ export const text = ({
   passkeysEnabled = false,
 }: EmailParams): string => {
   const passkeyLine = passkeysEnabled
-    ? " After signing in, add a passkey for your next visit."
+    ? " You can add a passkey for your next visit."
     : "";
 
-  return `Sign in to ${SITE_NAME}
+  return `This link expires in 24 hours and can only be used once.${passkeyLine}
 
-Use this link to sign in. It expires in 24 hours and can only be used once.${passkeyLine}
-
+Sign in
 ${url}
 
 If you did not request this email, you can ignore it.`;

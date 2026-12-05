@@ -4,7 +4,7 @@ import {
   collectStreamsFromDirectSse,
   toDirectStreamsResponse,
 } from "@/lib/direct/scrape-sse";
-import type { DirectStreamsResponse } from "@nyumatflix/playback";
+import type { DirectStreamsResponse } from "@tvtvme/playback";
 import { fetchCalluspirates } from "@/lib/scrape/calluspirates-fetch";
 
 export type DiscoverStreamsUpstreamOptions = {

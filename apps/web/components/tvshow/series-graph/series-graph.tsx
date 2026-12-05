@@ -7,13 +7,17 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useTvDetailBootstrap } from "@/components/tvshow/tv-detail-bootstrap-context";
 import { LARGE_SERIES_GRAPH_NODE_THRESHOLD } from "@/lib/constants";
 import { useTvDetailIsDesktop } from "@/hooks/useTvDetailDesktop";
 import { cn } from "@/lib/utils";
 import { SeasonDetails } from "@/lib/domain/typings";
+import { resolveEpisodeAnimeSelection } from "@/lib/anime/episode-playback-source";
+import { useActiveTvEpisode } from "@/lib/tv-active-episode";
+import { useEpisodeStore } from "@/lib/stores/episode-store";
 import { ArrowDownUp, ArrowLeftRight, LayoutGrid, Network } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { GridView } from "./grid-view";
 import { ViewMode } from "./types";
 import { useSeriesRatings } from "./use-series-ratings";
@@ -29,6 +33,49 @@ type SeriesGraphProps = {
 
 export function SeriesGraph({ allSeasonDetails, title }: SeriesGraphProps) {
   const { seasonRatings } = useSeriesRatings(allSeasonDetails);
+  const { tvId, details } = useTvDetailBootstrap();
+  const setSelectedEpisode = useEpisodeStore(
+    (state) => state.setSelectedEpisode,
+  );
+  const defaultIsAdultAnime = useEpisodeStore(
+    (state) => state.defaultIsAdultAnime,
+  );
+  const activeEpisode = useActiveTvEpisode(tvId);
+
+  const handlePlayEpisode = useCallback(
+    (seasonNumber: number, episodeNumber: number) => {
+      const season = allSeasonDetails[seasonNumber];
+      const episode = season?.episodes?.find(
+        (item) => item.episode_number === episodeNumber,
+      );
+      if (!episode) return;
+
+      const seasonEpisodes = [...(season.episodes ?? [])].sort(
+        (a, b) => a.episode_number - b.episode_number,
+      );
+      const embeddedSelection = resolveEpisodeAnimeSelection(episode, {
+        animeSeasonNumber: seasonNumber,
+        isAdult: defaultIsAdultAnime || details.adult === true,
+      });
+
+      setSelectedEpisode(
+        episode,
+        tvId,
+        seasonNumber,
+        embeddedSelection?.animeInfo,
+        false,
+        seasonEpisodes,
+        embeddedSelection?.mapping,
+      );
+    },
+    [
+      allSeasonDetails,
+      defaultIsAdultAnime,
+      details.adult,
+      setSelectedEpisode,
+      tvId,
+    ],
+  );
 
   const totalCount = useMemo(() => {
     const totalEpisodes = seasonRatings.reduce(
@@ -158,9 +205,14 @@ export function SeriesGraph({ allSeasonDetails, title }: SeriesGraphProps) {
 
         <div className="rounded-xl border border-white/10 bg-black/10 p-3 shadow-xl backdrop-blur-md sm:p-4">
           {viewMode === "grid" ? (
-            <GridView seasons={seasonRatings} inverted={inverted} />
+            <GridView
+              seasons={seasonRatings}
+              inverted={inverted}
+              onPlayEpisode={handlePlayEpisode}
+              activeEpisode={activeEpisode}
+            />
           ) : (
-            <CanvasView seasons={seasonRatings} />
+            <CanvasView seasons={seasonRatings} activeEpisode={activeEpisode} />
           )}
         </div>
       </div>

@@ -1,4 +1,7 @@
+import { match } from "ts-pattern";
+
 import type { WatchlistItem } from "@/lib/domain/watchlist";
+import { isSignedInLedgerLoaded } from "@/lib/playback/progress-ledger-facade";
 import { buildAnilistTvDetailHref } from "@/lib/anilist-route-id";
 import {
   filterDismissedContinueWatching,
@@ -26,9 +29,14 @@ export { VIDSRC_PROGRESS_STORAGE_KEY, readVidsrcProgressEntries };
 export type RecentlyWatchedStub = {
   mediaType: PlaybackMediaType;
   contentId: number;
+  contentCatalog?: "tmdb" | "anime" | null;
+  anilistId?: number | null;
+  tmdbId?: number | null;
   seasonNumber?: number;
   episodeNumber?: number;
   progressRatio: number | null;
+  /** Seconds into the title. Missing when the source has no playback clock. */
+  watchedSeconds?: number | null;
   updatedAt: number;
   title?: string;
   backdropPath?: string | null;
@@ -45,6 +53,7 @@ export type RecentlyWatchedItem = {
   backdropPath: string | null;
   posterPath: string | null;
   progressRatio: number | null;
+  watchedSeconds?: number | null;
   updatedAt: number;
   seasonNumber?: number;
   episodeNumber?: number;
@@ -60,8 +69,35 @@ export type RecentlyWatchedItem = {
 
 export type RecentlyWatchedScope = "all" | "movie" | "tv" | "anime";
 
+/** Hide a movie bar at or under this much watched time. */
+export const CONTINUE_WATCHING_MOVIE_MIN_PROGRESS_SECONDS = 5 * 60;
+/** Hide a TV or anime bar at or under this much watched time. */
+export const CONTINUE_WATCHING_TV_MIN_PROGRESS_SECONDS = 60;
+
+export const showsContinueWatchingProgress = (
+  item: Pick<RecentlyWatchedItem, "mediaType" | "watchedSeconds">,
+): boolean => {
+  if (item.watchedSeconds == null || !Number.isFinite(item.watchedSeconds)) {
+    return true;
+  }
+
+  const minimum =
+    item.mediaType === "movie"
+      ? CONTINUE_WATCHING_MOVIE_MIN_PROGRESS_SECONDS
+      : CONTINUE_WATCHING_TV_MIN_PROGRESS_SECONDS;
+
+  return item.watchedSeconds > minimum;
+};
+
 const titleKey = (mediaType: PlaybackMediaType, contentId: number) =>
   `${mediaType}:${contentId}`;
+
+const finiteWatchedSeconds = (
+  watched: number | null | undefined,
+): number | null =>
+  typeof watched === "number" && Number.isFinite(watched) && watched >= 0
+    ? watched
+    : null;
 
 const isFinishedMovie = (entry: ListedPlaybackProgress): boolean => {
   if (entry.mediaType !== "movie" || entry.duration <= 0) {
@@ -123,9 +159,13 @@ const stubsFromPlayback = (
     .map((entry) => ({
       mediaType: entry.mediaType,
       contentId: entry.contentId,
+      contentCatalog: entry.contentCatalog ?? null,
+      anilistId: entry.anilistId ?? null,
+      tmdbId: entry.tmdbId ?? null,
       seasonNumber: entry.seasonNumber,
       episodeNumber: entry.episodeNumber,
       progressRatio: playbackProgressRatio(entry),
+      watchedSeconds: finiteWatchedSeconds(entry.watched),
       updatedAt: entry.updatedAt,
     }));
 
@@ -173,6 +213,7 @@ const stubsFromVidsrc = (
       seasonNumber,
       episodeNumber,
       progressRatio,
+      watchedSeconds: finiteWatchedSeconds(progress?.watched),
       updatedAt: entry.last_updated ?? 0,
       title: entry.title,
       backdropPath: entry.backdrop_path ?? null,
@@ -183,9 +224,14 @@ const stubsFromVidsrc = (
   return stubs;
 };
 
+const hasWatchHistory = (item: WatchlistItem): boolean =>
+  item.lastWatchedAt != null ||
+  item.lastWatchedSeason != null ||
+  item.lastWatchedEpisode != null;
+
 const stubsFromWatchlist = (items: WatchlistItem[]): RecentlyWatchedStub[] =>
   items
-    .filter((item) => item.status === "watching")
+    .filter((item) => item.status === "watching" && hasWatchHistory(item))
     .map((item) => {
       const updatedAt = item.lastWatchedAt
         ? new Date(item.lastWatchedAt).getTime()
@@ -194,6 +240,9 @@ const stubsFromWatchlist = (items: WatchlistItem[]): RecentlyWatchedStub[] =>
       return {
         mediaType: item.mediaType,
         contentId: item.contentId,
+        contentCatalog: item.contentCatalog ?? null,
+        anilistId: item.anilistId ?? null,
+        tmdbId: item.tmdbId ?? null,
         seasonNumber: item.lastWatchedSeason ?? undefined,
         episodeNumber: item.lastWatchedEpisode ?? undefined,
         progressRatio: null,
@@ -204,27 +253,23 @@ const stubsFromWatchlist = (items: WatchlistItem[]): RecentlyWatchedStub[] =>
 const stubsFromWatchlistHistory = (
   items: WatchlistItem[],
 ): RecentlyWatchedStub[] =>
-  items
-    .filter(
-      (item) =>
-        item.lastWatchedAt != null ||
-        item.lastWatchedSeason != null ||
-        item.lastWatchedEpisode != null,
-    )
-    .map((item) => {
-      const updatedAt = item.lastWatchedAt
-        ? new Date(item.lastWatchedAt).getTime()
-        : new Date(item.updatedAt).getTime();
+  items.filter(hasWatchHistory).map((item) => {
+    const updatedAt = item.lastWatchedAt
+      ? new Date(item.lastWatchedAt).getTime()
+      : new Date(item.updatedAt).getTime();
 
-      return {
-        mediaType: item.mediaType,
-        contentId: item.contentId,
-        seasonNumber: item.lastWatchedSeason ?? undefined,
-        episodeNumber: item.lastWatchedEpisode ?? undefined,
-        progressRatio: null,
-        updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
-      };
-    });
+    return {
+      mediaType: item.mediaType,
+      contentId: item.contentId,
+      contentCatalog: item.contentCatalog ?? null,
+      anilistId: item.anilistId ?? null,
+      tmdbId: item.tmdbId ?? null,
+      seasonNumber: item.lastWatchedSeason ?? undefined,
+      episodeNumber: item.lastWatchedEpisode ?? undefined,
+      progressRatio: null,
+      updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
+    };
+  });
 
 const stubsFromPlaybackHistory = (
   playback: ListedPlaybackProgress[],
@@ -232,9 +277,13 @@ const stubsFromPlaybackHistory = (
   playback.map((entry) => ({
     mediaType: entry.mediaType,
     contentId: entry.contentId,
+    contentCatalog: entry.contentCatalog,
+    anilistId: entry.anilistId,
+    tmdbId: entry.tmdbId,
     seasonNumber: entry.seasonNumber,
     episodeNumber: entry.episodeNumber,
     progressRatio: playbackProgressRatio(entry),
+    watchedSeconds: finiteWatchedSeconds(entry.watched),
     updatedAt: entry.updatedAt,
   }));
 
@@ -273,6 +322,7 @@ const stubsFromVidsrcHistory = (
       seasonNumber,
       episodeNumber,
       progressRatio,
+      watchedSeconds: finiteWatchedSeconds(progress?.watched),
       updatedAt: entry.last_updated ?? 0,
       title: entry.title,
       backdropPath: entry.backdrop_path ?? null,
@@ -296,6 +346,15 @@ const mergeStub = (
   return {
     mediaType: next.mediaType,
     contentId: next.contentId,
+    contentCatalog: preferNext
+      ? (next.contentCatalog ?? current.contentCatalog)
+      : (current.contentCatalog ?? next.contentCatalog),
+    anilistId: preferNext
+      ? (next.anilistId ?? current.anilistId)
+      : (current.anilistId ?? next.anilistId),
+    tmdbId: preferNext
+      ? (next.tmdbId ?? current.tmdbId)
+      : (current.tmdbId ?? next.tmdbId),
     seasonNumber: preferNext
       ? (next.seasonNumber ?? current.seasonNumber)
       : (current.seasonNumber ?? next.seasonNumber),
@@ -303,6 +362,10 @@ const mergeStub = (
       ? (next.episodeNumber ?? current.episodeNumber)
       : (current.episodeNumber ?? next.episodeNumber),
     progressRatio: next.progressRatio ?? current.progressRatio ?? null,
+    watchedSeconds:
+      next.progressRatio != null
+        ? (next.watchedSeconds ?? current.watchedSeconds ?? null)
+        : (current.watchedSeconds ?? next.watchedSeconds ?? null),
     updatedAt: Math.max(current.updatedAt, next.updatedAt),
     title: preferNext
       ? (next.title ?? current.title)
@@ -360,7 +423,7 @@ export const collectLocalRecentlyWatchedStubs = (
 ): RecentlyWatchedStub[] =>
   collectRecentlyWatchedStubs({
     playback: listPlaybackProgress(),
-    vidsrc: readVidsrcProgressEntries(),
+    vidsrc: isSignedInLedgerLoaded() ? [] : readVidsrcProgressEntries(),
     watchlist,
     dismissals: options.dismissals ?? readContinueWatchingDismissals(),
     limit: options.limit ?? RECENTLY_WATCHED_LIMIT,
@@ -402,7 +465,7 @@ export const collectLocalWatchHistoryStubs = (
 ): RecentlyWatchedStub[] =>
   collectWatchHistoryStubs({
     playback: listPlaybackProgress(),
-    vidsrc: readVidsrcProgressEntries(),
+    vidsrc: isSignedInLedgerLoaded() ? [] : readVidsrcProgressEntries(),
     watchlist,
     limit: options.limit ?? WATCH_HISTORY_LIMIT,
     mediaTypes: options.mediaTypes,
@@ -411,22 +474,13 @@ export const collectLocalWatchHistoryStubs = (
 export const matchesRecentlyWatchedScope = (
   item: Pick<RecentlyWatchedItem, "mediaType" | "isAnime">,
   scope: RecentlyWatchedScope,
-): boolean => {
-  switch (scope) {
-    case "all":
-      return true;
-    case "movie":
-      return item.mediaType === "movie";
-    case "tv":
-      return item.mediaType === "tv" && !item.isAnime;
-    case "anime":
-      return item.isAnime;
-    default: {
-      const _exhaustive: never = scope;
-      return _exhaustive;
-    }
-  }
-};
+): boolean =>
+  match(scope)
+    .with("all", () => true)
+    .with("movie", () => item.mediaType === "movie")
+    .with("tv", () => item.mediaType === "tv" && !item.isAnime)
+    .with("anime", () => item.isAnime)
+    .exhaustive();
 
 const MOVIE_SCOPE_MEDIA_TYPES = [
   "movie",
@@ -437,21 +491,12 @@ const TV_SCOPE_MEDIA_TYPES = [
 
 export const mediaTypesForScope = (
   scope: RecentlyWatchedScope,
-): readonly PlaybackMediaType[] | undefined => {
-  switch (scope) {
-    case "movie":
-      return MOVIE_SCOPE_MEDIA_TYPES;
-    case "tv":
-      return TV_SCOPE_MEDIA_TYPES;
-    case "anime":
-    case "all":
-      return undefined;
-    default: {
-      const _exhaustive: never = scope;
-      return _exhaustive;
-    }
-  }
-};
+): readonly PlaybackMediaType[] | undefined =>
+  match(scope)
+    .with("movie", () => MOVIE_SCOPE_MEDIA_TYPES)
+    .with("tv", () => TV_SCOPE_MEDIA_TYPES)
+    .with("anime", "all", () => undefined)
+    .exhaustive();
 
 const isValidAnilistId = (value: number | null | undefined): boolean =>
   typeof value === "number" && Number.isInteger(value) && value > 0;
@@ -476,18 +521,33 @@ export const toRecentlyWatchedItem = (
 ): RecentlyWatchedItem => {
   const isAnime = media.isAnime ?? false;
   const hasVerifiedAnilistId = isValidAnilistId(media.anilistId);
+  let href =
+    isAnime && hasVerifiedAnilistId
+      ? buildAnilistTvDetailHref(media.anilistId as number)
+      : buildRecentlyWatchedHref(stub.mediaType, stub.contentId);
+  if (
+    stub.mediaType === "tv" &&
+    Number.isSafeInteger(stub.seasonNumber) &&
+    (stub.seasonNumber ?? 0) > 0 &&
+    Number.isSafeInteger(stub.episodeNumber) &&
+    (stub.episodeNumber ?? 0) > 0
+  ) {
+    const params = new URLSearchParams({
+      season: String(stub.seasonNumber),
+      episode: String(stub.episodeNumber),
+    });
+    href = `${href}${href.includes("?") ? "&" : "?"}${params}`;
+  }
 
   return {
     mediaType: stub.mediaType,
     contentId: stub.contentId,
     title: media.title || stub.title || "Untitled",
-    href:
-      isAnime && hasVerifiedAnilistId
-        ? buildAnilistTvDetailHref(media.anilistId as number)
-        : buildRecentlyWatchedHref(stub.mediaType, stub.contentId),
+    href,
     backdropPath: media.backdropPath ?? stub.backdropPath ?? null,
     posterPath: media.posterPath ?? stub.posterPath ?? null,
     progressRatio: stub.progressRatio,
+    watchedSeconds: stub.watchedSeconds ?? null,
     updatedAt: stub.updatedAt,
     seasonNumber: stub.seasonNumber,
     episodeNumber: stub.episodeNumber,

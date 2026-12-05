@@ -2,6 +2,7 @@ import {
   filterReleasedMovies,
   filterReleasedTvShows,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import { enrichPeopleWithDeathday } from "@/lib/server/person-enrichment";
 import { notFound } from "next/navigation";
 import { tmdb } from "@/tmdb/api";
@@ -29,6 +30,7 @@ export const TrendList: React.FC<TrendListProps> = async ({
   title,
   description,
 }) => {
+  const today = await getCachedTodayIsoDateUtc();
   const {
     results: rawTrends,
     total_pages: totalPages,
@@ -40,9 +42,9 @@ export const TrendList: React.FC<TrendListProps> = async ({
 
   const trends =
     type === "movie"
-      ? filterReleasedMovies(rawTrends as Movie[])
+      ? filterReleasedMovies(rawTrends as Movie[], today)
       : type === "tv"
-        ? filterReleasedTvShows(rawTrends as TvShow[])
+        ? filterReleasedTvShows(rawTrends as TvShow[], today)
         : rawTrends;
 
   if (!trends?.length) {

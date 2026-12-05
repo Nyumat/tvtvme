@@ -104,9 +104,9 @@ export class CanvasRenderer {
   // Rotation (degrees: 0, 90, 180, 270) - total = metadata + manual
   private rotation: number = 0;
   private metadataRotation: number = 0; // From video metadata
-  private manualRotation: number = 0;   // User-applied rotation
-  private containerWidth: number = 0;   // Original container width (before any rotation)
-  private containerHeight: number = 0;  // Original container height
+  private manualRotation: number = 0; // User-applied rotation
+  private containerWidth: number = 0; // Original container width (before any rotation)
+  private containerHeight: number = 0; // Original container height
 
   // Fit mode for canvas rendering
   private fitMode: "contain" | "cover" | "fill" | "zoom" | "control" =
@@ -181,7 +181,6 @@ export class CanvasRenderer {
   private static readonly VR_MIN_FOV = 0.5236; // 30° — most zoomed-in
   private static readonly VR_MAX_FOV = 2.0944; // 120° — most zoomed-out
 
-
   // Subtitle rendering
   private activeSubtitleCue: SubtitleCue | null = null;
   // Cached text/cue used in the last innerHTML write. renderSubtitles() runs
@@ -198,8 +197,7 @@ export class CanvasRenderer {
   // anchor. The font cache is keyed by viewport width because the
   // subtitle font-size uses clamp() against vw.
   private _subtitleMeasureCanvas: HTMLCanvasElement | null = null;
-  private _subtitleFontCache: { viewport: number; font: string } | null =
-    null;
+  private _subtitleFontCache: { viewport: number; font: string } | null = null;
   // rAF handle that coalesces resize-driven subtitle re-renders. A
   // window drag fires ResizeObserver ~60×/s — running the full layout
   // pass (probe getComputedStyle, canvas measureText, innerHTML rewrite)
@@ -305,9 +303,13 @@ export class CanvasRenderer {
     this.isVideoConfigured = true;
     // Detect high bit-depth (12-bit+) content that needs RGBA16F textures
     const pf = (pixelFormat || "").toLowerCase();
-    this.isHighBitDepth = pf.includes("12") || pf.includes("14") || pf.includes("16");
+    this.isHighBitDepth =
+      pf.includes("12") || pf.includes("14") || pf.includes("16");
     if (this.isHighBitDepth) {
-      Logger.info(TAG, `High bit-depth content detected (${pixelFormat}), using RGBA16F texture`);
+      Logger.info(
+        TAG,
+        `High bit-depth content detected (${pixelFormat}), using RGBA16F texture`,
+      );
     }
     // Note: We don't overwrite this.width/height if they've already been set by resize()
     if (this.width === 0 || this.height === 0) {
@@ -333,7 +335,10 @@ export class CanvasRenderer {
         this.canvas.style.transform = `rotate(${this.rotation}deg)`;
         this.canvas.style.transformOrigin = "center center";
       }
-      Logger.debug(TAG, `Rotation set to: ${this.rotation}° (metadata: ${this.metadataRotation}°, manual: ${this.manualRotation}°)`);
+      Logger.debug(
+        TAG,
+        `Rotation set to: ${this.rotation}° (metadata: ${this.metadataRotation}°, manual: ${this.manualRotation}°)`,
+      );
     }
 
     // Capture metadata for potential re-config (HDR toggle)
@@ -402,8 +407,7 @@ export class CanvasRenderer {
         const transferLc = (colorTransfer || "").toLowerCase();
         const isHLGSource =
           transferLc.includes("hlg") || transferLc.includes("arib-std-b67");
-        const isHDRPath =
-          this.isHDRSource && this.hdrEnabled && isChromium;
+        const isHDRPath = this.isHDRSource && this.hdrEnabled && isChromium;
         const hdrSpace = isHLGSource ? "rec2100-hlg" : "rec2100-pq";
 
         // @ts-ignore
@@ -622,7 +626,6 @@ export class CanvasRenderer {
       gl.useProgram(this.program);
       gl.uniform1i(uImage, 0);
     }
-
   }
 
   /**
@@ -781,7 +784,6 @@ export class CanvasRenderer {
         `Set u_hdrEnabled uniform to: ${this.hdrEnabled ? 1.0 : 0.0}`,
       );
     }
-
   }
 
   /**
@@ -879,7 +881,11 @@ export class CanvasRenderer {
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        Logger.error(TAG, "VR shader compile error:", gl.getShaderInfoLog(shader));
+        Logger.error(
+          TAG,
+          "VR shader compile error:",
+          gl.getShaderInfoLog(shader),
+        );
         gl.deleteShader(shader);
         return null;
       }
@@ -896,7 +902,11 @@ export class CanvasRenderer {
     gl.attachShader(program, frag);
     gl.linkProgram(program);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      Logger.error(TAG, "VR program link error:", gl.getProgramInfoLog(program));
+      Logger.error(
+        TAG,
+        "VR program link error:",
+        gl.getProgramInfoLog(program),
+      );
       gl.deleteProgram(program);
       return false;
     }
@@ -1386,7 +1396,8 @@ export class CanvasRenderer {
         if (applied) {
           // @ts-ignore
           this.gl.unpackColorSpace = applied;
-          this.colorSpace = applied === targetSpace ? detectedColorSpace : applied;
+          this.colorSpace =
+            applied === targetSpace ? detectedColorSpace : applied;
           Logger.info(
             TAG,
             `Updated WebGL color space to ${applied} (detected: ${detectedColorSpace}, HDR path: ${isHDRPath}) following HDR toggle`,
@@ -1528,7 +1539,8 @@ export class CanvasRenderer {
           this.canvas.style.setProperty("max-width", "none", "important");
           this.canvas.style.setProperty("max-height", "none", "important");
           this.canvas.style.transformOrigin = "center center";
-          this.canvas.style.transform = this.rotation === 180 ? "rotate(180deg)" : "none";
+          this.canvas.style.transform =
+            this.rotation === 180 ? "rotate(180deg)" : "none";
         }
       }
 
@@ -1595,14 +1607,19 @@ export class CanvasRenderer {
         this.subtitleOverlay.style.top = `${(height - overlayHeight) / 2}px`;
         this.subtitleOverlay.style.margin = "0";
         this.subtitleOverlay.style.padding = "0";
-        const effectivePadding = this.subtitleControlsPadding > 0 ? this.subtitleControlsPadding : bottomPadding;
+        const effectivePadding =
+          this.subtitleControlsPadding > 0
+            ? this.subtitleControlsPadding
+            : bottomPadding;
         this.subtitleOverlay.style.paddingBottom = `${effectivePadding}px`;
         this.subtitleOverlay.style.display = "flex";
         this.subtitleOverlay.style.flexDirection = "column";
         this.subtitleOverlay.style.justifyContent = "flex-end";
         this.subtitleOverlay.style.alignItems = "center";
         this.subtitleOverlay.style.transformOrigin = "center center";
-        this.subtitleOverlay.style.transform = rot ? `rotate(${rot}deg)` : "none";
+        this.subtitleOverlay.style.transform = rot
+          ? `rotate(${rot}deg)`
+          : "none";
         this.subtitleOverlay.style.boxSizing = "border-box";
 
         // Schedule a re-render so the on-screen subtitle picks up the
@@ -1960,23 +1977,34 @@ export class CanvasRenderer {
           // 2. Very early playback (≤3 frames) AND drift is significant (>30ms)
           //    This gives Bluetooth audio time to stabilize before hard sync
           // 3. Drift is very large (> 400ms) - critical desync recovery
-          if (videoTime < 0 || (isVeryEarlyPlayback && drift > 0.03) || drift > 0.4) {
+          if (
+            videoTime < 0 ||
+            (isVeryEarlyPlayback && drift > 0.03) ||
+            drift > 0.4
+          ) {
             this.presentationStartTime = performance.now();
             this.presentationStartPts = audioTime;
             this.syncedToAudio = true;
-            Logger.debug(TAG, `Initial A/V sync: audioTime=${audioTime.toFixed(3)}s, framesPresented=${this.framesPresented}, drift=${(drift * 1000).toFixed(0)}ms, early=${isVeryEarlyPlayback}`);
+            Logger.debug(
+              TAG,
+              `Initial A/V sync: audioTime=${audioTime.toFixed(3)}s, framesPresented=${this.framesPresented}, drift=${(drift * 1000).toFixed(0)}ms, early=${isVeryEarlyPlayback}`,
+            );
             return audioTime;
           } else {
             // We're already playing, just mark as synced without resetting
             // This prevents stuttering when Bluetooth latency causes audio clock fluctuations
             this.syncedToAudio = true;
-            Logger.debug(TAG, `Soft A/V sync (no reset): videoTime=${videoTime.toFixed(3)}s, audioTime=${audioTime.toFixed(3)}s, framesPresented=${this.framesPresented}, drift=${(drift * 1000).toFixed(0)}ms`);
+            Logger.debug(
+              TAG,
+              `Soft A/V sync (no reset): videoTime=${videoTime.toFixed(3)}s, audioTime=${audioTime.toFixed(3)}s, framesPresented=${this.framesPresented}, drift=${(drift * 1000).toFixed(0)}ms`,
+            );
           }
         }
 
         // High-FPS (≥50fps) at slow speed: aggressive drift correction to prevent
         // video racing ahead of audio due to backpressure-induced audio gaps.
-        const isSlowHighFps = this.playbackRate < 0.99 && this.videoFrameRate >= 50;
+        const isSlowHighFps =
+          this.playbackRate < 0.99 && this.videoFrameRate >= 50;
 
         if (videoTime >= 0 && this.framesPresented > 30) {
           const drift = videoTime - audioTime;
@@ -1995,7 +2023,12 @@ export class CanvasRenderer {
 
     // High-FPS slow playback: cap video to last known audio time when audio drops
     const isSlowHighFps = this.playbackRate < 0.99 && this.videoFrameRate >= 50;
-    if (isSlowHighFps && videoTime >= 0 && this.lastKnownAudioTime >= 0 && this.syncedToAudio) {
+    if (
+      isSlowHighFps &&
+      videoTime >= 0 &&
+      this.lastKnownAudioTime >= 0 &&
+      this.syncedToAudio
+    ) {
       return Math.min(videoTime, this.lastKnownAudioTime + 0.15);
     }
     return videoTime >= 0 ? videoTime : -1;
@@ -2173,7 +2206,10 @@ export class CanvasRenderer {
    * RGBA16F for high bit-depth content and falls back to RGBA8 on GL error or
    * exception. Shared by the flat and 360° draw paths.
    */
-  private uploadFrameTexture(gl: WebGL2RenderingContext, frame: VideoFrame): void {
+  private uploadFrameTexture(
+    gl: WebGL2RenderingContext,
+    frame: VideoFrame,
+  ): void {
     try {
       if (this.isHighBitDepth) {
         gl.texImage2D(
@@ -2187,18 +2223,42 @@ export class CanvasRenderer {
         // Check for GL error — some VideoFrame formats don't work with RGBA16F
         const err = gl.getError();
         if (err !== gl.NO_ERROR) {
-          Logger.warn(TAG, `RGBA16F texImage2D failed (GL error ${err}), falling back to RGBA8`);
+          Logger.warn(
+            TAG,
+            `RGBA16F texImage2D failed (GL error ${err}), falling back to RGBA8`,
+          );
           this.isHighBitDepth = false; // Disable for future frames
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+          gl.texImage2D(
+            gl.TEXTURE_2D,
+            0,
+            gl.RGBA,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            frame,
+          );
         }
       } else {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          frame,
+        );
       }
     } catch (texError) {
       // If RGBA16F throws, fall back to standard
       Logger.warn(TAG, `texImage2D failed, retrying with RGBA8:`, texError);
       this.isHighBitDepth = false;
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        frame,
+      );
     }
   }
 
@@ -2307,10 +2367,18 @@ export class CanvasRenderer {
       gl.viewport(0, 0, this.width, this.height);
       // Smooth letterbox color transition (lerp toward target every frame for ~60fps smooth)
       const f = 0.08;
-      this.letterboxColor[0] += (this.letterboxTarget[0] - this.letterboxColor[0]) * f;
-      this.letterboxColor[1] += (this.letterboxTarget[1] - this.letterboxColor[1]) * f;
-      this.letterboxColor[2] += (this.letterboxTarget[2] - this.letterboxColor[2]) * f;
-      gl.clearColor(this.letterboxColor[0] / 255, this.letterboxColor[1] / 255, this.letterboxColor[2] / 255, 1);
+      this.letterboxColor[0] +=
+        (this.letterboxTarget[0] - this.letterboxColor[0]) * f;
+      this.letterboxColor[1] +=
+        (this.letterboxTarget[1] - this.letterboxColor[1]) * f;
+      this.letterboxColor[2] +=
+        (this.letterboxTarget[2] - this.letterboxColor[2]) * f;
+      gl.clearColor(
+        this.letterboxColor[0] / 255,
+        this.letterboxColor[1] / 255,
+        this.letterboxColor[2] / 255,
+        1,
+      );
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       // WebGL viewport needs y from bottom
@@ -2325,7 +2393,10 @@ export class CanvasRenderer {
       // Log frame format once to diagnose high bit-depth rendering issues
       if (this.isHighBitDepth && !this._loggedFrameFormat) {
         this._loggedFrameFormat = true;
-        Logger.info(TAG, `VideoFrame format: ${frame.format}, ${frame.codedWidth}x${frame.codedHeight}, colorSpace: ${JSON.stringify(frame.colorSpace)}`);
+        Logger.info(
+          TAG,
+          `VideoFrame format: ${frame.format}, ${frame.codedWidth}x${frame.codedHeight}, colorSpace: ${JSON.stringify(frame.colorSpace)}`,
+        );
 
         // Diagnostic: check if VideoFrame actually has pixel data by drawing to 2D canvas
         try {
@@ -2334,7 +2405,10 @@ export class CanvasRenderer {
           ctx2d.drawImage(frame, 0, 0, 16, 16);
           const pixels = ctx2d.getImageData(0, 0, 4, 4).data;
           const nonZero = pixels.some((v: number) => v > 0);
-          Logger.info(TAG, `VideoFrame pixel test: ${nonZero ? "HAS DATA" : "ALL BLACK"} (sample: R=${pixels[0]} G=${pixels[1]} B=${pixels[2]} A=${pixels[3]})`);
+          Logger.info(
+            TAG,
+            `VideoFrame pixel test: ${nonZero ? "HAS DATA" : "ALL BLACK"} (sample: R=${pixels[0]} G=${pixels[1]} B=${pixels[2]} A=${pixels[3]})`,
+          );
         } catch (e) {
           Logger.warn(TAG, `VideoFrame pixel test failed:`, e);
         }
@@ -2384,7 +2458,17 @@ export class CanvasRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      size,
+      size,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      null,
+    );
 
     this.ambientFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.ambientFbo);
@@ -2399,7 +2483,10 @@ export class CanvasRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     if (status !== gl.FRAMEBUFFER_COMPLETE) {
-      Logger.warn(TAG, `Ambient FBO incomplete (0x${status.toString(16)}); ambient mode will see no updates`);
+      Logger.warn(
+        TAG,
+        `Ambient FBO incomplete (0x${status.toString(16)}); ambient mode will see no updates`,
+      );
       if (this.ambientTex) gl.deleteTexture(this.ambientTex);
       if (this.ambientFbo) gl.deleteFramebuffer(this.ambientFbo);
       this.ambientTex = null;
@@ -2430,13 +2517,26 @@ export class CanvasRenderer {
    * enabled or no frame has been drawn yet.
    */
   readAmbientPixels(): Uint8Array | null {
-    if (!this.ambientEnabled || !this.gl || !this.ambientFbo || !this.ambientPixels) {
+    if (
+      !this.ambientEnabled ||
+      !this.gl ||
+      !this.ambientFbo ||
+      !this.ambientPixels
+    ) {
       return null;
     }
     const gl = this.gl;
     const size = CanvasRenderer.AMBIENT_SIZE;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.ambientFbo);
-    gl.readPixels(0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, this.ambientPixels);
+    gl.readPixels(
+      0,
+      0,
+      size,
+      size,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      this.ambientPixels,
+    );
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return this.ambientPixels;
   }
@@ -2506,7 +2606,10 @@ export class CanvasRenderer {
   rotate90(): number {
     this.manualRotation = (this.manualRotation + 90) % 360;
     this.rotation = (this.metadataRotation + this.manualRotation) % 360;
-    Logger.debug(TAG, `Rotation: ${this.rotation}° (metadata: ${this.metadataRotation}°, manual: ${this.manualRotation}°)`);
+    Logger.debug(
+      TAG,
+      `Rotation: ${this.rotation}° (metadata: ${this.metadataRotation}°, manual: ${this.manualRotation}°)`,
+    );
 
     if (this.containerWidth > 0 && this.containerHeight > 0) {
       this.resize(this.containerWidth, this.containerHeight, true);
@@ -2547,8 +2650,7 @@ export class CanvasRenderer {
         // containerHeight is CSS pixels; this.height is the dpr-scaled
         // backbuffer and would inflate the padding 2× on retina.
         const h = this.containerHeight || 672;
-        this.subtitleOverlay.style.paddingBottom =
-          `${CanvasRenderer.computeSubtitleBottomPadding(h)}px`;
+        this.subtitleOverlay.style.paddingBottom = `${CanvasRenderer.computeSubtitleBottomPadding(h)}px`;
       }
     }
   }
@@ -2693,10 +2795,8 @@ export class CanvasRenderer {
       const canvasEl =
         this.canvas instanceof HTMLCanvasElement ? this.canvas : null;
       const rect = canvasEl?.getBoundingClientRect();
-      const canvasWidth =
-        rect?.width || this.containerWidth || this.width;
-      const canvasHeight =
-        rect?.height || this.containerHeight || this.height;
+      const canvasWidth = rect?.width || this.containerWidth || this.width;
+      const canvasHeight = rect?.height || this.containerHeight || this.height;
 
       // Scale position based on video dimensions vs subtitle dimensions
       // PGS subtitle positions are typically relative to video resolution (1920x1080, etc.)
@@ -2750,10 +2850,8 @@ export class CanvasRenderer {
       // need this offset added to land where the author put them. Without
       // it, a centred-in-PGS cue gets glued to the canvas's left third on
       // ultrawide displays.
-      const videoOffsetX =
-        (canvasWidth - subtitleVideoWidth * baseScale) / 2;
-      const videoOffsetY =
-        (canvasHeight - subtitleVideoHeight * baseScale) / 2;
+      const videoOffsetX = (canvasWidth - subtitleVideoWidth * baseScale) / 2;
+      const videoOffsetY = (canvasHeight - subtitleVideoHeight * baseScale) / 2;
 
       const bottomPadding =
         CanvasRenderer.computeSubtitleBottomPadding(canvasHeight);
@@ -2821,16 +2919,20 @@ export class CanvasRenderer {
       this.subtitleOverlay.style.pointerEvents = "none";
       // zIndex controlled by CSS (.movi-subtitle-overlay)
       this.subtitleOverlay.style.transformOrigin = "center center";
-      this.subtitleOverlay.style.transform = rotImg ? `rotate(${rotImg}deg)` : "none";
+      this.subtitleOverlay.style.transform = rotImg
+        ? `rotate(${rotImg}deg)`
+        : "none";
       this.subtitleOverlay.style.display = "flex";
       this.subtitleOverlay.style.flexDirection = "column";
       this.subtitleOverlay.style.justifyContent = "flex-end";
       this.subtitleOverlay.style.alignItems = "center";
       this.subtitleOverlay.style.overflow = "hidden"; // Prevent overflow outside canvas
       this.subtitleOverlay.style.padding = "0";
-      const bottomPaddingImg =
-        CanvasRenderer.computeSubtitleBottomPadding(ovH);
-      const effectivePaddingImg = this.subtitleControlsPadding > 0 ? this.subtitleControlsPadding : bottomPaddingImg;
+      const bottomPaddingImg = CanvasRenderer.computeSubtitleBottomPadding(ovH);
+      const effectivePaddingImg =
+        this.subtitleControlsPadding > 0
+          ? this.subtitleControlsPadding
+          : bottomPaddingImg;
       this.subtitleOverlay.style.paddingBottom = `${effectivePaddingImg}px`;
       this.subtitleOverlay.style.textAlign = "center";
       this.subtitleOverlay.style.boxSizing = "border-box";
@@ -3102,8 +3204,7 @@ export class CanvasRenderer {
       const swappedTxt = rotTxt === 90 || rotTxt === 270;
       const ovTxtW = swappedTxt ? overlayH : overlayW;
       const ovTxtH = swappedTxt ? overlayW : overlayH;
-      const bottomPadding =
-        CanvasRenderer.computeSubtitleBottomPadding(ovTxtH);
+      const bottomPadding = CanvasRenderer.computeSubtitleBottomPadding(ovTxtH);
 
       this.subtitleOverlay.style.position = "absolute";
       this.subtitleOverlay.style.right = "auto";
@@ -3114,10 +3215,15 @@ export class CanvasRenderer {
       this.subtitleOverlay.style.top = `${(overlayH - ovTxtH) / 2}px`;
       this.subtitleOverlay.style.margin = "0";
       this.subtitleOverlay.style.padding = "0";
-      const effectivePad = this.subtitleControlsPadding > 0 ? this.subtitleControlsPadding : bottomPadding;
+      const effectivePad =
+        this.subtitleControlsPadding > 0
+          ? this.subtitleControlsPadding
+          : bottomPadding;
       this.subtitleOverlay.style.paddingBottom = `${effectivePad}px`;
       this.subtitleOverlay.style.transformOrigin = "center center";
-      this.subtitleOverlay.style.transform = rotTxt ? `rotate(${rotTxt}deg)` : "none";
+      this.subtitleOverlay.style.transform = rotTxt
+        ? `rotate(${rotTxt}deg)`
+        : "none";
       this.subtitleOverlay.style.boxSizing = "border-box";
       this.subtitleOverlay.style.display = "flex";
       this.subtitleOverlay.style.flexDirection = "column";
@@ -3435,17 +3541,13 @@ export class CanvasRenderer {
           // The min-width anchor lives on the outer .movi-subtitle-block
           // wrapper now, so individual lines just hug their content (and
           // expand to the wrapper's width because they're block-level).
-          const lineParts: string[] = [
-            `<div class="movi-subtitle-line">`,
-          ];
+          const lineParts: string[] = [`<div class="movi-subtitle-line">`];
           if (staticHtml)
             lineParts.push(
               `<span class="movi-subtitle-static">${staticHtml}</span>`,
             );
           if (newHtml)
-            lineParts.push(
-              `<span class="movi-subtitle-new">${newHtml}</span>`,
-            );
+            lineParts.push(`<span class="movi-subtitle-new">${newHtml}</span>`);
           lineParts.push(`</div>`);
           return lineParts.join("");
         })
@@ -3542,7 +3644,13 @@ export class CanvasRenderer {
   /**
    * Get video rendering stats for nerd stats overlay
    */
-  getStats(): { framesPresented: number; frameQueueSize: number; colorSpace: string; resolution: string; syncedToAudio: boolean } {
+  getStats(): {
+    framesPresented: number;
+    frameQueueSize: number;
+    colorSpace: string;
+    resolution: string;
+    syncedToAudio: boolean;
+  } {
     return {
       framesPresented: this.framesPresented,
       frameQueueSize: this.frameQueue.length,

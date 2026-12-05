@@ -1,6 +1,18 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { config as loadEnv } from "dotenv";
 import { chromium } from "playwright";
+
+loadEnv({ path: resolve(import.meta.dirname, "../.env") });
+loadEnv({
+  path: resolve(import.meta.dirname, "../.env.local"),
+  override: true,
+});
+
+const scrapeProxyUrl = (): string | undefined => {
+  const url = process.env.SCRAPE_PROXY_URL?.trim();
+  return url || undefined;
+};
 
 const fixturePath = resolve(
   import.meta.dirname,
@@ -11,7 +23,10 @@ const browser = await chromium.launch({
   headless: false,
   args: ["--disable-blink-features=AutomationControlled"],
 });
-const context = await browser.newContext();
+const proxyUrl = scrapeProxyUrl();
+const context = await browser.newContext(
+  proxyUrl ? { proxy: { server: proxyUrl } } : {},
+);
 await context.addInitScript(() => {
   Object.defineProperty(navigator, "webdriver", {
     get: () => undefined,
@@ -19,31 +34,24 @@ await context.addInitScript(() => {
 });
 const page = await context.newPage();
 await page.goto("https://hexa.su/", {
-  waitUntil: "domcontentloaded",
+  waitUntil: "networkidle",
   timeout: 90_000,
 });
 await page.addScriptTag({
   url: "https://cdn.jsdelivr.net/npm/@cap.js/widget@0.1.56/cap.min.js",
 });
-await page.waitForFunction(
-  () => customElements.get("cap-widget") !== undefined,
-  {
-    timeout: 30_000,
-  },
-);
-await page.waitForTimeout(2000);
+await page.waitForFunction(() => typeof window.Cap === "function", {
+  timeout: 30_000,
+});
 
 const sample = await page.evaluate(async () => {
   const endpoint = "https://cap.hexa.su/15d2cf0395/";
-  const widget = document.createElement("cap-widget");
-  widget.setAttribute("data-cap-api-endpoint", endpoint);
-  widget.style.display = "none";
-  document.documentElement.appendChild(widget);
-  let solved = await widget.solve();
-  if (!solved?.success) {
+  const cap = new window.Cap({ apiEndpoint: endpoint });
+  let solved = await cap.solve();
+  if (!solved?.success || !solved.token) {
     await new Promise((r) => setTimeout(r, 2000));
-    widget.reset();
-    solved = await widget.solve();
+    cap.reset();
+    solved = await cap.solve();
   }
   if (!solved?.success || !solved.token) {
     throw new Error("cap failed");

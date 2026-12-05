@@ -1,3 +1,4 @@
+import { spokenLanguageCode } from "./spoken-audio";
 import type { ScrapeMediaInput, ScrapeSubtitle } from "./types";
 import { refererForStreamUrl } from "./stream-url-patterns";
 
@@ -7,8 +8,14 @@ const HAKUNAYMATATA_PATTERN = /(?:^|\.)hakunaymatata\.com/i;
 const BCDN_PATTERN = /(?:^|\.)bcdn\./i;
 
 /** CDN hosts that only allow browser-origin fetches (server probes get 403). */
-export const isVidnestClientOnlyCdn = (streamUrl: string): boolean =>
-  HAKUNAYMATATA_PATTERN.test(streamUrl) || BCDN_PATTERN.test(streamUrl);
+export const isVidnestClientOnlyCdn = (streamUrl: string): boolean => {
+  try {
+    const host = new URL(streamUrl).hostname;
+    return HAKUNAYMATATA_PATTERN.test(host) || BCDN_PATTERN.test(host);
+  } catch {
+    return false;
+  }
+};
 
 /** Signed hakunaymatata URLs include a `sign` query param from the resolver API. */
 export const isFreshVidnestSignedUrl = (streamUrl: string): boolean => {
@@ -127,8 +134,8 @@ export const rankVidnestStreamUrls = (streams: VidNestStream[]): string[] => {
   return [...candidates]
     .sort((left, right) => {
       const score = (stream: VidNestStream) =>
-        (isHlsStream(stream) ? 2 : 0) +
-        (/^(?:en|english)(?:[-_]|$)/i.test(stream.language ?? "") ? 1 : 0);
+        (spokenLanguageCode(stream.language) === "en" ? 4 : 0) +
+        (isHlsStream(stream) ? 2 : 0);
       return score(right) - score(left);
     })
     .map((stream) => stream.url);
@@ -169,7 +176,11 @@ export type VidNestPayload = {
   };
   streams?: VidNestStreamRaw[];
   sources?: VidNestStreamRaw[];
-  url?: VidNestUrlEntry[];
+  /** Resolver list, or a single play URL (VidNest beta / flixhq). */
+  url?: VidNestUrlEntry[] | string;
+  type?: string;
+  quality?: string;
+  status?: string;
   captions?: VidNestCaption[];
   provider?: string;
 };
@@ -223,19 +234,29 @@ export const extractVidnestStreams = (
     });
   }
 
-  for (const entry of payload.url ?? []) {
-    const url = entry.link ?? entry.url;
-    if (!isHttpUrl(url)) {
-      continue;
+  if (typeof payload.url === "string") {
+    if (isHttpUrl(payload.url)) {
+      add({
+        url: payload.url,
+        type: payload.type ?? (/\.mp4/i.test(payload.url) ? "mp4" : undefined),
+        language: payload.quality,
+      });
     }
-    add({
-      url,
-      type: entry.type ?? (/\.mp4/i.test(url) ? "mp4" : undefined),
-      language:
-        entry.lang ??
-        entry.language ??
-        (entry.resolution ? `${entry.resolution}p` : undefined),
-    });
+  } else {
+    for (const entry of payload.url ?? []) {
+      const url = entry.link ?? entry.url;
+      if (!isHttpUrl(url)) {
+        continue;
+      }
+      add({
+        url,
+        type: entry.type ?? (/\.mp4/i.test(url) ? "mp4" : undefined),
+        language:
+          entry.lang ??
+          entry.language ??
+          (entry.resolution ? `${entry.resolution}p` : undefined),
+      });
+    }
   }
 
   return streams;

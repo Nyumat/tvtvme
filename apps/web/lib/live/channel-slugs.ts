@@ -1,6 +1,7 @@
+import { SITE_URL } from "@/lib/constants";
 import type { LiveChannel } from "@/lib/live/types";
 
-const LIVE_BASE_URL = "https://nyumatflix.com/live";
+const LIVE_BASE_URL = `${SITE_URL}/live`;
 
 export const slugifyChannelName = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "");

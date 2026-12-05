@@ -64,7 +64,7 @@ describe("up next inbox helpers", () => {
   it("builds anime autoplay hrefs under /anime", () => {
     expect(
       buildAnimeUpNextHref(11757, { seasonNumber: 2, episodeNumber: 1 }, 1, 5),
-    ).toBe("/anime/anilist-11757?season=2&episode=1&autoplay=true");
+    ).toBe("/anime/11757?season=2&episode=1&autoplay=true");
   });
 
   it("only keeps watching tv titles with unwatched aired episodes", () => {

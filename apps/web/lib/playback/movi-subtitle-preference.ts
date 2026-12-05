@@ -1,3 +1,4 @@
+import { preferredSubtitleIndex } from "@/lib/playback/subtitle-timeline";
 import {
   isJapaneseAudioPreference,
   pickTrackIndexByLanguage,
@@ -83,6 +84,7 @@ export const readActiveMoviSubtitlePreference = (
 export const applyMoviSubtitlePreference = async (
   player: MoviPlayerElement,
   preferred: SubtitleTrackPreference | null | undefined,
+  options?: { closestEnglishTrackId?: string | null },
 ): Promise<boolean> => {
   if (!preferred || preferred === "off") {
     await player.selectExternalSubtitle?.(null);
@@ -91,23 +93,30 @@ export const applyMoviSubtitlePreference = async (
   }
 
   const external = listExternalSubtitleTracks(player);
+  const muxed = listMuxedSubtitleTracks(player);
+  const muxedIndex =
+    muxed.length > 0 ? pickTrackIndexByLanguage(muxed, preferred) : null;
+  if (muxedIndex != null) {
+    const track = muxed[muxedIndex];
+    if (track && typeof track.id === "number") {
+      // The file's own cues share its timeline. Drop a catalog sidecar first.
+      if (external.length > 0) {
+        await player.selectExternalSubtitle?.(null);
+      }
+      return (await player.selectSubtitleTrack?.(track.id)) ?? false;
+    }
+  }
+
   if (external.length > 0) {
-    const index = pickTrackIndexByLanguage(external, preferred);
+    const index = preferredSubtitleIndex(
+      external,
+      preferred,
+      options?.closestEnglishTrackId,
+    );
     if (index != null) {
       const track = external[index];
       if (track && typeof track.id === "string") {
         return (await player.selectExternalSubtitle?.(track.id)) ?? false;
-      }
-    }
-  }
-
-  const muxed = listMuxedSubtitleTracks(player);
-  if (muxed.length > 0) {
-    const index = pickTrackIndexByLanguage(muxed, preferred);
-    if (index != null) {
-      const track = muxed[index];
-      if (track && typeof track.id === "number") {
-        return (await player.selectSubtitleTrack?.(track.id)) ?? false;
       }
     }
   }

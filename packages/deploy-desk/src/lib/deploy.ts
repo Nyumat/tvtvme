@@ -39,7 +39,7 @@ export const startDeploy = (options: {
       }
     }
     const deploy = resolveDeployIdentity(meta);
-    const image = "whotypes/nyumatflix:" + deploy.sha;
+    const image = "whotypes/tvtvme:" + deploy.sha;
     const env: Record<string, string> = {
       DEPLOY_SHA: deploy.sha,
       DEPLOY_SHORT_SHA: deploy.shortSha,
@@ -114,11 +114,11 @@ export const startRollback = (sha: string, image: string, deployedAt: string) =>
     if (!target)
       throw new Error("Rollback target is no longer present in remote history");
     if (
-      !/^whotypes\/nyumatflix(?::[a-zA-Z0-9_.-]+|@sha256:[a-f0-9]{64})$/.test(
+      !/^whotypes\/tvtvme(?::[a-zA-Z0-9_.-]+|@sha256:[a-f0-9]{64})$/.test(
         target.image,
       )
     )
-      throw new Error("Rollback image is outside the NyumatFlix repository");
+      throw new Error("Rollback image is outside the tvtvme repository");
     phase("Roll back to " + target.shortSha);
     const remote = await remoteServe(target, "rollback", log);
     if (!remote.ok)

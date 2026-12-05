@@ -5,7 +5,7 @@ import { getCapApiEndpoint } from "@/lib/cap/config";
 import { CAP_SESSION_TTL_SECONDS } from "@/lib/cap/constants";
 
 export { CAP_SESSION_TTL_SECONDS } from "@/lib/cap/constants";
-export const CAP_SESSION_COOKIE = "nyumatflix_cap_session";
+export const CAP_SESSION_COOKIE = "tvtvme_cap_session";
 
 type SiteverifyResponse = {
   success?: unknown;

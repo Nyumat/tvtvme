@@ -6,7 +6,7 @@ import {
 } from "@/lib/mal/status-maps";
 
 describe("MyAnimeList status mappings", () => {
-  it("losslessly maps MAL statuses to NyumatFlix watchlist statuses", () => {
+  it("losslessly maps MAL statuses to tvtvme watchlist statuses", () => {
     expect(mapMalStatusToWatchlistStatus("completed")).toBe("completed");
     expect(mapMalStatusToWatchlistStatus("plan_to_watch")).toBe(
       "plan_to_watch",
@@ -17,7 +17,7 @@ describe("MyAnimeList status mappings", () => {
     expect(mapMalStatusToWatchlistStatus(undefined)).toBe("watching");
   });
 
-  it("losslessly maps NyumatFlix watchlist statuses to MAL statuses", () => {
+  it("losslessly maps tvtvme watchlist statuses to MAL statuses", () => {
     expect(mapWatchlistStatusToMalStatus("completed")).toBe("completed");
     expect(mapWatchlistStatusToMalStatus("plan_to_watch")).toBe(
       "plan_to_watch",

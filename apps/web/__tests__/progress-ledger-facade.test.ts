@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   clearSignedInLedger,
+  listLedgerEntries,
   readGuestLastTvEpisode,
+  removeTitleFromPlaybackLedger,
   resetGuestLedger,
   setSignedInLedger,
 } from "@/lib/playback/progress-ledger-facade";
@@ -59,6 +61,27 @@ describe("progress-ledger-facade guest boundary", () => {
         episodeNumber: 4,
       }),
     );
+  });
+
+  it("removes every episode of a guest title and preserves a movie with the same ID", () => {
+    const title = { mediaType: "tv", contentId: 1399 } as const;
+    for (const episodeNumber of [1, 2]) {
+      setPlaybackProgress(
+        { ...title, seasonNumber: 1, episodeNumber },
+        { watched: 100, duration: 1000 },
+      );
+    }
+    setPlaybackProgress(
+      { mediaType: "movie", contentId: 1399 },
+      { watched: 100, duration: 1000 },
+    );
+
+    removeTitleFromPlaybackLedger(title, null);
+
+    expect(listLedgerEntries()).toEqual([
+      expect.objectContaining({ mediaType: "movie", contentId: 1399 }),
+    ]);
+    expect(resolveLocalTvWatchCoords(1399)).toBeNull();
   });
 
   it("clears guest coords on resetGuestLedger", () => {

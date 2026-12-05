@@ -11,6 +11,8 @@ import {
   type TmdbAnilistLookup,
 } from "@/lib/anime/tmdb-anilist-lookup";
 import { getCoalescingMemoryCache } from "@/lib/cache/coalescing-memory-cache";
+import { applyHubDayCacheLife } from "@/lib/server/route-cache-life";
+import { shareResolved } from "@/lib/server/share-resolved";
 
 const MEMORY_TTL_MS = 60 * 60 * 24 * 1000;
 
@@ -19,43 +21,29 @@ const entryCache = getCoalescingMemoryCache("tmdb-anilist-lookup-entries", {
   maxEntries: 10_000,
 });
 
-type CachedLookup = {
-  value: TmdbAnilistLookup | null;
-  expiresAt: number;
-};
+let sharedLookup: Promise<TmdbAnilistLookup | null> | null = null;
 
-let cachedLookup: CachedLookup | null = null;
-let inflightLookup: Promise<TmdbAnilistLookup | null> | null = null;
-
-const loadLookup = async (): Promise<TmdbAnilistLookup | null> =>
+const loadLookupUncached = async (): Promise<TmdbAnilistLookup | null> =>
   readBundledJson<TmdbAnilistLookup>(TMDB_ANILIST_LOOKUP_FILE);
 
-export const getTmdbAnilistLookup =
-  async (): Promise<TmdbAnilistLookup | null> => {
-    const now = Date.now();
-    if (cachedLookup && cachedLookup.expiresAt > now) {
-      return cachedLookup.value;
-    }
+const loadLookupCached = async (): Promise<TmdbAnilistLookup | null> => {
+  "use cache";
+  applyHubDayCacheLife();
+  const value = await loadLookupUncached();
+  if (!value || value.version !== TMDB_ANILIST_LOOKUP_VERSION) {
+    return null;
+  }
+  return value;
+};
 
-    if (!inflightLookup) {
-      inflightLookup = loadLookup()
-        .then((value) => {
-          cachedLookup = {
-            value:
-              value && value.version === TMDB_ANILIST_LOOKUP_VERSION
-                ? value
-                : null,
-            expiresAt: Date.now() + MEMORY_TTL_MS,
-          };
-          return cachedLookup.value;
-        })
-        .finally(() => {
-          inflightLookup = null;
-        });
-    }
-
-    return inflightLookup;
-  };
+export const getTmdbAnilistLookup = (): Promise<TmdbAnilistLookup | null> =>
+  shareResolved(
+    () => sharedLookup,
+    (value) => {
+      sharedLookup = value;
+    },
+    loadLookupCached,
+  );
 
 /**
  * O(1) TMDB -> AniList resolution backed by the precomputed

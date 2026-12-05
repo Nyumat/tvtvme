@@ -10,21 +10,43 @@ import { snapshotLivePlayback } from "@/lib/playback/retain-live-playback";
 import {
   createProviderLookupRunner,
   requestDeferredSubtitlesViaApi,
+  requestedTmdbAudioLanguage,
+  scrapeAudioMatch,
   type DeferredSubtitleRequester,
   type ScrapeRequester,
 } from "@/lib/playback/provider-lookup";
 import {
   buildSourceLookupKey,
   sourceLookupCache,
+  SOURCE_LOOKUP_CACHE_TTL_MS,
   type SourceLookupCache,
+  type SourceLookupItemPatch,
+  type SourceLookupRunner,
   type SourceLookupWinner,
 } from "@/lib/playback/source-lookup-cache";
-import type { PlayableManifest } from "@nyumatflix/playback";
+import { logSourceResolveTelemetry } from "@/lib/playback/source-resolve-telemetry";
+import type { PlayableManifest } from "@tvtvme/playback";
+import {
+  pinLastSuccessfulProvider,
+  readLastSuccessfulProvider,
+  rememberLastSuccessfulProvider,
+} from "@/lib/playback/last-successful-source";
 import { buildPinnedProviderResolveOrder } from "@/lib/scrape/next-provider";
 import { mergePayloadSubtitles } from "@/lib/scrape/subtitle-harvest";
 import type { ScrapeItem, ScrapeItemStatus } from "@/lib/scrape/types";
 
 export type PlaybackResolveStatus = "idle" | "scraping" | "playing" | "error";
+
+export const shouldLoadCatalogSubtitles = (
+  winner: Pick<SourceLookupWinner, "providerId" | "subtitlesDeferred"> & {
+    payload?: Pick<ScrapePlaybackPayload, "nativeSubtitleTrackCount">;
+  },
+): boolean =>
+  winner.subtitlesDeferred === true &&
+  !(
+    winner.providerId === "direct" &&
+    (winner.payload?.nativeSubtitleTrackCount ?? 0) > 0
+  );
 
 export type PlaybackResolveConfig<
   TInput,
@@ -48,22 +70,37 @@ export type PlaybackResolveConfig<
   lookupCache?: SourceLookupCache;
   requestScrape?: ScrapeRequester;
   requestSubtitles?: DeferredSubtitleRequester;
+  /**
+   * Alternate input retried once when the primary lookup finds no playable
+   * source — e.g. falling back from a dub the title never received to its sub.
+   */
+  lookupFallbackFor?: (input: TInput) => TInput | null;
+  onProviderNotice?: (message: string) => void;
 };
 
 export type PlaybackResolveOptions = {
   pinnedProviderId?: string;
   fresh?: boolean;
   retain?: boolean;
+  /** Internal continuation: preserve the bounded playback recovery budget. */
+  recoveringPlayback?: boolean;
+  /** Only use the failed provider again if every alternative misses. */
+  refreshProviderId?: string;
+  manual?: boolean;
 };
 
 export type PlaybackPrefetchHandle = {
-  done: Promise<boolean>;
+  done: Promise<ScrapePlaybackPayload | null>;
   cancel: () => void;
 };
 
-type ResultSource = {
+type ResultSource<TInput> = {
+  runId: number;
+  input: TInput;
+  providerId: string;
   lookupKey: string;
   cached: boolean;
+  resolvedAt: number;
   pinnedProviderId?: string;
 };
 
@@ -95,6 +132,8 @@ export function usePlaybackResolve<
     lookupCache = sourceLookupCache,
     requestScrape,
     requestSubtitles = requestDeferredSubtitlesViaApi,
+    lookupFallbackFor,
+    onProviderNotice,
   } = config;
 
   const [items, setItems] = useState<ScrapeItem[]>([]);
@@ -103,6 +142,7 @@ export function usePlaybackResolve<
   const [result, setResult] = useState<TResult | null>(null);
   const [manifest, setManifest] = useState<PlayableManifest | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [playbackRevision, setPlaybackRevision] = useState(0);
   const [episodeKey, setEpisodeKey] = useState<string | null>(null);
 
   const runIdRef = useRef(0);
@@ -111,7 +151,11 @@ export function usePlaybackResolve<
   const resultRef = useRef(result);
   const manifestRef = useRef(manifest);
   const episodeKeyRef = useRef<string | null>(null);
-  const resultSourceRef = useRef<ResultSource | null>(null);
+  const resultSourceRef = useRef<ResultSource<TInput> | null>(null);
+  const playbackRecoveryRef = useRef({
+    failed: new Set<string>(),
+    refreshed: new Set<string>(),
+  });
   const retainedPlaybackRef = useRef<ReturnType<
     typeof snapshotLivePlayback<TResult>
   > | null>(null);
@@ -132,7 +176,11 @@ export function usePlaybackResolve<
     setResult(retained.result);
     setManifest(retained.manifest);
     setStatus("playing");
+    setActiveProviderId(retained.result.providerId);
     setError(null);
+    if (resultSourceRef.current) {
+      resultSourceRef.current.runId = runIdRef.current;
+    }
     retainedPlaybackRef.current = null;
     return true;
   }, []);
@@ -170,10 +218,14 @@ export function usePlaybackResolve<
     async (
       runId: number,
       input: TInput,
-      lookupKey: string,
+      lookupKey: string | null,
       winner: SourceLookupWinner,
       signal: AbortSignal,
     ) => {
+      if (!shouldLoadCatalogSubtitles(winner)) {
+        return;
+      }
+
       const body = subtitleRequestFor?.(input);
       if (!body) {
         return;
@@ -189,11 +241,13 @@ export function usePlaybackResolve<
       }
 
       const payload = mergePayloadSubtitles(winner.payload, subtitles);
-      lookupCache.replace(lookupKey, {
-        ...winner,
-        payload,
-        subtitlesDeferred: false,
-      });
+      if (lookupKey) {
+        lookupCache.replace(lookupKey, {
+          ...winner,
+          payload,
+          subtitlesDeferred: false,
+        });
+      }
       const mapped = mapResult(payload);
       setResult(mapped);
       setManifest(toPlayableManifestFromScrape(mapped));
@@ -222,54 +276,91 @@ export function usePlaybackResolve<
       episodeKeyRef.current = nextEpisodeKey;
       setEpisodeKey(nextEpisodeKey);
 
-      const pinnedProviderId = options?.pinnedProviderId;
-      const providerOrder = buildPinnedProviderResolveOrder(
-        providerOrderFor(input),
-        pinnedProviderId,
+      if (!options?.recoveringPlayback) {
+        playbackRecoveryRef.current = {
+          failed: new Set<string>(),
+          refreshed: new Set<string>(),
+        };
+      }
+      const failedProviders = playbackRecoveryRef.current.failed;
+      const availableProviders = providerOrderFor(input).filter(
+        (providerId) =>
+          !failedProviders.has(providerId) ||
+          providerId === options?.pinnedProviderId,
+      );
+      const pinnedProviderId =
+        options?.pinnedProviderId &&
+        availableProviders.includes(options.pinnedProviderId)
+          ? options.pinnedProviderId
+          : undefined;
+      const stableOrder = options?.manual
+        ? pinnedProviderId
+          ? [pinnedProviderId]
+          : []
+        : buildPinnedProviderResolveOrder(availableProviders, pinnedProviderId);
+      // A remembered provider only moves to the front of the parallel race.
+      // Passing it as pinnedProviderId would wait out that one provider first.
+      const providerOrder = pinLastSuccessfulProvider(
+        stableOrder,
+        options?.manual || pinnedProviderId
+          ? undefined
+          : readLastSuccessfulProvider(lookupKeyFor(input)),
       );
       const lookupKey = buildSourceLookupKey({
         lookupKey: lookupKeyFor(input),
-        providerOrder,
+        providerOrder: stableOrder,
         pinnedProviderId,
       });
 
-      setItems(initialOverlayItems(providerOrder, providerLabels));
-      setStatus("scraping");
-      setError(null);
-      if (!retainedPlaybackRef.current) {
-        resultSourceRef.current = null;
-        setResult(null);
-        setManifest(null);
-      }
-      setActiveProviderId(pinnedProviderId ?? providerOrder[0] ?? null);
+      const reportItem = (patch: SourceLookupItemPatch) => {
+        if (runId !== runIdRef.current) {
+          return;
+        }
+        setItems((current) =>
+          current.map((item) =>
+            item.providerId === patch.providerId && patch.payload
+              ? {
+                  ...item,
+                  quality:
+                    [
+                      ...new Set(
+                        patch.payload.qualities?.map(
+                          (quality) => quality.label,
+                        ),
+                      ),
+                    ]
+                      .filter(Boolean)
+                      .join(" / ") || undefined,
+                }
+              : item,
+          ),
+        );
+        patchItem(patch.providerId, {
+          status: patch.status,
+          error: patch.error,
+        });
+        if (patch.status === "pending") {
+          setActiveProviderId(patch.providerId);
+        }
+      };
 
-      const outcome = await lookupCache.lookup(
-        lookupKey,
-        createRunner(input, providerOrder, pinnedProviderId),
-        {
-          signal: controller.signal,
-          fresh: options?.fresh,
-          onItem: (patch) => {
-            if (runId !== runIdRef.current) {
-              return;
-            }
-            patchItem(patch.providerId, {
-              status: patch.status,
-              error: patch.error,
-            });
-            if (patch.status === "pending") {
-              setActiveProviderId(patch.providerId);
-            }
-          },
-        },
-      );
-
-      if (runId !== runIdRef.current) {
-        return;
-      }
-
-      const winner = outcome.winner;
-      if (winner) {
+      const commitWinner = (
+        winner: SourceLookupWinner,
+        key: string,
+        cached: boolean,
+        pinned: string | undefined,
+        sourceInput: TInput,
+      ) => {
+        logSourceResolveTelemetry({
+          type: "winner_committed",
+          providerId: winner.providerId,
+          cached,
+          lookupKey: key,
+        });
+        rememberLastSuccessfulProvider(
+          lookupKeyFor(sourceInput),
+          winner.providerId,
+        );
         const mapped = mapResult(winner.payload);
         setResult(mapped);
         setManifest(toPlayableManifestFromScrape(mapped));
@@ -277,16 +368,32 @@ export function usePlaybackResolve<
         setError(null);
         setActiveProviderId(winner.providerId);
         retainedPlaybackRef.current = null;
+        setPlaybackRevision((revision) => revision + 1);
         resultSourceRef.current = {
-          lookupKey,
-          cached: outcome.cached,
-          pinnedProviderId,
+          runId,
+          input: sourceInput,
+          providerId: winner.providerId,
+          lookupKey: key,
+          cached,
+          resolvedAt: Date.now(),
+          pinnedProviderId: pinned,
         };
 
         setItems((current) =>
           current.map((item) => {
             if (item.providerId === winner.providerId) {
-              return { ...item, status: "success" as ScrapeItemStatus };
+              return {
+                ...item,
+                status: "success" as ScrapeItemStatus,
+                quality:
+                  [
+                    ...new Set(
+                      winner.payload.qualities?.map((quality) => quality.label),
+                    ),
+                  ]
+                    .filter(Boolean)
+                    .join(" / ") || undefined,
+              };
             }
             if (item.status === "pending") {
               return { ...item, status: "skipped" as ScrapeItemStatus };
@@ -298,13 +405,152 @@ export function usePlaybackResolve<
         if (winner.subtitlesDeferred) {
           void loadDeferredSubtitles(
             runId,
-            input,
-            lookupKey,
+            sourceInput,
+            options?.fresh ? null : key,
             winner,
             controller.signal,
           );
         }
+      };
+
+      const displayOrder = options?.refreshProviderId
+        ? [...providerOrder, options.refreshProviderId]
+        : options?.manual
+          ? availableProviders
+          : providerOrder;
+      setItems(
+        initialOverlayItems(displayOrder, providerLabels).map((item) =>
+          pinnedProviderId && item.providerId === pinnedProviderId
+            ? { ...item, status: "pending" as const }
+            : item,
+        ),
+      );
+      setStatus("scraping");
+      setError(null);
+      if (!retainedPlaybackRef.current || pinnedProviderId) {
+        // Keep the previous source metadata available for restoration. Its
+        // older run ID prevents player errors from cancelling the new request.
+        if (!retainedPlaybackRef.current) resultSourceRef.current = null;
+        setResult(null);
+        setManifest(null);
+      }
+      setActiveProviderId(pinnedProviderId ?? providerOrder[0] ?? null);
+
+      const lookup = async (key: string, run: SourceLookupRunner) => {
+        if (options?.fresh) {
+          lookupCache.evict(key);
+          const winner = await run({
+            signal: controller.signal,
+            reportItem,
+          }).catch(() => null);
+          return { winner, cached: false };
+        }
+        return lookupCache.lookup(key, run, {
+          signal: controller.signal,
+          onItem: reportItem,
+        });
+      };
+      let outcome = await lookup(
+        lookupKey,
+        createRunner(input, providerOrder, pinnedProviderId),
+      );
+      const refreshId = options?.refreshProviderId;
+      if (
+        !outcome.winner &&
+        refreshId &&
+        runId === runIdRef.current &&
+        !controller.signal.aborted
+      ) {
+        playbackRecoveryRef.current.refreshed.add(refreshId);
+        outcome = await lookup(
+          lookupKey,
+          createRunner(input, [refreshId], refreshId),
+        );
+      }
+
+      if (runId !== runIdRef.current) {
+        if (outcome.winner) {
+          logSourceResolveTelemetry({
+            type: "stale_run_discarded",
+            providerId: outcome.winner.providerId,
+            runId,
+          });
+        }
         return;
+      }
+
+      if (outcome.winner) {
+        commitWinner(
+          outcome.winner,
+          lookupKey,
+          outcome.cached,
+          pinnedProviderId,
+          input,
+        );
+        if (options?.manual && pinnedProviderId) {
+          const lang = requestedTmdbAudioLanguage(
+            buildScrapeBody(input, pinnedProviderId),
+          );
+          if (
+            lang &&
+            scrapeAudioMatch(outcome.winner.payload, lang) === "different"
+          ) {
+            const name = providerLabels[pinnedProviderId] ?? pinnedProviderId;
+            onProviderNotice?.(
+              lang === "en"
+                ? `${name} did not report English audio.`
+                : `${name} did not report the requested audio language.`,
+            );
+          }
+        }
+        return;
+      }
+
+      if (options?.manual && options.pinnedProviderId) {
+        const name =
+          providerLabels[options.pinnedProviderId] ?? options.pinnedProviderId;
+        const message = `${name} couldn't start. Try it again or choose another server.`;
+        onProviderNotice?.(message);
+        if (restoreRetainedPlayback()) return;
+        resultSourceRef.current = null;
+        setStatus("error");
+        setError(message);
+        return;
+      }
+
+      // Every provider failed for the requested audio (e.g. a title that was
+      // never dubbed) — retry the whole chain with the fallback input before
+      // reporting that no source was found.
+      const fallbackInput = lookupFallbackFor?.(input) ?? null;
+      if (fallbackInput) {
+        const fallbackOrder = buildPinnedProviderResolveOrder(
+          providerOrderFor(fallbackInput).filter(
+            (providerId) => !failedProviders.has(providerId),
+          ),
+        );
+        const fallbackLookupKey = buildSourceLookupKey({
+          lookupKey: lookupKeyFor(fallbackInput),
+          providerOrder: fallbackOrder,
+        });
+        setItems(initialOverlayItems(fallbackOrder, providerLabels));
+        setActiveProviderId(fallbackOrder[0] ?? null);
+        const fallbackOutcome = await lookup(
+          fallbackLookupKey,
+          createRunner(fallbackInput, fallbackOrder),
+        );
+        if (runId !== runIdRef.current) {
+          return;
+        }
+        if (fallbackOutcome.winner) {
+          commitWinner(
+            fallbackOutcome.winner,
+            fallbackLookupKey,
+            fallbackOutcome.cached,
+            undefined,
+            fallbackInput,
+          );
+          return;
+        }
       }
 
       if (restoreRetainedPlayback()) {
@@ -320,13 +566,16 @@ export function usePlaybackResolve<
     },
     [
       allFailedError,
+      buildScrapeBody,
       createRunner,
       loadDeferredSubtitles,
       lookupCache,
+      lookupFallbackFor,
       lookupKeyFor,
       mapResult,
       episodeKeyFor,
       onAllProvidersFailed,
+      onProviderNotice,
       patchItem,
       providerLabels,
       providerOrderFor,
@@ -344,7 +593,11 @@ export function usePlaybackResolve<
 
   const switchToProvider = useCallback(
     (input: TInput, providerId: string) => {
-      void startResolve(input, { pinnedProviderId: providerId });
+      void startResolve(input, {
+        pinnedProviderId: providerId,
+        fresh: true,
+        manual: true,
+      });
     },
     [startResolve],
   );
@@ -361,10 +614,17 @@ export function usePlaybackResolve<
 
   const retryAllScraping = useCallback(
     (input: TInput) => {
-      void startResolve(input, { fresh: true });
+      void startResolve(input, { fresh: true, retain: false });
     },
     [startResolve],
   );
+
+  const isDiscoveryStale = useCallback(() => {
+    const source = resultSourceRef.current;
+    return Boolean(
+      source && Date.now() - source.resolvedAt > SOURCE_LOOKUP_CACHE_TTL_MS,
+    );
+  }, []);
 
   const prefetch = useCallback(
     (input: TInput): PlaybackPrefetchHandle => {
@@ -380,7 +640,7 @@ export function usePlaybackResolve<
         .lookup(lookupKey, createRunner(input, providerOrder), {
           signal: controller.signal,
         })
-        .then((outcome) => outcome.winner !== null);
+        .then((outcome) => outcome.winner?.payload ?? null);
       return { done, cancel: () => controller.abort() };
     },
     [createRunner, lookupCache, lookupKeyFor, providerOrderFor],
@@ -409,6 +669,52 @@ export function usePlaybackResolve<
       return true;
     },
     [episodeKeyFor, lookupCache, startResolve],
+  );
+
+  /** Exclude failed winners. Proxy providers get one refresh if alternatives miss. */
+  const recoverPlaybackFailure = useCallback(
+    (input: TInput): boolean => {
+      const source = resultSourceRef.current;
+      if (
+        !source ||
+        source.runId !== runIdRef.current ||
+        episodeKeyRef.current !== episodeKeyFor(input)
+      ) {
+        return false;
+      }
+
+      const recovery = playbackRecoveryRef.current;
+      const refresh =
+        source.providerId !== "direct" &&
+        !recovery.refreshed.has(source.providerId);
+      recovery.failed.add(source.providerId);
+      lookupCache.evict(source.lookupKey);
+      // Invalidate synchronously: duplicate fatal/stall events must not cancel
+      // the recovery lookup or spend another provider's refresh budget.
+      resultSourceRef.current = null;
+      void startResolve(source.input, {
+        refreshProviderId: refresh ? source.providerId : undefined,
+        fresh: true,
+        retain: false,
+        recoveringPlayback: true,
+      });
+      return true;
+    },
+    [episodeKeyFor, lookupCache, startResolve],
+  );
+
+  const reportPlaybackFailure = useCallback(
+    (message: string) => {
+      runIdRef.current += 1;
+      stopRace();
+      retainedPlaybackRef.current = null;
+      resultSourceRef.current = null;
+      setStatus("error");
+      setError(message);
+      setResult(null);
+      setManifest(null);
+    },
+    [stopRace],
   );
 
   const stopScraping = useCallback(() => {
@@ -441,14 +747,18 @@ export function usePlaybackResolve<
     manifest,
     error,
     episodeKey,
+    playbackRevision,
     startScraping,
     resumeScraping,
     switchToProvider,
     retryAllScraping,
+    isDiscoveryStale,
     stopScraping,
     prefetch,
     evictCurrentResult,
     recoverCachedStartFailure,
+    recoverPlaybackFailure,
+    reportPlaybackFailure,
     mediaKeyFor,
   };
 }

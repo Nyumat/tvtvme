@@ -1,13 +1,13 @@
 /**
  * LRUCache - Least Recently Used cache for byte ranges
- * 
+ *
  * Caches chunks of data keyed by source + byte range.
  * Automatically evicts least recently used entries when size limit reached.
  */
 
-import { Logger } from '../utils/Logger';
+import { Logger } from "../utils/Logger";
 
-const TAG = 'LRUCache';
+const TAG = "LRUCache";
 
 interface CacheEntry {
   key: string;
@@ -38,14 +38,14 @@ export class LRUCache {
   get(sourceKey: string, offset: number, length: number): ArrayBuffer | null {
     const key = this.makeKey(sourceKey, offset, length);
     const entry = this.cache.get(key);
-    
+
     if (!entry) {
       return null;
     }
 
     // Update access time
     entry.accessTime = performance.now();
-    
+
     Logger.debug(TAG, `Cache hit: ${key}`);
     return entry.data;
   }
@@ -53,9 +53,14 @@ export class LRUCache {
   /**
    * Store data in cache
    */
-  set(sourceKey: string, offset: number, length: number, data: ArrayBuffer): void {
+  set(
+    sourceKey: string,
+    offset: number,
+    length: number,
+    data: ArrayBuffer,
+  ): void {
     const key = this.makeKey(sourceKey, offset, length);
-    
+
     // If already exists, remove old entry first
     if (this.cache.has(key)) {
       const existing = this.cache.get(key)!;
@@ -64,7 +69,10 @@ export class LRUCache {
     }
 
     // Evict if necessary
-    while (this.currentSizeBytes + data.byteLength > this.maxSizeBytes && this.cache.size > 0) {
+    while (
+      this.currentSizeBytes + data.byteLength > this.maxSizeBytes &&
+      this.cache.size > 0
+    ) {
       this.evictLRU();
     }
 
@@ -74,33 +82,44 @@ export class LRUCache {
       data,
       accessTime: performance.now(),
     };
-    
+
     this.cache.set(key, entry);
     this.currentSizeBytes += data.byteLength;
-    
-    Logger.debug(TAG, `Cache set: ${key}, size: ${data.byteLength}, total: ${this.currentSizeBytes}`);
+
+    Logger.debug(
+      TAG,
+      `Cache set: ${key}, size: ${data.byteLength}, total: ${this.currentSizeBytes}`,
+    );
   }
 
   /**
    * Check if a range partially overlaps with cached data
    * Returns overlapping entries
    */
-  findOverlapping(sourceKey: string, offset: number, length: number): Array<{
+  findOverlapping(
+    sourceKey: string,
+    offset: number,
+    length: number,
+  ): Array<{
     offset: number;
     length: number;
     data: ArrayBuffer;
   }> {
-    const results: Array<{ offset: number; length: number; data: ArrayBuffer }> = [];
+    const results: Array<{
+      offset: number;
+      length: number;
+      data: ArrayBuffer;
+    }> = [];
     const end = offset + length;
-    
+
     for (const [key, entry] of this.cache) {
-      if (!key.startsWith(sourceKey + ':')) continue;
-      
-      const parts = key.split(':');
+      if (!key.startsWith(sourceKey + ":")) continue;
+
+      const parts = key.split(":");
       const entryOffset = parseInt(parts[parts.length - 2], 10);
       const entryLength = parseInt(parts[parts.length - 1], 10);
       const entryEnd = entryOffset + entryLength;
-      
+
       // Check for overlap
       if (entryOffset < end && entryEnd > offset) {
         entry.accessTime = performance.now();
@@ -111,7 +130,7 @@ export class LRUCache {
         });
       }
     }
-    
+
     return results;
   }
 
@@ -143,7 +162,7 @@ export class LRUCache {
   clear(): void {
     this.cache.clear();
     this.currentSizeBytes = 0;
-    Logger.debug(TAG, 'Cache cleared');
+    Logger.debug(TAG, "Cache cleared");
   }
 
   /**
@@ -179,22 +198,24 @@ export class LRUCache {
    * @param sourceKey The source key to get ranges for
    * @returns Array of {offset, length} byte ranges, sorted by offset
    */
-  getCachedRanges(sourceKey: string): Array<{ offset: number; length: number }> {
+  getCachedRanges(
+    sourceKey: string,
+  ): Array<{ offset: number; length: number }> {
     const ranges: Array<{ offset: number; length: number }> = [];
-    
+
     for (const [key] of this.cache) {
-      if (!key.startsWith(sourceKey + ':')) continue;
-      
-      const parts = key.split(':');
+      if (!key.startsWith(sourceKey + ":")) continue;
+
+      const parts = key.split(":");
       const offset = parseInt(parts[parts.length - 2], 10);
       const length = parseInt(parts[parts.length - 1], 10);
-      
+
       ranges.push({ offset, length });
     }
-    
+
     // Sort by offset
     ranges.sort((a, b) => a.offset - b.offset);
-    
+
     return ranges;
   }
 }

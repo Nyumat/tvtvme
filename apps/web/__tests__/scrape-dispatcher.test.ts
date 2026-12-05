@@ -41,15 +41,20 @@ describe("scrape dispatchers", () => {
     resetScrapeHostEgressPreferences();
   });
 
-  it("prefers proxy for the VidEasy/VidKing API host", () => {
-    expect(scrapePreferProxyHostname("api.speedracelight.com")).toBe(true);
-    expect(scrapePreferProxyHostname("api.wingsdatabase.com")).toBe(false);
-    expect(scrapePreferProxyHostname("kaa.lt")).toBe(false);
-  });
-
   it("prefers proxy for AllAnime episode API hosts", () => {
     expect(scrapePreferProxyHostname("api.mkissa.net")).toBe(true);
     expect(scrapePreferProxyHostname("api.allanime.day")).toBe(true);
+    expect(scrapePreferProxyHostname("kaa.lt")).toBe(false);
+  });
+
+  it("prefers proxy for MoviesAPI catalog and Vidora CDN hosts", () => {
+    expect(scrapePreferProxyHostname("moviesapi.to")).toBe(true);
+    expect(
+      scrapePreferProxyHostname("north-man.kurututujohn.workers.dev"),
+    ).toBe(true);
+    expect(
+      scrapeBypassesProxyHostname("north-man.kurututujohn.workers.dev"),
+    ).toBe(false);
   });
 
   it("routes VidSrc through VPN proxy in prod and direct egress locally", () => {
@@ -61,6 +66,9 @@ describe("scrape dispatchers", () => {
     expect(isVidsrcScrapeHostname("kaleidoscopekernel.space")).toBe(true);
     expect(isVidsrcScrapeHostname("cloudorchestranova.com")).toBe(true);
     expect(isVidsrcScrapeHostname("data.vidsrcme.ru")).toBe(true);
+    expect(isVidsrcScrapeHostname("data.vidsrc.sh")).toBe(true);
+    expect(isVidsrcScrapeHostname("vidsrc.sh")).toBe(true);
+    expect(isVidsrcScrapeHostname("stellarconductornexus.com")).toBe(true);
     expect(isVidsrcScrapeHostname("comityofcognomen.site")).toBe(true);
     expect(isVidsrcScrapeHostname("gestaltgazetteer.website")).toBe(true);
     expect(scrapeBypassesProxyHostname("vsembed.ru")).toBe(true);
@@ -70,9 +78,15 @@ describe("scrape dispatchers", () => {
     resetScrapeHostEgressPreferences();
     expect(scrapeBypassesProxyHostname("vsembed.ru")).toBe(false);
     expect(scrapeBypassesProxyHostname("kaleidoscopekernel.space")).toBe(false);
+    expect(scrapeBypassesProxyHostname("api.cineruv.website")).toBe(true);
+    expect(scrapeBypassesProxyHostname("api.movenerds.space")).toBe(true);
+    expect(scrapePreferProxyHostname("api.cineruv.website")).toBe(false);
+    expect(scrapePreferProxyHostname("api.movenerds.space")).toBe(false);
     expect(scrapePreferProxyHostname("vsembed.ru")).toBe(true);
     expect(scrapePreferProxyHostname("kaleidoscopekernel.space")).toBe(true);
     expect(scrapePreferProxyHostname("data.vidsrcme.ru")).toBe(true);
+    expect(scrapePreferProxyHostname("data.vidsrc.sh")).toBe(true);
+    expect(scrapePreferProxyHostname("stellarconductornexus.com")).toBe(true);
     expect(scrapePreferProxyHostname("comityofcognomen.site")).toBe(true);
     expect(scrapePreferProxyHostname("gestaltgazetteer.website")).toBe(true);
 
@@ -84,10 +98,19 @@ describe("scrape dispatchers", () => {
     resetScrapeHostEgressPreferences();
   });
 
+  it("bypasses proxy for direct-only catalog shells", () => {
+    expect(scrapeBypassesProxyHostname("pressplayx.to")).toBe(true);
+    expect(scrapeBypassesProxyHostname("lookmovie2.to")).toBe(true);
+    expect(scrapeBypassesProxyHostname("ww1.goojara.to")).toBe(true);
+  });
+
   it("bypasses proxy for AniList metadata and anime CDN hosts", () => {
     expect(scrapeBypassesProxyHostname("graphql.anilist.co")).toBe(true);
     expect(scrapeBypassesProxyHostname("sub.1x2.space")).toBe(true);
     expect(scrapeBypassesProxyHostname("vivibebe.site")).toBe(true);
+    expect(scrapeBypassesProxyHostname("cdn.animeonsen.xyz")).toBe(true);
+    expect(scrapeBypassesProxyHostname("megap.kotocdn.site")).toBe(true);
+    expect(scrapeBypassesProxyHostname("cdn.watching.onl")).toBe(true);
     expect(scrapeBypassesProxyHostname("cdn.mewstream.buzz")).toBe(true);
     expect(scrapeBypassesProxyHostname("momo.justanime.to")).toBe(true);
     expect(scrapeBypassesProxyHostname("momo.alright-rabbit.workers.dev")).toBe(
@@ -97,6 +120,10 @@ describe("scrape dispatchers", () => {
       scrapeBypassesProxyHostname("morning-credit.vibevibe.workers.dev"),
     ).toBe(true);
     expect(scrapeBypassesProxyHostname("api.kyren.moe")).toBe(true);
+    expect(scrapeBypassesProxyHostname("vidnest.fun")).toBe(true);
+    expect(scrapeBypassesProxyHostname("new.vidnest.fun")).toBe(true);
+    expect(scrapeBypassesProxyHostname("pressplayx.to")).toBe(true);
+    expect(scrapeBypassesProxyHostname("lookmovie2.to")).toBe(true);
     expect(scrapeBypassesProxyHostname("kaa.lt")).toBe(false);
   });
 });

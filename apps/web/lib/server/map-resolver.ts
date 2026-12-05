@@ -13,6 +13,13 @@ import {
 } from "@/lib/anime/tmdb-anilist-map";
 import { getCoalescingMemoryCache } from "@/lib/cache/coalescing-memory-cache";
 import { MediaItem } from "@/lib/domain/typings";
+import {
+  fetchEffect,
+  fetchJsonEffect,
+  readJson,
+  runEffect,
+  runEffectOrNull,
+} from "@/lib/effect";
 import { resolveAniListFranchise } from "@/lib/anilist-franchise";
 
 const mapRequestCache = getCoalescingMemoryCache("map-requests", {
@@ -41,6 +48,7 @@ interface TmdbShow {
   last_air_date?: string;
   number_of_seasons: number;
   number_of_episodes: number;
+  seasons?: Array<{ season_number: number }>;
   genre_ids?: number[];
   genres?: { id: number }[];
 }
@@ -162,16 +170,18 @@ function toSlimTmdbSeason(data: unknown): TmdbSeason | null {
 async function fetchTmdbShow(showId: number): Promise<TmdbShow | null> {
   return mapRequestCache.load(`tmdb_show_${showId}`, async () => {
     try {
-      const response = await fetch(
-        `https://api.themoviedb.org/3/tv/${showId}?api_key=${process.env.TMDB_API_KEY}&language=en-US`,
+      const response = await runEffect(
+        fetchEffect({
+          service: "tmdb",
+          input: `https://api.themoviedb.org/3/tv/${showId}?api_key=${process.env.TMDB_API_KEY}&language=en-US`,
+        }),
       );
 
       if (!response.ok) {
         throw new Error(`TMDB API error: ${response.status}`);
       }
 
-      const data = await response.json();
-      return data as TmdbShow;
+      return await runEffect(readJson<TmdbShow>("tmdb", response));
     } catch (error) {
       console.error(`Error fetching TMDB show ${showId}:`, error);
       return null;
@@ -187,16 +197,21 @@ async function fetchTmdbSeason(
     `tmdb_season_${showId}_${seasonNumber}`,
     async () => {
       try {
-        const response = await fetch(
-          `https://api.themoviedb.org/3/tv/${showId}/season/${seasonNumber}?api_key=${process.env.TMDB_API_KEY}&language=en-US`,
-          { cache: "no-store" },
+        const response = await runEffect(
+          fetchEffect({
+            service: "tmdb",
+            input: `https://api.themoviedb.org/3/tv/${showId}/season/${seasonNumber}?api_key=${process.env.TMDB_API_KEY}&language=en-US`,
+            init: { cache: "no-store" },
+          }),
         );
 
         if (!response.ok) {
           throw new Error(`TMDB API error: ${response.status}`);
         }
 
-        const data = toSlimTmdbSeason(await response.json());
+        const data = toSlimTmdbSeason(
+          await runEffect(readJson<unknown>("tmdb", response)),
+        );
         if (!data) {
           throw new Error("Invalid TMDB season response");
         }
@@ -242,22 +257,23 @@ async function fetchAniListMediaById(
     }
   `;
 
-  const response = await fetch("https://graphql.anilist.co", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      query: detailQuery,
-      variables: { id: anilistId },
+  const data = await runEffectOrNull(
+    fetchJsonEffect<AnilistResponseExtended>({
+      service: "anilist",
+      input: "https://graphql.anilist.co",
+      init: {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          query: detailQuery,
+          variables: { id: anilistId },
+        }),
+      },
     }),
-  });
-
-  if (!response.ok) {
-    return null;
-  }
-
-  const data: AnilistResponseExtended = await response.json();
+  );
+  if (!data?.data) return null;
   return data.data.Media;
 }
 
@@ -329,19 +345,27 @@ async function fetchAniListCandidates(
         }
       `;
 
-        const response = await fetch("https://graphql.anilist.co", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            query: detailQuery,
-            variables: { id: primaryId },
+        const response = await runEffect(
+          fetchEffect({
+            service: "anilist",
+            input: "https://graphql.anilist.co",
+            init: {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                query: detailQuery,
+                variables: { id: primaryId },
+              }),
+            },
           }),
-        });
+        );
 
         if (response.ok) {
-          const data: AnilistResponseExtended = await response.json();
+          const data = await runEffect(
+            readJson<AnilistResponseExtended>("anilist", response),
+          );
           if (data.data.Media) {
             candidates.push(data.data.Media);
           }
@@ -373,23 +397,30 @@ async function fetchAniListCandidates(
               variationId !== primaryId &&
               !candidates.find((c) => c.id === variationId)
             ) {
-              const variationResponse = await fetch(
-                "https://graphql.anilist.co",
-                {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
+              const variationResponse = await runEffect(
+                fetchEffect({
+                  service: "anilist",
+                  input: "https://graphql.anilist.co",
+                  init: {
+                    method: "POST",
+                    headers: {
+                      "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                      query: detailQuery,
+                      variables: { id: variationId },
+                    }),
                   },
-                  body: JSON.stringify({
-                    query: detailQuery,
-                    variables: { id: variationId },
-                  }),
-                },
+                }),
               );
 
               if (variationResponse.ok) {
-                const variationData: AnilistResponseExtended =
-                  await variationResponse.json();
+                const variationData = await runEffect(
+                  readJson<AnilistResponseExtended>(
+                    "anilist",
+                    variationResponse,
+                  ),
+                );
                 if (variationData.data.Media) {
                   candidates.push(variationData.data.Media);
                 }
@@ -531,6 +562,26 @@ export const resolveMapResponse = async ({
 
   const resolvedSeasonNumber =
     seasonNumber ?? tmdbSeasonData?.season_number ?? 1;
+  // A missing requested season must never borrow season 1's episode list.
+  // Bundled mappings may still contain retired TMDB seasons, so validate
+  // membership before trusting the index or trying the AniList heuristic.
+  if (
+    (seasonNumber !== undefined && !tmdbSeasonData) ||
+    (tmdbShow.seasons &&
+      !tmdbShow.seasons.some(
+        (season) => season.season_number === resolvedSeasonNumber,
+      ))
+  ) {
+    return {
+      tmdbShowId: showId,
+      tmdbSeason: seasonNumber,
+      segments: [],
+      confidence: "low",
+      isAdult: false,
+      source: "tmdb season unavailable",
+    };
+  }
+
   const bundledSegments = await resolveSeasonSegments({
     tmdbShowId: showId,
     seasonNumber: resolvedSeasonNumber,

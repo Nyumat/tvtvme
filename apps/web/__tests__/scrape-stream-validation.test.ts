@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as playbackFetch from "@/lib/scrape/playback-fetch";
+import { probeScrapePlaybackPath } from "@/lib/scrape/playback-probe";
 
 import {
   isValidHlsAssetResponse,
@@ -9,7 +11,55 @@ import { extractHlsProbeTargets } from "@/lib/scrape/hls-probe-targets";
 import { countHlsMediaRenditions } from "@/lib/scrape/hls-media-renditions";
 import { isTokenizedHlsMaster } from "@/lib/scrape/stream-url-patterns";
 
+/** 67-byte 1×1 PNG prefix, then two MPEG-TS packets. Matches the 2Embed CDN shape. */
+const pngWrappedTransportStream = (): Uint8Array => {
+  const png = new Uint8Array(67);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  png[11] = 13;
+  png.set([0x49, 0x48, 0x44, 0x52], 12);
+  png[36] = 10;
+  png.set([0x74, 0x45, 0x58, 0x74], 37);
+  png.set([0x49, 0x45, 0x4e, 0x44], 59);
+  const bytes = new Uint8Array(67 + 188 * 2);
+  bytes.set(png, 0);
+  bytes[67] = 0x47;
+  bytes[67 + 188] = 0x47;
+  return bytes;
+};
+
 describe("scrape stream validation", () => {
+  it("proves a healthy HLS rendition after the first rendition fails", async () => {
+    const url = "https://cdn.example/master.m3u8";
+    const hls = {
+      headers: { "content-type": "application/vnd.apple.mpegurl" },
+    };
+    const fetch = vi.spyOn(playbackFetch, "fetchScrapePlaybackUpstream");
+    try {
+      fetch
+        .mockResolvedValueOnce(
+          new Response(
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nbroken.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nworking.m3u8",
+            hls,
+          ),
+        )
+        .mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(
+          new Response("#EXTM3U\n#EXTINF:6,\nfirst.ts", hls),
+        )
+        .mockResolvedValueOnce(
+          new Response(new Uint8Array([0x47, 0x40, 0, 0x10])),
+        );
+      expect(await probeScrapePlaybackPath({ url }, "hls")).toBe(true);
+      expect(fetch.mock.calls.map(([request]) => request)).toEqual([
+        url,
+        "https://cdn.example/broken.m3u8",
+        "https://cdn.example/working.m3u8",
+        "https://cdn.example/first.ts",
+      ]);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
   it("follows the first rendition in a master playlist", () => {
     expect(
       extractHlsProbeTargets(
@@ -138,6 +188,15 @@ describe("scrape stream validation", () => {
 
   it("rejects image and HTML error bodies as HLS media", () => {
     expect(
+      isValidHlsAssetResponse("image/gif", new TextEncoder().encode("GIF89a")),
+    ).toBe(false);
+    expect(
+      isValidHlsAssetResponse(
+        "application/octet-stream",
+        new TextEncoder().encode('{"error":"segment unavailable"}'),
+      ),
+    ).toBe(false);
+    expect(
       isValidHlsAssetResponse(
         "image/png",
         new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -160,6 +219,9 @@ describe("scrape stream validation", () => {
         "application/octet-stream",
         new Uint8Array([1, 2, 3]),
       ),
+    ).toBe(true);
+    expect(
+      isValidHlsAssetResponse("image/png", pngWrappedTransportStream()),
     ).toBe(true);
   });
 });

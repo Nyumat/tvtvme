@@ -1,6 +1,6 @@
 /**
  * SourceAdapter - Interface for data sources
- * 
+ *
  * All data access in movi flows through this interface, enabling
  * unified handling of HTTP URLs and local Files.
  */
@@ -47,4 +47,4 @@ export interface SourceAdapter {
  */
 export type SourceFactory = (config: SourceConfig) => Promise<SourceAdapter>;
 
-import type { SourceConfig } from '../types';
+import type { SourceConfig } from "../types";

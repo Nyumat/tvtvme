@@ -164,6 +164,15 @@ export const buildAnimePlaybackProviderOrder = (
   );
 };
 
+/** TMDB-backed fallbacks need a resolved TMDB episode input to make valid requests. */
+export const filterAnimePlaybackProvidersForInput = (
+  providerOrder: readonly AnimePlaybackScrapeProviderId[],
+  hasTmdbInput: boolean,
+): readonly AnimePlaybackScrapeProviderId[] =>
+  hasTmdbInput
+    ? providerOrder
+    : providerOrder.filter((providerId) => !isTmdbScrapeProvider(providerId));
+
 export const buildGroupedAnimePlaybackProviderOptions = (
   context: AnimePlaybackChainContext,
   orders?: AnimePlaybackProviderOrders,

@@ -1,4 +1,4 @@
-import type { PlayableManifest } from "@nyumatflix/playback";
+import type { PlayableManifest } from "@tvtvme/playback";
 
 import { USE_SHAKA_DASH } from "@/lib/constants";
 import type { DashEngine, PlayerEngine } from "@/lib/flags/experience-defaults";

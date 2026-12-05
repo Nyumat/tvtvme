@@ -15,10 +15,7 @@ const readSeasonDetailsResponse = async (
     if (response.status === 404) {
       return null;
     }
-    console.warn(
-      `Failed to fetch season details: ${response.status} (${path})`,
-    );
-    return null;
+    throw new Error(`Failed to fetch season details: ${response.status}`);
   }
   return (await response.json()) as SeasonDetails;
 };
@@ -28,16 +25,11 @@ export async function fetchSeasonDetailsForCatalog(
   seasonNumber: number,
   catalog: TvDetailCatalog | null,
 ): Promise<SeasonDetails | null> {
-  try {
-    const path = withTvApiRouteId(
-      `/api/tv/${tvId}/season/${seasonNumber}`,
-      catalog,
-    );
-    return await readSeasonDetailsResponse(path);
-  } catch (error) {
-    console.error(error);
-    return null;
-  }
+  const path = withTvApiRouteId(
+    `/api/tv/${tvId}/season/${seasonNumber}`,
+    catalog,
+  );
+  return readSeasonDetailsResponse(path);
 }
 
 export async function fetchSeasonDetails(

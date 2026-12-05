@@ -39,6 +39,8 @@ const aotTmdbShow = {
 
 vi.mock("@/lib/anilist-tv-tmdb-enrich", () => ({
   enrichAnilistTvDetailsWithTmdb: async (details: { name?: string }) => details,
+  resolveAnilistTmdbTvIdForEnrichment: async (anilistId: number) =>
+    anilistId === 16_498 ? 1429 : null,
 }));
 
 const fetchMock = vi.fn();

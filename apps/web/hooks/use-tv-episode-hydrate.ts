@@ -1,13 +1,12 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef } from "react";
 
-import { fetchSeasonDetails } from "@/components/tvshow/tvshow-api";
 import type { WatchlistItem } from "@/lib/domain/watchlist";
 import type { Episode } from "@/lib/domain/typings";
-import { queryStaleTime } from "@/lib/cache-policy";
-import { queryKeys } from "@/lib/query-keys";
+import { tvPlayTargetQueryOptions } from "@/lib/playback/tv-play-target-query";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
 import { useLocalTvWatchCoords } from "@/hooks/use-local-tv-watch-coords";
 import {
@@ -63,6 +62,8 @@ export function useTvEpisodeHydrate({
   ]);
 
   const contentIdStr = mediaId.toString();
+  const pathname = usePathname();
+  const queryClient = useQueryClient();
   const shouldSkipHydrate =
     target != null &&
     !isTvCoordsWatchTarget(target) &&
@@ -73,15 +74,20 @@ export function useTvEpisodeHydrate({
     );
   const coordsTarget = target && isTvCoordsWatchTarget(target) ? target : null;
 
-  const seasonQuery = useQuery({
-    queryKey: queryKeys.tvSeasonRoute(
-      contentIdStr,
-      coordsTarget?.seasonNumber ?? 0,
-    ),
-    queryFn: () =>
-      fetchSeasonDetails(contentIdStr, coordsTarget?.seasonNumber ?? 0),
+  // Saved coords may point at a finished episode; hydrate what Play will
+  // actually start so the label, prefetch, and playback agree.
+  const playTargetQuery = useQuery({
+    ...tvPlayTargetQueryOptions(queryClient, {
+      contentId: mediaId,
+      pagePathname: pathname,
+      coords: coordsTarget
+        ? {
+            seasonNumber: coordsTarget.seasonNumber,
+            episodeNumber: coordsTarget.episodeNumber,
+          }
+        : null,
+    }),
     enabled: mediaType === "tv" && coordsTarget != null && !shouldSkipHydrate,
-    staleTime: queryStaleTime(10 * 60 * 1000),
   });
 
   useEffect(() => {
@@ -107,32 +113,26 @@ export function useTvEpisodeHydrate({
     };
 
     if (isTvCoordsWatchTarget(target)) {
-      const seasonData = seasonQuery.data;
-      if (!seasonData || isStale()) {
+      const playTarget = playTargetQuery.data;
+      if (playTarget?.kind !== "ready" || isStale()) {
         return;
       }
 
-      const episode =
-        seasonData.episodes?.find(
-          (item) => item.episode_number === target.episodeNumber,
-        ) ?? null;
+      const embeddedSelection = resolveEpisodeAnimeSelection(
+        playTarget.episode,
+        { animeSeasonNumber: playTarget.seasonNumber },
+      );
 
-      if (!episode || isStale() || matchesTarget()) {
-        return;
-      }
-
-      const embeddedSelection = resolveEpisodeAnimeSelection(episode, {
-        animeSeasonNumber: target.seasonNumber,
-      });
-
+      // Hydration is not a viewing choice; leave last-episode memory alone.
       setSelectedEpisode(
-        episode,
+        playTarget.episode,
         contentIdStr,
-        target.seasonNumber,
+        playTarget.seasonNumber,
         embeddedSelection?.animeInfo,
         true,
-        seasonData.episodes,
+        playTarget.seasonEpisodes,
         embeddedSelection?.mapping,
+        false,
       );
       return;
     }
@@ -158,7 +158,7 @@ export function useTvEpisodeHydrate({
     contentIdStr,
     mediaId,
     mediaType,
-    seasonQuery.data,
+    playTargetQuery.data,
     setSelectedEpisode,
     shouldSkipHydrate,
     target,

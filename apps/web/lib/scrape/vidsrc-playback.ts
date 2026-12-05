@@ -2,7 +2,10 @@ import "server-only";
 
 import { scrapeFetchText } from "./fetch";
 import { scrapeProxyUrl } from "./proxy";
-import { parseVidsrcTokenResponse } from "./providers/vidsrc";
+import {
+  buildVidsrcGenerateUrl,
+  parseVidsrcTokenResponse,
+} from "./providers/vidsrc";
 import type { VidsrcPlaybackRefresh } from "./vidsrc-constants";
 
 /** Rotating VidSrc CDN hosts — JWT from generate.php is bound to request egress IP. */
@@ -29,7 +32,7 @@ export const fetchVidsrcJwtToken = async (
     }
 
     const response = await scrapeFetchText(
-      `https://${refresh.tokenHost}/generate.php`,
+      buildVidsrcGenerateUrl(refresh.tokenHost, refresh.apiToken),
       { Referer: `${refresh.playerOrigin}/` },
     );
 

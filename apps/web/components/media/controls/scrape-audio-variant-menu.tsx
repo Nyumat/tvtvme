@@ -14,6 +14,8 @@ export type ScrapeAudioVariantMenuProps = {
   hardSubLang: string;
   onAudioLangChange: (lang: string) => void;
   onHardSubLangChange: (lang: string) => void;
+  /** File languages render in the Audio row. Hardsubs stay on this menu. */
+  includeSpokenAudio?: boolean;
 };
 
 export const shouldShowScrapeAudioVariantMenu = (
@@ -37,11 +39,12 @@ export function ScrapeAudioVariantMenu({
   hardSubLang,
   onAudioLangChange,
   onHardSubLangChange,
+  includeSpokenAudio = true,
 }: ScrapeAudioVariantMenuProps) {
   const Icons = defaultLayoutIcons;
   const active = audioVersions.find((version) => version.lang === audioLang);
   const hardSubs = active?.hardSubs ?? [];
-  const showAudio = audioVersions.length > 1;
+  const showAudio = includeSpokenAudio && audioVersions.length > 1;
   const showHardSubs = hardSubs.length > 0;
 
   if (!showAudio && !showHardSubs) {

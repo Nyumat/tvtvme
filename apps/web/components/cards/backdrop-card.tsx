@@ -1,7 +1,7 @@
 "use client";
 
 import { BackdropCardCaption } from "@/components/cards/backdrop-card-caption";
-import { VideasyStreamVideo } from "@/components/hero/videasy-stream-video";
+import { ImdbStreamVideo } from "@/components/hero/imdb-stream-video";
 import { useHoverSound } from "@/components/providers/hover-sound-provider";
 import { MediaLogo } from "@/components/media/media-display";
 import { useCardHoverPreview } from "@/hooks/use-card-hover-preview";
@@ -31,6 +31,8 @@ import type { CanonicalMediaCard, MediaItem } from "@/lib/domain/typings";
 import { useCardHoverPreviewContext } from "@/components/providers/card-hover-preview-provider";
 import { resolveMediaPeekTarget } from "@/lib/peek/media-peek-target";
 import useMedia from "@/hooks/useMedia";
+import { CardSharedElement } from "@/components/view-transitions/media-view-transition";
+import { useMediaViewTransitionName } from "@/hooks/use-media-view-transition-name";
 import { cn } from "@/lib/utils";
 import { tmdbImage } from "@/tmdb/utils";
 import { Volume2, VolumeX } from "lucide-react";
@@ -69,6 +71,11 @@ export function BackdropCard({
   const showCardLogoBelow =
     !animeHubCatalogCard && !hasLocalizedArt && Boolean(item.logo?.file_path);
   const link = href || getHref(item);
+  const {
+    morphName: mediaMorphName,
+    instanceId: mediaTransitionInstanceId,
+    activateForNavigationSync: activateMediaTransitionSync,
+  } = useMediaViewTransitionName(link);
   const detectedMobile = useMedia("(max-width: 768px)", false);
   const isMobileDevice = isMobile ?? !!detectedMobile;
   const isInteractive = !isMobileDevice;
@@ -179,6 +186,7 @@ export function BackdropCard({
   }, [isYouTubePreviewActive, isUnmuted, previewId]);
 
   const handlePeekActivate = (event: MouseEvent | KeyboardEvent) => {
+    activateMediaTransitionSync();
     openMediaPeek(event, peekItem, link);
   };
 
@@ -226,12 +234,18 @@ export function BackdropCard({
         "group flex w-full cursor-pointer flex-col gap-2",
         className,
       )}
+      data-vt-instance-id={mediaTransitionInstanceId}
       onPointerEnter={handleIntent}
       onPointerLeave={handleLeave}
-      onTouchStart={prefetch}
+      onPointerDown={activateMediaTransitionSync}
+      onTouchStart={() => {
+        prefetch();
+        activateMediaTransitionSync();
+      }}
     >
       <div
         ref={mediaRef}
+        data-catalog-card-artwork=""
         className={cn(
           "relative aspect-video overflow-hidden rounded-lg border border-white/12 bg-card/70 shadow-lg shadow-black/10 ring-1 ring-white/8 backdrop-blur-sm max-lg:backdrop-blur-none",
           isInteractive &&
@@ -239,39 +253,44 @@ export function BackdropCard({
         )}
       >
         {imageUrl ? (
-          imageSrcSet ? (
-            <img
-              src={imageUrl}
-              srcSet={imageSrcSet}
-              sizes="(max-width: 768px) 85vw, 28vw"
-              alt={title || "Backdrop"}
-              className={cn(
-                "absolute inset-0 size-full object-cover",
-                isInteractive &&
-                  "transition-[opacity,transform] duration-500 ease-out group-hover:scale-[1.03]",
-              )}
-              loading={isMobileDevice ? "eager" : undefined}
-            />
-          ) : (
-            <Image
-              src={imageUrl}
-              alt={title || "Backdrop"}
-              fill
-              className={cn(
-                "object-cover",
-                isInteractive &&
-                  "transition-[opacity,transform] duration-500 ease-out group-hover:scale-[1.03]",
-              )}
-              loading={isMobileDevice ? "eager" : undefined}
-              sizes="(max-width: 768px) 85vw, 28vw"
-            />
-          )
+          <CardSharedElement
+            morphName={mediaMorphName}
+            className="absolute inset-0 size-full"
+          >
+            {imageSrcSet ? (
+              <img
+                src={imageUrl}
+                srcSet={imageSrcSet}
+                sizes="(max-width: 768px) 85vw, 28vw"
+                alt={title || "Backdrop"}
+                className={cn(
+                  "absolute inset-0 size-full object-cover",
+                  isInteractive &&
+                    "transition-[opacity,transform] duration-500 ease-out group-hover:scale-[1.03]",
+                )}
+                loading="lazy"
+              />
+            ) : (
+              <Image
+                src={imageUrl}
+                alt={title || "Backdrop"}
+                fill
+                className={cn(
+                  "object-cover",
+                  isInteractive &&
+                    "transition-[opacity,transform] duration-500 ease-out group-hover:scale-[1.03]",
+                )}
+                loading="lazy"
+                sizes="(max-width: 768px) 85vw, 28vw"
+              />
+            )}
+          </CardSharedElement>
         ) : (
           <div className="absolute inset-0 bg-linear-to-br from-primary/20 to-primary/5" />
         )}
 
         {showStreamVideo ? (
-          <VideasyStreamVideo
+          <ImdbStreamVideo
             mp4Url={mp4Url}
             hlsUrl={hlsUrl}
             playback="ambient"

@@ -2,7 +2,7 @@ import "server-only";
 
 import { tmdb } from "@/tmdb/api";
 import type { Person } from "@/tmdb/models";
-import { getTodayIsoDateUtc } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import { applyDataRevalidateCacheLife } from "@/lib/server/route-cache-life";
 
 const PER_PAGE = 20;
@@ -33,7 +33,7 @@ const getCachedPopularDirectors = async (): Promise<Person[]> => {
   "use cache";
   applyDataRevalidateCacheLife(3600);
 
-  const today = getTodayIsoDateUtc();
+  const today = await getCachedTodayIsoDateUtc();
   const movieBatches = await Promise.all(
     Array.from({ length: DIRECTOR_MOVIE_PAGES }, (_, i) =>
       tmdb.discover.movie({

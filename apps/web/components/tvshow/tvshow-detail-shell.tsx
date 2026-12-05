@@ -14,6 +14,7 @@ import {
   parseAnimeAnilistRouteId,
 } from "@/lib/anilist-route-id";
 import { isAnilistBackedTvRouteId } from "@/lib/tv-detail-catalog";
+import { navigateReplaceWithTransition } from "@/lib/view-transitions/navigate";
 import { stripSearchParam } from "@/lib/navigation/search-params";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
 import { extractVideoRowsFromMediaVideos } from "@/lib/select-primary-trailer-video";
@@ -84,7 +85,9 @@ export const TvShowDetailShell = ({
       const currentHref = stripSearchParam(pathname, searchParams, "season");
 
       if (currentHref !== canonicalHref) {
-        router.replace(canonicalHref);
+        navigateReplaceWithTransition(router, canonicalHref, {
+          skipTransition: true,
+        });
       }
     }, 1500);
 
@@ -107,16 +110,29 @@ export const TvShowDetailShell = ({
     const entrySeason = (details as TvShowDetails).seasons?.find(
       (season) => season.id === routeAnilistId,
     )?.season_number;
+    const seasonQuery =
+      entrySeason && entrySeason > 1 ? entrySeason : undefined;
 
-    if (entrySeason) {
-      useEpisodeStore.getState().setSeasonNumber(tvId, entrySeason);
+    if (entrySeason && entrySeason > 0) {
+      useEpisodeStore
+        .getState()
+        .setSeasonNumber(String(franchiseRootId), entrySeason);
     }
 
-    const canonicalHref = buildAnilistTvDetailHref(franchiseRootId);
-    const currentHref = stripSearchParam(pathname, searchParams, "season");
+    const params = new URLSearchParams(searchParams.toString());
+    if (seasonQuery) params.set("season", String(seasonQuery));
+    else params.delete("season");
+    const nextQuery = params.toString();
+    const canonicalHref = nextQuery
+      ? `${buildAnilistTvDetailHref(franchiseRootId)}?${nextQuery}`
+      : buildAnilistTvDetailHref(franchiseRootId);
+    const currentQuery = searchParams.toString();
+    const currentHref = currentQuery ? `${pathname}?${currentQuery}` : pathname;
 
     if (currentHref !== canonicalHref) {
-      router.replace(canonicalHref);
+      navigateReplaceWithTransition(router, canonicalHref, {
+        skipTransition: true,
+      });
     }
   }, [catalog, details, pathname, router, searchParams, tvId]);
 

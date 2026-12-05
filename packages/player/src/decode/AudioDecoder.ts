@@ -514,7 +514,9 @@ export class MoviAudioDecoder {
    */
   getStats(): { decoderType: string; queueSize: number } {
     return {
-      decoderType: this.useSoftware ? "Software (FFmpeg)" : "Hardware (WebCodecs)",
+      decoderType: this.useSoftware
+        ? "Software (FFmpeg)"
+        : "Hardware (WebCodecs)",
       queueSize: this.queueSize,
     };
   }
@@ -541,7 +543,11 @@ export class MoviAudioDecoder {
       ((data[3] & 0x03) << 11) | (data[4] << 3) | ((data[5] & 0xe0) >> 5);
 
     // Sanity check: frame length should match data length (or be close)
-    if (frameLength > 0 && frameLength <= data.length && headerSize < data.length) {
+    if (
+      frameLength > 0 &&
+      frameLength <= data.length &&
+      headerSize < data.length
+    ) {
       return data.subarray(headerSize, frameLength);
     }
 

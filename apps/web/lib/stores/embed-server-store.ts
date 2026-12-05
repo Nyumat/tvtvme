@@ -9,12 +9,7 @@ import {
   type VidsrcApi,
   VIDSRC_MIRROR_APIS,
 } from "@/lib/providers/embed-urls";
-import { patchUserSettings } from "@/lib/user/patch-user-settings";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
-import {
-  isScrapeServer,
-  usePlaybackModeStore,
-} from "@/lib/stores/playback-mode-store";
 import {
   setEmbedPrefsGetter,
   videoServers,
@@ -190,12 +185,13 @@ export const useEmbedServerStore = create<EmbedServerState>()((set, get) => ({
     set({ animeTitleSlug: slug.trim() });
   },
   setVidnestContentType: (type) => {
+    if (get().vidnestContentType === type) {
+      return;
+    }
     set({ vidnestContentType: type });
-    void patchUserSettings({ vidnestContentType: type });
   },
   setVidsrcApi: (api) => {
     set({ vidsrcApi: api });
-    void patchUserSettings({ vidsrcApi: api });
   },
   prefetchServerAvailability: async (input) => {
     if (useAppSettingsStore.getState().noAdsMode) {
@@ -279,28 +275,6 @@ export const useEmbedServerStore = create<EmbedServerState>()((set, get) => ({
     const availableServerIds = results
       .filter(({ state }) => state === "available")
       .map(({ server }) => server.id);
-
-    const playbackState = usePlaybackModeStore.getState();
-    const selectedServer = playbackState.selectedServer;
-    const fallbackServer = results.find(
-      ({ server, state }) =>
-        state === "available" &&
-        !get().serverOverrides.some(
-          (override) =>
-            override.serverId === server.id && !override.isAvailable,
-        ),
-    )?.server;
-
-    const nextServer =
-      useAppSettingsStore.getState().noAdsMode ||
-      isScrapeServer(selectedServer) ||
-      availableServerIds.includes(selectedServer.id)
-        ? selectedServer
-        : fallbackServer || selectedServer;
-
-    if (nextServer.id !== selectedServer.id) {
-      playbackState.setSelectedServer(nextServer);
-    }
 
     set({
       availableServerIds,

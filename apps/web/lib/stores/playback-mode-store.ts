@@ -5,7 +5,6 @@ import {
   type VideoServer,
   videoServers,
 } from "@/lib/stores/video-servers";
-import { patchUserSettings } from "@/lib/user/patch-user-settings";
 
 export const scrapeServer: VideoServer = {
   id: "scrape",
@@ -32,6 +31,7 @@ export type SetSelectedServerOptions = {
 };
 
 interface PlaybackModeState {
+  playbackContextKey: string | null;
   selectedServer: VideoServer;
   hasUserSelectedPlaybackServer: boolean;
   policyGenerationAtChoice: string | null;
@@ -42,6 +42,7 @@ interface PlaybackModeState {
 }
 
 export const usePlaybackModeStore = create<PlaybackModeState>()((set) => ({
+  playbackContextKey: null,
   selectedServer: defaultServer,
   hasUserSelectedPlaybackServer: false,
   policyGenerationAtChoice: null,
@@ -63,14 +64,6 @@ export const usePlaybackModeStore = create<PlaybackModeState>()((set) => ({
         policyGenerationAtChoice:
           options?.policyGenerationAtChoice ?? state.policyGenerationAtChoice,
       };
-
-      if (userInitiated) {
-        void patchUserSettings({
-          selectedServerId: server.id,
-          userSelectedPlaybackServer: true,
-          policyGenerationAtChoice: next.policyGenerationAtChoice,
-        });
-      }
 
       return next;
     });

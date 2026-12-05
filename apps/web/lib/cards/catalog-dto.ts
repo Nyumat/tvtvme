@@ -1,3 +1,4 @@
+import { omitHiddenCatalogListings } from "@/lib/catalog/hidden-catalog-listing";
 import type {
   CanonicalCardLogo,
   CanonicalMediaCard,
@@ -25,6 +26,8 @@ export type CatalogMovieCard = CatalogCardPreviewFields & {
   release_date: string;
   vote_average: number;
   vote_count?: number;
+  /** Kept for results list rows. Omitted on slim carousel payloads. */
+  genre_ids?: number[];
   logo?: CanonicalCardLogo;
   /** Canonical detail href (e.g. `/anime/anilist-21`). Slimmed cards only carry it when server-enriched. */
   href?: string;
@@ -42,6 +45,9 @@ export type CatalogTvCard = CatalogCardPreviewFields & {
   first_air_date: string;
   vote_average: number;
   vote_count?: number;
+  /** Kept for results list rows. Omitted on slim carousel payloads. */
+  genre_ids?: number[];
+  origin_country?: string[];
   logo?: CanonicalCardLogo;
   /** Canonical detail href (e.g. `/anime/anilist-21`). Slimmed cards only carry it when server-enriched. */
   href?: string;
@@ -162,7 +168,7 @@ export const toCatalogMediaCards = (
     }
   >,
 ): CatalogMediaCard[] =>
-  items.map((item) =>
+  omitHiddenCatalogListings(items).map((item) =>
     item.media_type === "tv"
       ? toCatalogTvCard(item as TvShow & { media_type: "tv" })
       : toCatalogMovieCard(item as Movie & { media_type: "movie" }),
@@ -192,7 +198,9 @@ export const toHomeCollectionCard = (collection: {
   overview: collection.overview,
   backdrop_path: collection.backdrop_path,
   poster_path: collection.poster_path,
-  parts: collection.parts.map(toHomeCollectionPartCard),
+  parts: omitHiddenCatalogListings(collection.parts).map(
+    toHomeCollectionPartCard,
+  ),
 });
 
 export const catalogMovieToMediaItem = (
@@ -212,7 +220,7 @@ export const catalogMovieToMediaItem = (
   vote_count: card.vote_count ?? 0,
   adult: false,
   overview: card.overview,
-  genre_ids: [],
+  genre_ids: card.genre_ids ?? [],
   original_title: card.title,
   original_language: "",
   popularity: 0,
@@ -243,10 +251,10 @@ export const catalogTvToMediaItem = (
   vote_average: card.vote_average,
   vote_count: card.vote_count ?? 0,
   overview: card.overview,
-  genre_ids: [],
+  genre_ids: card.genre_ids ?? [],
   original_language: "",
   original_name: card.name,
-  origin_country: [],
+  origin_country: card.origin_country ?? [],
   popularity: 0,
   logo: card.logo,
   ...(card.localized_backdrop ? { localized_backdrop: true } : {}),
@@ -372,6 +380,8 @@ export type SlimmableMediaItem = {
   first_air_date?: string;
   vote_average?: number;
   vote_count?: number;
+  genre_ids?: number[];
+  origin_country?: string[];
   logo?: CanonicalCardLogo;
   href?: string;
   imdb_id?: string;
@@ -413,14 +423,57 @@ const getSlimMediaType = (item: SlimmableMediaItem): "movie" | "tv" => {
   return "name" in item && !("title" in item) ? "tv" : "movie";
 };
 
+export type SlimMediaItemsOptions = {
+  /** Results list rows need the overview, genres, and country. Carousels omit them. */
+  keepListDetails?: boolean;
+};
+
+const readListGenreIds = (
+  item: SlimmableMediaItem,
+  options?: SlimMediaItemsOptions,
+): number[] | undefined => {
+  if (!options?.keepListDetails || !Array.isArray(item.genre_ids)) {
+    return undefined;
+  }
+  const genreIds = item.genre_ids.filter(
+    (genreId) => typeof genreId === "number",
+  );
+  return genreIds.length > 0 ? genreIds : undefined;
+};
+
+const readListOverview = (
+  item: SlimmableMediaItem,
+  options?: SlimMediaItemsOptions,
+): string =>
+  options?.keepListDetails && typeof item.overview === "string"
+    ? item.overview
+    : "";
+
+const readListOriginCountry = (
+  item: SlimmableMediaItem,
+  options?: SlimMediaItemsOptions,
+): string[] | undefined => {
+  if (!options?.keepListDetails || !Array.isArray(item.origin_country)) {
+    return undefined;
+  }
+  const countryCodes = item.origin_country.filter(
+    (countryCode) => typeof countryCode === "string" && countryCode.length > 0,
+  );
+  return countryCodes.length > 0 ? countryCodes : undefined;
+};
+
 export const slimMediaItemsForRsc = <T extends SlimmableMediaItem>(
   items: T[],
+  options?: SlimMediaItemsOptions,
 ): T[] =>
   items.map((item) => {
     const mediaType = getSlimMediaType(item);
     const title = item.title ?? item.name ?? "";
     const href = readSlimHref(item);
     const previewFields = readSlimPreviewFields(item);
+    const overview = readListOverview(item, options);
+    const genreIds = readListGenreIds(item, options);
+    const originCountry = readListOriginCountry(item, options);
     const card =
       mediaType === "tv"
         ? ({
@@ -428,7 +481,7 @@ export const slimMediaItemsForRsc = <T extends SlimmableMediaItem>(
             media_type: "tv",
             name: item.name ?? title,
             title,
-            overview: item.overview ?? "",
+            overview,
             poster_path: item.poster_path ?? "",
             backdrop_path: item.backdrop_path ?? undefined,
             localized_backdrop: item.localized_backdrop,
@@ -436,6 +489,8 @@ export const slimMediaItemsForRsc = <T extends SlimmableMediaItem>(
             vote_average: item.vote_average ?? 0,
             vote_count: item.vote_count,
             logo: item.logo,
+            ...(genreIds ? { genre_ids: genreIds } : {}),
+            ...(originCountry ? { origin_country: originCountry } : {}),
             ...previewFields,
             ...(href ? { href } : {}),
           } satisfies CatalogTvCard)
@@ -443,7 +498,7 @@ export const slimMediaItemsForRsc = <T extends SlimmableMediaItem>(
             id: item.id,
             media_type: "movie",
             title,
-            overview: item.overview ?? "",
+            overview,
             poster_path: item.poster_path ?? "",
             backdrop_path: item.backdrop_path ?? undefined,
             localized_backdrop: item.localized_backdrop,
@@ -451,6 +506,7 @@ export const slimMediaItemsForRsc = <T extends SlimmableMediaItem>(
             vote_average: item.vote_average ?? 0,
             vote_count: item.vote_count,
             logo: item.logo,
+            ...(genreIds ? { genre_ids: genreIds } : {}),
             ...previewFields,
             ...(href ? { href } : {}),
           } satisfies CatalogMovieCard);

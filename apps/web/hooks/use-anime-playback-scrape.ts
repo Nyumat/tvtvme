@@ -12,6 +12,7 @@ import {
 } from "@/lib/flags/site-flags";
 import {
   buildAnimePlaybackProviderOrder,
+  filterAnimePlaybackProvidersForInput,
   type AnimePlaybackChainContext,
 } from "@/lib/providers/anime-playback-chain";
 import type { AnimeScrapeInput } from "@/lib/scrape/anime/types";
@@ -81,7 +82,10 @@ export function useAnimePlaybackScrape(options?: {
         input.chain,
         animePlaybackProviderOrders,
       );
-      return order.filter((providerId) =>
+      return filterAnimePlaybackProvidersForInput(
+        order,
+        Boolean(input.tmdb),
+      ).filter((providerId) =>
         isTmdbScrapeProvider(providerId)
           ? isTmdbScrapeProviderEnabled(flags, providerId)
           : isAnimeScrapeProviderEnabled(flags, providerId),
@@ -132,6 +136,20 @@ export function useAnimePlaybackScrape(options?: {
     [],
   );
 
+  // Titles without an English dub (or whose dub no source carries) should
+  // still play — fall back to the subbed release when dub yields no source.
+  const lookupFallbackFor = useCallback(
+    (input: AnimePlaybackScrapeInput): AnimePlaybackScrapeInput | null =>
+      input.anime.translationType === "dub"
+        ? {
+            ...input,
+            anime: { ...input.anime, translationType: "sub" as const },
+            chain: { ...input.chain, translationType: "sub" as const },
+          }
+        : null,
+    [],
+  );
+
   return usePlaybackResolve<
     AnimePlaybackScrapeInput,
     AnimePlaybackScrapeSuccessPayload
@@ -145,6 +163,7 @@ export function useAnimePlaybackScrape(options?: {
     buildScrapeBody,
     onAllProvidersFailed,
     mapResult,
+    lookupFallbackFor,
   });
 }
 
@@ -166,8 +185,16 @@ const animePlaybackLookupKeyFor = (input: AnimePlaybackScrapeInput): string =>
     input.tmdb ? scrapeMediaKeyFor(input.tmdb) : "",
   ].join("|");
 
-const animePlaybackSubtitleRequestFor = (input: AnimePlaybackScrapeInput) =>
-  input.tmdb ? scrapeSubtitleRequestFor(input.tmdb) : null;
+const animePlaybackSubtitleRequestFor = (input: AnimePlaybackScrapeInput) => {
+  const tmdb = input.tmdb ?? input.anime.tmdb;
+  return tmdb
+    ? scrapeSubtitleRequestFor(tmdb)
+    : {
+        mediaKind: "anime" as const,
+        anilistId: input.anime.anilistId,
+        episodeNumber: input.anime.episodeNumber,
+      };
+};
 
 export type UseAnimePlaybackScrapeReturn = ReturnType<
   typeof useAnimePlaybackScrape

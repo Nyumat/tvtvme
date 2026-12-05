@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   attachSubtitlesToQualities,
   dedupeSubtitles,
+  isSoftSubtitleTrack,
   resolveActiveSubtitles,
 } from "@/lib/scrape/linked-config";
 import {
@@ -10,12 +11,6 @@ import {
   isAbrOnlyQualityFailover,
   pickDefaultScrapeQualityIndex,
 } from "@/lib/scrape/player-sources";
-import {
-  aggregateWingsdatabaseQualities,
-  collectVidKingPlayableCandidates,
-  mapVidKingSubtitles,
-  selectVidKingSources,
-} from "@/lib/scrape/providers/vidking";
 
 describe("linked scrape config", () => {
   it("prefers audio-version softsubs over quality and top-level", () => {
@@ -157,7 +152,7 @@ describe("linked scrape config", () => {
       isAbrOnlyQualityFailover([
         { label: "Auto" },
         { label: "ophim" },
-        { label: "videasy" },
+        { label: "mirror-b" },
       ]),
     ).toBe(false);
 
@@ -215,136 +210,49 @@ describe("linked scrape config", () => {
       { lang: "es", url: "https://cdn/es.vtt" },
     ]);
   });
-});
 
-describe("vidking linked sources", () => {
-  it("keeps adaptive master as Auto and exposes variant ladder", () => {
-    const selected = selectVidKingSources([
-      {
-        quality: "Auto",
-        url: "https://cdn.example/r2/cdn2/tok/playlist.m3u8",
-      },
-      {
-        quality: "1080p",
-        url: "https://cdn.example/r2/cdn2/tok/1080p/index.m3u8",
-      },
-      {
-        quality: "720p",
-        url: "https://cdn.example/r2/cdn2/tok/720p/index.m3u8",
-      },
-    ]);
-
-    expect(selected?.streamUrl).toContain("/playlist.m3u8");
-    expect(selected?.qualities.map((q) => q.label)).toEqual(["1080p", "720p"]);
-  });
-
-  it("treats Oxygen-style master.m3u8 as the adaptive master", () => {
-    const selected = selectVidKingSources([
-      {
-        quality: "auto",
-        url: "https://moon.ironwallnet.net/nodash/x/y.mp4/master.m3u8?key=abc",
-      },
-      {
-        quality: "auto",
-        type: "dash",
-        url: "https://moon.ironwallnet.net/dash/x/y.mpd?key=abc",
-      },
-    ]);
-
-    expect(selected?.streamUrl).toContain("/master.m3u8");
-    expect(selected?.qualities).toEqual([]);
-  });
-
-  it("collapses duplicated VidKing subtitle langs", () => {
+  it("ignores sprite and chapter tracks", () => {
     expect(
-      mapVidKingSubtitles([
-        { label: "English", url: "https://cdn/en.vtt" },
-        { label: "English", url: "https://cdn/en-dup.vtt" },
-        { label: "Spanish", url: "https://cdn/es.vtt" },
-        { label: "Spanish", url: "https://cdn/es-dup.vtt" },
+      isSoftSubtitleTrack({
+        kind: "captions",
+        file: "https://cdn.example/subtitles/eng.vtt",
+      }),
+    ).toBe(true);
+    expect(
+      isSoftSubtitleTrack({
+        kind: "thumbnails",
+        file: "https://cdn.example/preview/thumbnails.vtt",
+      }),
+    ).toBe(false);
+    expect(
+      isSoftSubtitleTrack({
+        url: "https://cdn.example/sprites/storyboard.vtt",
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps sealed play-proxy captions and drops relative files", () => {
+    expect(
+      dedupeSubtitles([
+        {
+          lang: "English",
+          url: "/api/scrape/play/sealed-english/captions.vtt",
+        },
+        {
+          lang: "English",
+          url: "https://localhost/api/scrape/play/absolute-english/captions.vtt",
+        },
+        { lang: "en", url: "/relative/en.vtt" },
       ]),
     ).toEqual([
-      { lang: "English", url: "https://cdn/en.vtt" },
-      { lang: "Spanish", url: "https://cdn/es.vtt" },
-    ]);
-  });
-
-  it("aggregates every mirror source into a quality ladder", () => {
-    const qualities = aggregateWingsdatabaseQualities([
       {
-        payload: {
-          sources: [
-            {
-              quality: "1080p",
-              url: "https://moon.ironbubble.site/r2/cdn2/tok/1080p/index.m3u8",
-            },
-            {
-              quality: "720p",
-              url: "https://moon.ironbubble.site/r2/cdn2/tok/720p/index.m3u8",
-            },
-          ],
-        },
+        lang: "English",
+        url: "/api/scrape/play/sealed-english/captions.vtt",
       },
       {
-        payload: {
-          sources: [
-            {
-              quality: "720p",
-              url: "https://ca-central-1.realworkers.workers.dev/mp4/abc.mp4",
-            },
-            {
-              quality: "480p",
-              url: "https://ca-central-1.realworkers.workers.dev/mp4/def.mp4",
-            },
-          ],
-        },
+        lang: "English",
+        url: "https://localhost/api/scrape/play/absolute-english/captions.vtt",
       },
     ]);
-
-    expect(qualities.map((quality) => quality.label)).toEqual([
-      "1080p",
-      "720p",
-      "720p",
-      "480p",
-    ]);
-  });
-
-  it("collects playable candidates from every mirror payload", () => {
-    const candidates = collectVidKingPlayableCandidates([
-      {
-        mirror: "cdn/sources-with-title",
-        payload: {
-          sources: [
-            {
-              quality: "1080p",
-              url: "https://moon.ironbubble.site/r2/cdn2/tok/1080p/index.m3u8",
-            },
-            {
-              quality: "720p",
-              url: "https://moon.ironbubble.site/r2/cdn2/tok/720p/index.m3u8",
-            },
-          ],
-        },
-      },
-      {
-        mirror: "downloader2/sources-with-title",
-        payload: {
-          sources: [
-            {
-              quality: "1080p",
-              url: "https://ca-central-1.realworkers.workers.dev/mp4/abc.mp4",
-            },
-          ],
-        },
-      },
-    ]);
-
-    expect(candidates.map((candidate) => candidate.streamUrl)).toEqual([
-      "https://moon.ironbubble.site/r2/cdn2/tok/1080p/index.m3u8",
-      "https://moon.ironbubble.site/r2/cdn2/tok/720p/index.m3u8",
-      "https://ca-central-1.realworkers.workers.dev/mp4/abc.mp4",
-    ]);
-    expect(candidates[0]?.mirror).toBe("cdn/sources-with-title");
-    expect(candidates.at(-1)?.kind).toBe("mp4");
   });
 });

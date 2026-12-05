@@ -48,4 +48,24 @@ describe("direct-stream-rank", () => {
       "Piranha.3D.2010.1080p.BluRay.x264",
     ]);
   });
+
+  it("drops scene samples even when they are the only browser-direct file", () => {
+    const ranked = rankDirectStreams([
+      {
+        name: "Fantasia.2000.2000.1080p.BluRay.DDP.7.1.x264-TRB",
+        fileName:
+          "Fantasia.2000.2000.1080p.BluRay.DDP.7.1.x264-TRB/Sample/sample.mp4",
+        playback: "direct",
+        browserPlayable: true,
+      },
+      {
+        name: "Fantasia.2000.2000.1080p.BluRay.x264.mkv",
+        playback: "extended",
+      },
+    ]);
+
+    expect(ranked.map((stream) => stream.name)).toEqual([
+      "Fantasia.2000.2000.1080p.BluRay.x264.mkv",
+    ]);
+  });
 });

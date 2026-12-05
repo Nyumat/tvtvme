@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
+  CONTINUE_WATCHING_DISMISSALS_STORAGE_KEY,
   continueWatchingTitleKey,
   dismissContinueWatchingTitle,
   filterDismissedContinueWatching,
+  isContinueWatchingDismissalActive,
   isContinueWatchingTitleDismissed,
+  progressShouldClearContinueWatchingDismissal,
   readContinueWatchingDismissals,
+  resetContinueWatchingDismissals,
 } from "@/lib/playback/continue-watching-dismiss";
 
 describe("continueWatchingTitleKey", () => {
@@ -17,6 +21,8 @@ describe("continueWatchingTitleKey", () => {
 
 describe("continue-watching dismissals", () => {
   beforeEach(() => {
+    resetContinueWatchingDismissals();
+    localStorage.clear();
     globalThis.fetch = async () => ({ ok: true }) as Response;
   });
 
@@ -98,5 +104,68 @@ describe("continue-watching dismissals", () => {
     expect(
       visible.map((item) => `${item.mediaType}:${item.contentId}`),
     ).toEqual(["movie:551", "tv:550"]);
+  });
+
+  it("keeps a dismissal in localStorage across a reload", async () => {
+    const dismissedAt = 1_700_000_000_000;
+    await dismissContinueWatchingTitle("movie", 550, dismissedAt);
+
+    expect(
+      JSON.parse(
+        localStorage.getItem(CONTINUE_WATCHING_DISMISSALS_STORAGE_KEY) ?? "{}",
+      ),
+    ).toEqual({ "movie:550": { dismissedAt } });
+
+    resetContinueWatchingDismissals();
+    localStorage.setItem(
+      CONTINUE_WATCHING_DISMISSALS_STORAGE_KEY,
+      JSON.stringify({ "movie:550": { dismissedAt } }),
+    );
+
+    expect(readContinueWatchingDismissals()).toEqual({
+      "movie:550": { dismissedAt },
+    });
+    expect(isContinueWatchingDismissalActive("movie", 550)).toBe(true);
+  });
+});
+
+describe("progressShouldClearContinueWatchingDismissal", () => {
+  const dismissedAt = new Date("2026-11-26T12:33:00.000Z");
+
+  it("keeps the hide when the same episode reports more progress", () => {
+    expect(
+      progressShouldClearContinueWatchingDismissal({
+        dismissedAt,
+        mediaType: "tv",
+        seasonNumber: 2,
+        episodeNumber: 4,
+        lastWatchedSeason: 2,
+        lastWatchedEpisode: 4,
+      }),
+    ).toBe(false);
+  });
+
+  it("clears the hide when playback moves to another episode", () => {
+    expect(
+      progressShouldClearContinueWatchingDismissal({
+        dismissedAt,
+        mediaType: "tv",
+        seasonNumber: 2,
+        episodeNumber: 5,
+        lastWatchedSeason: 2,
+        lastWatchedEpisode: 4,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps a movie hide", () => {
+    expect(
+      progressShouldClearContinueWatchingDismissal({
+        dismissedAt,
+        mediaType: "movie",
+        lastWatchedSeason: null,
+        lastWatchedEpisode: null,
+      }),
+    ).toBe(false);
   });
 });

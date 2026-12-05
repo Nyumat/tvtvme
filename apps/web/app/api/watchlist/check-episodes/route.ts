@@ -2,6 +2,7 @@ import { auth } from "@/auth";
 import { db, watchlist } from "@/db";
 import { eq, and } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
+import { contentRefFromWatchlistItem } from "@/lib/content/content-catalog";
 import {
   makeEpisodeCheckCacheKey,
   resolveEpisodeCheckForShow,
@@ -24,7 +25,7 @@ async function resolveEpisodeInfo(
   );
 
   return resolveEpisodeCheckForShow(
-    item.contentId,
+    contentRefFromWatchlistItem(item),
     item.lastWatchedSeason,
     item.lastWatchedEpisode,
     cacheKey,

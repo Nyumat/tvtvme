@@ -72,7 +72,7 @@ export default function BrowseGenreClient({
 
   return (
     <div>
-      <MediaContentGrid items={items} type={mediaType} />
+      <MediaContentGrid items={items} type={mediaType} presentation="catalog" />
       {currentPage < totalPages && (
         <div ref={sentinelRef} className="h-1 w-full" />
       )}

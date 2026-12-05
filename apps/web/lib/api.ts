@@ -22,7 +22,8 @@ const EMPTY_SEARCH_PREVIEW: SearchPreviewData = {
 async function readJsonOrNull<T>(response: Response): Promise<T | null> {
   try {
     return (await response.json()) as T;
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
     return null;
   }
 }
@@ -61,6 +62,7 @@ export interface SearchResult {
 export async function fetchSearchResults(
   query: string,
   page: number = 1,
+  signal?: AbortSignal,
 ): Promise<SearchResult> {
   if (!query.trim()) {
     return {
@@ -76,7 +78,7 @@ export async function fetchSearchResults(
   url.searchParams.append("query", query.trim());
   url.searchParams.append("page", page.toString());
 
-  const response = await fetch(url.toString());
+  const response = await fetch(url.toString(), { signal });
 
   if (!response.ok) {
     const errorData = await readJsonOrNull<{ error?: string }>(response);
