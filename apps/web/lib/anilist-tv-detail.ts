@@ -409,6 +409,11 @@ export const collectEpisodeNumbers = (media: AniListTvMedia): number[] => {
   return [...numbers].sort((a, b) => a - b);
 };
 
+/** Franchise sequel entries with no aired episodes yet (e.g. announced seasons). */
+export const isBrowsableFranchiseSeason = (
+  media: AniListTvMedia | null | undefined,
+): boolean => media != null && collectEpisodeNumbers(media).length > 0;
+
 const buildEpisodes = (media: AniListTvMedia): Episode[] => {
   const episodeNumbers = collectEpisodeNumbers(media);
   if (episodeNumbers.length === 0) return [];
@@ -476,7 +481,16 @@ const buildFranchiseSeasonSummaries = (
     resolved.seasonsByAnilistId,
     specialGroups,
   );
-  return visible.map(({ anilistId, seasonNumber, specialGroup }) => {
+  const browsable = visible.filter(({ anilistId, specialGroup }) => {
+    if (specialGroup) return true;
+    const media = resolved.seasonsByAnilistId.get(anilistId);
+    return !media || isBrowsableFranchiseSeason(media);
+  });
+  // Never hide every season: keep the full list when nothing has aired yet.
+  const shown = browsable.some(({ specialGroup }) => !specialGroup)
+    ? browsable
+    : visible;
+  return shown.map(({ anilistId, seasonNumber, specialGroup }) => {
     const media = resolved.seasonsByAnilistId.get(anilistId);
     const season = buildSeason(
       (media ?? resolved.entry) as AniListTvMedia,

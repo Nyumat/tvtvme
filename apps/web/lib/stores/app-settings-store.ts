@@ -6,6 +6,10 @@ import {
   type PlaybackQualityPreference,
   type PlaybackPreferences,
 } from "@/lib/playback/playback-preferences";
+import {
+  persistDisableHeroTrailersClient,
+  persistDisableHoverSoundClient,
+} from "@/lib/user/browse-preferences-store";
 import { DEFAULT_EXPERIENCE_DEFAULTS } from "@/lib/flags/experience-defaults";
 import type { CatalogCardStyle } from "@/lib/user/user-settings-types";
 
@@ -49,12 +53,14 @@ export const useAppSettingsStore = create<AppSettingsState>()((set) => ({
   catalogCardStyle: DEFAULT_EXPERIENCE_DEFAULTS.catalogCardStyle,
   setNoAdsMode: (enabled) => set({ noAdsMode: enabled }),
   setDisableHeroTrailers: (enabled) => {
+    persistDisableHeroTrailersClient(enabled);
     set({ disableHeroTrailers: enabled });
   },
   setAmbientGlow: (enabled) => {
     set({ ambientGlow: enabled });
   },
   setDisableHoverSound: (enabled) => {
+    persistDisableHoverSoundClient(enabled);
     set({ disableHoverSound: enabled });
   },
   setCatalogCardStyle: (catalogCardStyle) => {
