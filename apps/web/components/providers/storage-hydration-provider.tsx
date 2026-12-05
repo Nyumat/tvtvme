@@ -8,11 +8,34 @@ import { clearSignedInLedger } from "@/lib/playback/progress-ledger-facade";
 import { hydrateSignedInPlaybackLedger } from "@/lib/playback/hydrate-playback-ledger";
 import { PLAYBACK_PROGRESS_SYNCED_EVENT } from "@/lib/playback/progress-change-events";
 import { queryKeys } from "@/lib/query-keys";
+import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
+import {
+  readDisableHeroTrailersClient,
+  readDisableHoverSoundClient,
+} from "@/lib/user/browse-preferences-store";
 import { prewarmPersonalizedHome } from "@/lib/personalization/personalized-home-client";
 
 export function StorageHydrationProvider() {
   const queryClient = useQueryClient();
   const { data: session, status } = useSession();
+
+  useEffect(() => {
+    // Apply device-saved browse prefs after hydration so SSR markup matches.
+    const state = useAppSettingsStore.getState();
+    const next: { disableHeroTrailers?: boolean; disableHoverSound?: boolean } =
+      {};
+    const heroTrailers = readDisableHeroTrailersClient();
+    const hoverSound = readDisableHoverSoundClient();
+    if (heroTrailers !== null && heroTrailers !== state.disableHeroTrailers) {
+      next.disableHeroTrailers = heroTrailers;
+    }
+    if (hoverSound !== null && hoverSound !== state.disableHoverSound) {
+      next.disableHoverSound = hoverSound;
+    }
+    if (Object.keys(next).length > 0) {
+      useAppSettingsStore.setState(next);
+    }
+  }, []);
 
   useEffect(() => {
     const onSynced = (event: Event) => {

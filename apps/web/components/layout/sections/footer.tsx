@@ -1,5 +1,6 @@
 "use client";
 
+import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
 import { getFooterLinks } from "@/lib/navigation";
 import { Cannabis, Heart } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
@@ -17,7 +18,8 @@ const SITE_FOOTER_VIEW_TRANSITION = {
 } as const;
 
 export const FooterSection = () => {
-  const footerLinks = getFooterLinks();
+  const { liveTvEnabled } = useFeatureFlags();
+  const footerLinks = getFooterLinks(liveTvEnabled);
   return (
     <footer
       id="footer"
