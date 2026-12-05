@@ -85,7 +85,7 @@ sync_prod_env() {
   local tmp_prod tmp_gluetun
   tmp_prod="$(mktemp)"
   tmp_gluetun="$(mktemp)"
-  scp -q "${SSH_HOST}:~/apps/nyumatflix/.env" "$tmp_prod"
+  scp -q "${SSH_HOST}:~/apps/tvtvme/.env" "$tmp_prod"
   scp -q "${SSH_HOST}:~/apps/gluetun/.env" "$tmp_gluetun"
 
   ensure_vpn_secrets
@@ -248,7 +248,7 @@ ensure_flipt_env() {
   local token
   token="$(read_env_value "$LOCAL_ENV_FILE" FLIPT_API_TOKEN || true)"
   if [[ -z "$token" ]]; then
-    token="local-dev-flipt-token-nyumatflix"
+    token="local-dev-flipt-token-tvtvme"
     upsert_env_var "$LOCAL_ENV_FILE" FLIPT_API_TOKEN "$token"
   fi
   upsert_env_var "$LOCAL_ENV_FILE" FLIPT_URL "http://127.0.0.1:8090"

@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Purge BunnyCDN edge cache for catalog HTML after deploy.
-# Requires BUNNY_API_KEY and BUNNY_PULL_ZONE_ID (nyumatflix.com HTML zone).
+# Requires BUNNY_API_KEY and BUNNY_PULL_ZONE_ID (HTML zone: tvtvme-html, 7060860).
+# BUNNY_PURGE_SITE_ORIGIN sets the public origin used for per-URL purges
+# (default https://tvtvme.com; must be a hostname attached to the pull zone).
 set -euo pipefail
 
 API_KEY="${BUNNY_API_KEY:-}"
 ZONE_ID="${BUNNY_PULL_ZONE_ID:-}"
 PURGE_MODE="${BUNNY_PURGE_MODE:-full}"
 PURGE_PATHS="${BUNNY_PURGE_PATHS:-/,/movies,/tvshows,/trending,/anime,/collections}"
-ROOT="${NYUMATFLIX_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+SITE_ORIGIN="${BUNNY_PURGE_SITE_ORIGIN:-https://tvtvme.com}"
+ROOT="${TVTVME_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 WARM_PATHS_FILE="${BUNNY_WARM_PATHS_FILE:-$ROOT/apps/web/data/hubs/warm-paths.json}"
 
 if [[ -z "$API_KEY" || -z "$ZONE_ID" ]]; then
@@ -20,7 +23,7 @@ purge_url() {
   local encoded
   encoded="$(python3 -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$path")"
   if curl -fsS -X POST \
-    "https://api.bunny.net/pullzone/${ZONE_ID}/purgeCache?url=https://nyumatflix.com${encoded}" \
+    "https://api.bunny.net/pullzone/${ZONE_ID}/purgeCache?url=${SITE_ORIGIN}${encoded}" \
     -H "AccessKey: ${API_KEY}" \
     -H "Content-Type: application/json" >/dev/null; then
     echo "bunny purged ${path}"

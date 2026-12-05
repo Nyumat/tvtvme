@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Install NyumatFlix systemd watchdog timers on the production host.
+# Install tvtvme systemd watchdog timers on the production host.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -n "${NYUMATFLIX_ROOT:-}" ]]; then
-  ROOT="$NYUMATFLIX_ROOT"
+if [[ -n "${TVTVME_ROOT:-}" ]]; then
+  ROOT="$TVTVME_ROOT"
 else
   ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 fi
@@ -18,16 +18,16 @@ require_root() {
 }
 
 write_infra_watchdog_env() {
-  local app_user="$1" app_home env_file="/etc/nyumatflix/infra-watchdog.env"
+  local app_user="$1" app_home env_file="/etc/tvtvme/infra-watchdog.env"
   app_home="$(getent passwd "$app_user" | cut -d: -f6)"
   [[ -n "$app_home" ]] || {
     echo "install-prod-watchdogs: could not resolve home for user $app_user" >&2
     exit 1
   }
-  mkdir -p /etc/nyumatflix
+  mkdir -p /etc/tvtvme
   cat >"$env_file" <<EOF
-NYUMATFLIX_ROOT=${app_home}/apps/nyumatflix
-APP_ENV_FILE=${app_home}/apps/nyumatflix/.env
+TVTVME_ROOT=${app_home}/apps/tvtvme
+APP_ENV_FILE=${app_home}/apps/tvtvme/.env
 GLUETUN_ENV_FILE=${app_home}/apps/gluetun/.env
 EOF
   chmod 0644 "$env_file"
@@ -55,25 +55,25 @@ install_infra_watchdog_user() {
     exit 1
   }
   write_infra_watchdog_env "$app_user"
-  mkdir -p "/etc/systemd/system/nyumatflix-infra-watchdog.service.d"
-  cat >"/etc/systemd/system/nyumatflix-infra-watchdog.service.d/override.conf" <<EOF
+  mkdir -p "/etc/systemd/system/tvtvme-infra-watchdog.service.d"
+  cat >"/etc/systemd/system/tvtvme-infra-watchdog.service.d/override.conf" <<EOF
 [Service]
 User=${app_user}
 Group=${app_user}
 # ProtectHome=read-only is inherited from the unit; re-open the paths the
 # reconcile scripts must write (infra lock + managed env files).
-ReadWritePaths=-${app_home}/apps/nyumatflix -${app_home}/apps/gluetun -/run/sudo
+ReadWritePaths=-${app_home}/apps/tvtvme -${app_home}/apps/gluetun -/run/sudo
 EOF
   systemctl daemon-reload
 }
 
 main() {
   require_root
-  install_watchdog nyumatflix-watchdog nyumatflix-watchdog.service nyumatflix-watchdog.timer
-  install_watchdog nyumatflix-infra-watchdog nyumatflix-infra-watchdog.service nyumatflix-infra-watchdog.timer
+  install_watchdog tvtvme-watchdog tvtvme-watchdog.service tvtvme-watchdog.timer
+  install_watchdog tvtvme-infra-watchdog tvtvme-infra-watchdog.service tvtvme-infra-watchdog.timer
   install_infra_watchdog_user
   echo "watchdog timers installed"
-  systemctl list-timers --all | grep nyumatflix || true
+  systemctl list-timers --all | grep tvtvme || true
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

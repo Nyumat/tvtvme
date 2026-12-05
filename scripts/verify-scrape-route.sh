@@ -2,15 +2,15 @@
 # Verify /api/scrape boots and returns provider metadata (catches Playwright import regressions).
 #
 # Usage:
-#   ./scripts/verify-scrape-route.sh --container nyumatflix-preview-local
+#   ./scripts/verify-scrape-route.sh --container tvtvme-preview-local
 #   ./scripts/verify-scrape-route.sh --url http://127.0.0.1:9080
-#   ./scripts/verify-scrape-route.sh --container nyumatflix --port 8080
+#   ./scripts/verify-scrape-route.sh --container tvtvme --port 8080
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -n "${NYUMATFLIX_ROOT:-}" ]]; then
-  ROOT="$NYUMATFLIX_ROOT"
+if [[ -n "${TVTVME_ROOT:-}" ]]; then
+  ROOT="$TVTVME_ROOT"
 elif [[ "$(basename "$SCRIPT_DIR")" == "scripts" ]]; then
   ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 else

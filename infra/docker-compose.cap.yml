@@ -1,7 +1,7 @@
 services:
   cap:
     image: tiago2/cap:3.1.8
-    container_name: nyumatflix-cap
+    container_name: tvtvme-cap
     restart: unless-stopped
     depends_on:
       cap-valkey:
@@ -10,7 +10,7 @@ services:
       ADMIN_KEY: ${CAP_ADMIN_KEY:?Set CAP_ADMIN_KEY in your environment}
       REDIS_URL: redis://cap-valkey:6379
       CORS_ORIGIN: ${CAP_CORS_ORIGIN:?Set CAP_CORS_ORIGIN in your environment}
-      REDIS_PREFIX: "nyumatflix-cap:"
+      REDIS_PREFIX: "tvtvme-cap:"
     ports:
       - "127.0.0.1:${CAP_PORT:-3030}:3000"
     networks:
@@ -23,7 +23,7 @@ services:
 
   cap-valkey:
     image: valkey/valkey:9-alpine
-    container_name: nyumatflix-cap-valkey
+    container_name: tvtvme-cap-valkey
     restart: unless-stopped
     command: >-
       valkey-server --save 60 1 --loglevel warning
@@ -40,8 +40,8 @@ services:
 
 networks:
   cap:
-    name: nyumatflix-cap
+    name: tvtvme-cap
 
 volumes:
   cap-valkey-data:
-    name: nyumatflix-cap-valkey-data
+    name: tvtvme-cap-valkey-data

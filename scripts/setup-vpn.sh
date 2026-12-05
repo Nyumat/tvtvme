@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Workstation entrypoint for NyumatFlix production infrastructure.
+# Workstation entrypoint for tvtvme production infrastructure.
 # Usage: setup-vpn.sh bootstrap | ensure | update | rotate | status | test
 
 set -euo pipefail
@@ -9,29 +9,29 @@ SSH_HOST="${SSH_HOST:-leetbot}"
 LOCAL_VPN_ENV="${LOCAL_VPN_ENV:-$ROOT/.env.vpn}"
 
 sync_reconciler() {
-  ssh "$SSH_HOST" 'mkdir -p "$HOME/apps/nyumatflix/infra" "$HOME/apps/nyumatflix/scripts/gluetun" "$HOME/apps/gluetun"'
+  ssh "$SSH_HOST" 'mkdir -p "$HOME/apps/tvtvme/infra" "$HOME/apps/tvtvme/scripts/gluetun" "$HOME/apps/gluetun"'
   if [[ -f "$ROOT/.env.prod" ]]; then
-    rsync -avz "$ROOT/.env.prod" "$SSH_HOST:~/apps/nyumatflix/.env.prod"
+    rsync -avz "$ROOT/.env.prod" "$SSH_HOST:~/apps/tvtvme/.env.prod"
   fi
   rsync -avz \
     "$ROOT/infra/docker-compose.scrape.yml" \
     "$ROOT/infra/docker-compose.ffs.yml" \
     "$ROOT/infra/docker-compose.imgproxy.yml" \
-    "$SSH_HOST:~/apps/nyumatflix/infra/"
+    "$SSH_HOST:~/apps/tvtvme/infra/"
   rsync -avz \
     "$ROOT/scripts/gluetun/defaults.env" \
-    "$SSH_HOST:~/apps/nyumatflix/scripts/gluetun/"
+    "$SSH_HOST:~/apps/tvtvme/scripts/gluetun/"
   rsync -avz \
     "$ROOT/scripts/prod-env-managed-keys.txt" \
     "$ROOT/scripts/reconcile-prod-infra.sh" \
     "$ROOT/scripts/infra-health.sh" \
     "$ROOT/scripts/deploy.sh" \
     "$ROOT/scripts/deploy-lib.sh" \
-    "$SSH_HOST:~/apps/nyumatflix/scripts/"
+    "$SSH_HOST:~/apps/tvtvme/scripts/"
   if [[ -d "$ROOT/flipt" ]]; then
-    rsync -avz "$ROOT/flipt/" "$SSH_HOST:~/apps/nyumatflix/flipt/"
+    rsync -avz "$ROOT/flipt/" "$SSH_HOST:~/apps/tvtvme/flipt/"
   fi
-  ssh "$SSH_HOST" 'chmod +x "$HOME/apps/nyumatflix/scripts/deploy.sh" "$HOME/apps/nyumatflix/scripts/deploy-lib.sh" "$HOME/apps/nyumatflix/scripts/reconcile-prod-infra.sh"'
+  ssh "$SSH_HOST" 'chmod +x "$HOME/apps/tvtvme/scripts/deploy.sh" "$HOME/apps/tvtvme/scripts/deploy-lib.sh" "$HOME/apps/tvtvme/scripts/reconcile-prod-infra.sh"'
 }
 
 upload_vpn_seed() {
@@ -44,7 +44,7 @@ upload_vpn_seed() {
 
 run_reconciler() {
   local action="$1"
-  ssh "$SSH_HOST" "NYUMATFLIX_ROOT=\"\$HOME/apps/nyumatflix\" \"\$HOME/apps/nyumatflix/scripts/reconcile-prod-infra.sh\" '$action'"
+  ssh "$SSH_HOST" "TVTVME_ROOT=\"\$HOME/apps/tvtvme\" \"\$HOME/apps/tvtvme/scripts/reconcile-prod-infra.sh\" '$action'"
 }
 
 bootstrap() {

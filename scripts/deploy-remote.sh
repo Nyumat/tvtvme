@@ -7,7 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SSH_HOST="${SSH_HOST:-leetbot}"
-REMOTE_APP_DIR="${REMOTE_APP_DIR:-apps/nyumatflix}"
+REMOTE_APP_DIR="${REMOTE_APP_DIR:-apps/tvtvme}"
 
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/deploy-lib.sh"
@@ -17,7 +17,7 @@ export DEPLOY_SHA DEPLOY_SHORT_SHA DEPLOY_MESSAGE DEPLOY_AUTHOR
 export DEPLOY_SOURCE="${DEPLOY_SOURCE:-local}"
 export DOCKER_IMAGE="${DOCKER_IMAGE:-$DOCKER_REPO:$DEPLOY_SHA}"
 
-echo "==> NyumatFlix remote deploy (${SSH_HOST}) ${DEPLOY_SHORT_SHA}"
+echo "==> tvtvme remote deploy (${SSH_HOST}) ${DEPLOY_SHORT_SHA}"
 
 "$ROOT/scripts/deploy.sh" bp
 ENV_FILE="$ROOT/.env.prod" "$ROOT/scripts/db-migrate-if-needed.sh"
@@ -26,7 +26,7 @@ ENV_FILE="$ROOT/.env.prod" "$ROOT/scripts/db-migrate-if-needed.sh"
 ssh "$SSH_HOST" "$(cat <<EOF
 set -euo pipefail
 cd "\$HOME/${REMOTE_APP_DIR}"
-export NYUMATFLIX_ROOT="\$HOME/${REMOTE_APP_DIR}"
+export TVTVME_ROOT="\$HOME/${REMOTE_APP_DIR}"
 export DOCKER_IMAGE='${DOCKER_IMAGE}'
 export DEPLOY_SHA='${DEPLOY_SHA}'
 export DEPLOY_SHORT_SHA='${DEPLOY_SHORT_SHA}'

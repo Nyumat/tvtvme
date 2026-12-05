@@ -1,0 +1,35 @@
+# Self-hosted Turborepo remote cache (loopback only — reach via SSH tunnel from dev/CI).
+# On the VPS: TVTVME_ROOT=~/apps/tvtvme ./scripts/turbo-remote-cache.sh remote-up
+
+services:
+  turbo-remote-cache:
+    image: ducktors/turborepo-remote-cache@sha256:781b0549dca80cf5aca27bf416fc766d44cad57333a7368098a755c5f12b8822
+    container_name: tvtvme-turbo-cache
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${TURBO_REMOTE_CACHE_PORT:-2999}:3000"
+    environment:
+      HOST: 0.0.0.0
+      STORAGE_PROVIDER: local
+      STORAGE_PATH: /cache
+      STORAGE_PATH_USE_TMP_FOLDER: "false"
+      TURBO_TOKEN: ${TURBO_REMOTE_CACHE_TOKEN:?set TURBO_REMOTE_CACHE_TOKEN in infra/turbo-cache.env}
+      LOG_LEVEL: warn
+      ENABLE_STATUS_LOG: "false"
+    volumes:
+      - turbo-remote-cache-data:/cache
+    # The image runs as uid 1001. A new named volume is root-owned, so artifact
+    # writes fail with 412 EACCES until /cache belongs to app. remote-up chowns it.
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -qO- --timeout=3 http://127.0.0.1:3000/v8/artifacts/status | grep -qi enabled",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  turbo-remote-cache-data:

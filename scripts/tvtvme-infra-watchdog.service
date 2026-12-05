@@ -1,13 +1,13 @@
 [Unit]
-Description=Reconcile NyumatFlix scrape/CDN dependencies when unhealthy
+Description=Reconcile tvtvme scrape/CDN dependencies when unhealthy
 After=docker.service
 Requires=docker.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=-/etc/nyumatflix/infra-watchdog.env
-ExecStart=/usr/local/sbin/nyumatflix-infra-watchdog
-RuntimeDirectory=nyumatflix-infra-watchdog
+EnvironmentFile=-/etc/tvtvme/infra-watchdog.env
+ExecStart=/usr/local/sbin/tvtvme-infra-watchdog
+RuntimeDirectory=tvtvme-infra-watchdog
 RuntimeDirectoryMode=0750
 PrivateTmp=yes
 ProtectSystem=strict

@@ -1,8 +1,8 @@
 [Unit]
-Description=Check NyumatFlix scrape/CDN dependencies every five minutes
+Description=Check tvtvme scrape/CDN dependencies every five minutes
 
 [Timer]
-Unit=nyumatflix-infra-watchdog.service
+Unit=tvtvme-infra-watchdog.service
 OnBootSec=3min
 OnUnitActiveSec=5min
 AccuracySec=30s

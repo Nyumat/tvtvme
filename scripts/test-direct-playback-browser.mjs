@@ -3,9 +3,9 @@
  * End-to-end Direct playback verification in a real browser.
  *
  * Usage:
- *   node scripts/test-direct-playback-browser.mjs nyumatflix
+ *   node scripts/test-direct-playback-browser.mjs tvtvme
  *   node scripts/test-direct-playback-browser.mjs calluspirates
- *   node scripts/test-direct-playback-browser.mjs nyumatflix movi
+ *   node scripts/test-direct-playback-browser.mjs tvtvme movi
  *
  * movi mode sets nyumat:playerEngine=movi and asserts
  * movi-player mounts with native presentation on HLS (no full-size canvas copy).
@@ -45,7 +45,7 @@ if (!playwrightPath) {
 
 const { chromium } = require(playwrightPath);
 
-const app = process.argv[2] ?? "nyumatflix";
+const app = process.argv[2] ?? "tvtvme";
 const moviPreviewMode = process.argv[3] === "movi";
 
 const NYUMAT_TITLES = [
@@ -78,7 +78,8 @@ async function moviHarnessState(page) {
     }
 
     const shadow = movi.shadowRoot;
-    const video = shadow?.querySelector("video") ?? document.querySelector("video");
+    const video =
+      shadow?.querySelector("video") ?? document.querySelector("video");
     const canvas = shadow?.querySelector("canvas");
     const rect = canvas?.getBoundingClientRect();
     const hostRect = movi.getBoundingClientRect();
@@ -111,6 +112,7 @@ async function videoState(page) {
     const movi = document.querySelector("movi-player");
     const failed =
       document.body.innerText.includes("Playback failed") ||
+      document.body.innerText.includes("Couldn't start playback") ||
       document.body.innerText.includes("Couldn't play this file");
     if (!video) {
       return {
@@ -157,7 +159,7 @@ async function seekVideo(page, seconds) {
   }, seconds);
 }
 
-async function testNyumatFlix(page, name, tmdbId) {
+async function testtvtvme(page, name, tmdbId) {
   const url = `http://127.0.0.1:3000/movies/${tmdbId}`;
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await page.waitForTimeout(1500);
@@ -345,7 +347,7 @@ if (moviPreviewMode) {
 const page = await context.newPage();
 
 const titles = app === "calluspirates" ? CUP_TITLES : NYUMAT_TITLES;
-const tester = app === "calluspirates" ? testCalluspirates : testNyumatFlix;
+const tester = app === "calluspirates" ? testCalluspirates : testtvtvme;
 
 let passed = 0;
 console.log(

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Shared health checks for NyumatFlix production dependencies (VPN, imgproxy, scrape).
-# Sourced by reconcile-prod-infra.sh and nyumatflix-infra-watchdog.sh.
+# Shared health checks for tvtvme production dependencies (VPN, imgproxy, scrape).
+# Sourced by reconcile-prod-infra.sh and tvtvme-infra-watchdog.sh.
 
 infra_read_env_value() {
   local file="$1" key="$2" raw
@@ -147,8 +147,8 @@ infra_wait_for_gluetun_healthy() {
 
 infra_verify_gluetun_proxy() {
   local proxy_ip=""
-  if sudo docker inspect nyumatflix >/dev/null 2>&1; then
-    proxy_ip="$(sudo docker exec nyumatflix curl -fsS --max-time 20 \
+  if sudo docker inspect tvtvme >/dev/null 2>&1; then
+    proxy_ip="$(sudo docker exec tvtvme curl -fsS --max-time 20 \
       -x http://gluetun:8888 https://ifconfig.me/ip 2>/dev/null || true)"
   fi
   if [[ -z "$proxy_ip" ]]; then

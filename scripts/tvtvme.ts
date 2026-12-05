@@ -6,8 +6,8 @@ import { stdin as input, stdout as output } from "node:process";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const SSH_HOST = process.env.SSH_HOST ?? "leetbot";
-const REMOTE_APP_DIR = process.env.REMOTE_APP_DIR ?? "apps/nyumatflix";
-const DOCKER_REPO = "whotypes/nyumatflix";
+const REMOTE_APP_DIR = process.env.REMOTE_APP_DIR ?? "apps/tvtvme";
+const DOCKER_REPO = "whotypes/tvtvme";
 
 type DeployEntry = {
   sha: string;
@@ -214,7 +214,7 @@ const fetchLive = async (): Promise<LiveDeploy | null> => {
 
 const fetchServices = async (): Promise<ServiceRow[]> => {
   const remote = ssh(
-    `sudo docker ps -a --filter name=^/nyumatflix$ --filter name=^/nyumatflix-imgproxy$ --filter name=^/cap$ --filter name=^/cap-valkey$ --filter name=^/flipt$ --filter name=^/gluetun$ --filter name=^/flaresolverr$ --format '{{.Names}}|{{.Status}}|{{.Image}}'`,
+    `sudo docker ps -a --filter name=^/tvtvme$ --filter name=^/tvtvme-imgproxy$ --filter name=^/cap$ --filter name=^/cap-valkey$ --filter name=^/flipt$ --filter name=^/gluetun$ --filter name=^/flaresolverr$ --format '{{.Names}}|{{.Status}}|{{.Image}}'`,
   );
   return remote.stdout
     .split("\n")
@@ -259,7 +259,7 @@ const confirm = async (prompt: string): Promise<boolean> => {
 const printHeader = () => {
   console.log("");
   console.log(
-    `${c.bold}${c.magenta}nyumatflix${c.reset} ${c.dim}deploy${c.reset}`,
+    `${c.bold}${c.magenta}tvtvme${c.reset} ${c.dim}deploy${c.reset}`,
   );
   console.log(`${c.dim}${SSH_HOST} · ${REMOTE_APP_DIR}${c.reset}`);
   console.log("");
@@ -287,7 +287,7 @@ const remoteServeCommand = (
   const message = shellQuote(entry.message);
   const author = shellQuote(entry.author);
   const image = entry.image || `${DOCKER_REPO}:${entry.sha}`;
-  return `set -euo pipefail; cd ~/${REMOTE_APP_DIR}; export NYUMATFLIX_ROOT=~/${REMOTE_APP_DIR}; export DOCKER_IMAGE=${shellQuote(image)}; export DEPLOY_SHA=${shellQuote(entry.sha)}; export DEPLOY_SHORT_SHA=${shellQuote(entry.shortSha)}; export DEPLOY_MESSAGE=${message}; export DEPLOY_AUTHOR=${author}; export DEPLOY_SOURCE=${shellQuote(source)}; ./scripts/deploy.sh serve`;
+  return `set -euo pipefail; cd ~/${REMOTE_APP_DIR}; export TVTVME_ROOT=~/${REMOTE_APP_DIR}; export DOCKER_IMAGE=${shellQuote(image)}; export DEPLOY_SHA=${shellQuote(entry.sha)}; export DEPLOY_SHORT_SHA=${shellQuote(entry.shortSha)}; export DEPLOY_MESSAGE=${message}; export DEPLOY_AUTHOR=${author}; export DEPLOY_SOURCE=${shellQuote(source)}; ./scripts/deploy.sh serve`;
 };
 
 const cmdStatus = async () => {
@@ -556,7 +556,7 @@ const cmdRollback = async (targetArg?: string) => {
 
 const printHelp = () => {
   console.log(`
-${c.bold}nyumatflix deploy${c.reset}
+${c.bold}tvtvme deploy${c.reset}
 
   ${c.cyan}bun run deploy${c.reset}                 ship HEAD to ${SSH_HOST}
   ${c.cyan}bun run deploy:fast${c.reset}            ship without movi/wasm rebuild

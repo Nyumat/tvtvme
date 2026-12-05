@@ -1,0 +1,11 @@
+# Origin lock map. Rendered on leetbot to /etc/nginx/conf.d/tvtvme-origin-lock.conf
+# (mode 0640, root) with the value of TVTVME_ORIGIN_LOCK_SECRET from .env.prod.
+# Bunny's tvtvme-html pull zone sends it as X-TVTVME-Edge-Auth via a Set Request
+# Header edge rule. Defining the map changes nothing; enforcement is the separate
+# snippet tvtvme-origin-lock-enforce.conf.
+map $http_x_tvtvme_edge_auth $tvtvme_origin_lock_ok {
+    default 0;
+    # regex (exact, anchored) instead of a hashed string key: a 64-char key does
+    # not fit the default map_hash_bucket_size.
+    "~^@@TVTVME_ORIGIN_LOCK_SECRET@@$" 1;
+}

@@ -2,9 +2,9 @@ name: CI
 
 env:
   HUSKY: 0
-  APP_URL: https://nyumatflix.com
-  AUTH_URL: https://nyumatflix.com
-  NEXTAUTH_URL: https://nyumatflix.com
+  APP_URL: https://tvtvme.com
+  AUTH_URL: https://tvtvme.com
+  NEXTAUTH_URL: https://tvtvme.com
   FLARESOLVERR_URL: http://flaresolverr:8191/v1
   SCRAPE_PROXY_URL: http://gluetun:8888
   SCRAPE_VPN_CONTROL_URL: http://gluetun:8000
@@ -30,6 +30,14 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     env:
+      TURBO_TEAM: nyumatflix
+      TURBO_API: http://127.0.0.1:2999
+      TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_TOKEN }}
+      TURBO_REMOTE_CACHE_SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
       TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
       NEXT_PUBLIC_TMDB_API_KEY: ${{ secrets.NEXT_PUBLIC_TMDB_API_KEY }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
@@ -64,6 +72,17 @@ jobs:
 
       - name: Install dependencies
         run: bun install --ignore-scripts
+
+      - name: Turbo remote cache (SSH tunnel)
+        if: env.TURBO_TOKEN != ''
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          export TURBO_REMOTE_SSH_HOST="${DEPLOY_USER}@${DEPLOY_HOST}"
+          ./scripts/turbo-remote-cache.sh tunnel-start
 
       - name: Create .env.local for CI
         run: |
@@ -103,11 +122,11 @@ jobs:
           NODE_ENV: production
         run: |
           if [[ "${{ steps.player-wasm.outputs.cache-hit }}" != "true" ]]; then
-            bunx turbo build:wasm --filter=@tvtvme/player
+            ./scripts/turbo-remote-cache.sh run build:wasm --filter=@tvtvme/player
           else
             echo "player wasm unchanged — using cached packages/player/dist/wasm"
           fi
-          bunx turbo build --filter=@tvtvme/web...
+          ./scripts/turbo-remote-cache.sh run build --filter=@tvtvme/web...
 
       - name: Save player WASM
         if: success() && github.event_name == 'push' && steps.player-wasm.outputs.cache-hit != 'true'
@@ -117,13 +136,13 @@ jobs:
           key: ${{ runner.os }}-player-wasm-${{ hashFiles('packages/player/wasm/**', 'packages/player/docker/**', 'packages/player/compose.yaml') }}
 
       - name: Check formatting
-        run: bunx turbo check-format --filter=@tvtvme/web
+        run: ./scripts/turbo-remote-cache.sh run check-format --filter=@tvtvme/web
 
       - name: Run lint
         run: bunx turbo lint --filter=@tvtvme/web...
 
       - name: Type check
-        run: bunx turbo typecheck --filter=@tvtvme/web...
+        run: ./scripts/turbo-remote-cache.sh run typecheck --filter=@tvtvme/web...
 
       - name: Prepare anime mappings
         working-directory: apps/web
@@ -132,7 +151,7 @@ jobs:
       - name: Run tests
         env:
           NODE_ENV: test
-        run: bunx turbo test --filter=@tvtvme/web...
+        run: ./scripts/turbo-remote-cache.sh run test --filter=@tvtvme/web...
 
   build-push:
     runs-on: ubuntu-latest
@@ -142,7 +161,14 @@ jobs:
       (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository)
     env:
-      DOCKER_REPOSITORY: whotypes/nyumatflix
+      TURBO_TEAM: nyumatflix
+      TURBO_API: http://127.0.0.1:2999
+      TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_TOKEN }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+      DOCKER_REPOSITORY: whotypes/tvtvme
       DOCKER_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
     steps:
@@ -178,6 +204,17 @@ jobs:
         if: steps.player-wasm.outputs.cache-hit != 'true'
         run: bun install --ignore-scripts
 
+      - name: Turbo remote cache (SSH tunnel)
+        if: steps.player-wasm.outputs.cache-hit != 'true' && env.TURBO_TOKEN != ''
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          export TURBO_REMOTE_SSH_HOST="${DEPLOY_USER}@${DEPLOY_HOST}"
+          ./scripts/turbo-remote-cache.sh tunnel-start
+
       - name: Note image publish mode
         run: |
           if [[ "$DOCKER_PUSH" == "true" ]]; then
@@ -191,7 +228,7 @@ jobs:
 
       - name: Build WASM for Docker image
         if: steps.player-wasm.outputs.cache-hit != 'true'
-        run: bunx turbo build:wasm --filter=@tvtvme/player
+        run: ./scripts/turbo-remote-cache.sh run build:wasm --filter=@tvtvme/player
 
       - name: Save player WASM
         if: success() && steps.player-wasm.outputs.cache-hit != 'true'
@@ -217,9 +254,15 @@ jobs:
           file: ./Dockerfile
           platforms: linux/amd64
           push: ${{ env.DOCKER_PUSH == 'true' }}
+          # NEXT_PUBLIC_* are baked into the image at build time. The repo variables (Settings > Variables) must match
+          # what the tvtvme cutover switched; unset (before cutover, or a skipped subdomain) falls back to the
+          # old nyumatflix.com hosts, which keep serving. CAP_API_ENDPOINT stays the secret (host swap by hand).
           build-args: |
             TMDB_API_KEY=${{ secrets.TMDB_API_KEY }}
             CAP_API_ENDPOINT=${{ secrets.CAP_API_ENDPOINT }}
+            NEXT_PUBLIC_CDN_ORIGIN=${{ vars.NEXT_PUBLIC_CDN_ORIGIN || 'https://cdn.nyumatflix.com' }}
+            NEXT_PUBLIC_UMAMI_URL=${{ vars.NEXT_PUBLIC_UMAMI_URL || 'https://analytics.nyumatflix.com' }}
+            NEXT_PUBLIC_STREAM_ORIGIN=${{ vars.NEXT_PUBLIC_STREAM_ORIGIN || '' }}
           tags: |
             ${{ env.DOCKER_REPOSITORY }}:${{ github.sha }}
             ${{ env.DOCKER_REPOSITORY }}:latest
@@ -240,9 +283,9 @@ jobs:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
-      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/whotypes/apps/nyumatflix' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/whotypes/apps/tvtvme' }}
       DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
-      DOCKER_IMAGE: whotypes/nyumatflix:${{ github.sha }}
+      DOCKER_IMAGE: whotypes/tvtvme:${{ github.sha }}
 
     steps:
       - uses: actions/checkout@v4
@@ -310,10 +353,17 @@ jobs:
         run: |
           ssh -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH/infra' '$DEPLOY_PATH/scripts'"
           rsync -avz -e "ssh -p $DEPLOY_PORT" \
-            infra/docker-compose.scrape.yml infra/docker-compose.ffs.yml infra/docker-compose.imgproxy.yml \
+            infra/docker-compose.scrape.yml infra/docker-compose.ffs.yml infra/docker-compose.imgproxy.yml infra/docker-compose.turbo-cache.yml infra/turbo-cache.env.example \
+            infra/docker-compose.cap.yml infra/docker-compose.crowdsec.yml \
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/infra/"
           rsync -avz -e "ssh -p $DEPLOY_PORT" \
-            scripts/deploy.sh scripts/deploy-lib.sh scripts/reconcile-prod-infra.sh scripts/db-migrate-if-needed.sh scripts/bunny-purge-catalog.sh \
+            scripts/deploy.sh scripts/deploy-lib.sh scripts/reconcile-prod-infra.sh scripts/db-migrate-if-needed.sh scripts/bunny-purge-catalog.sh scripts/turbo-remote-cache.sh \
+            scripts/infra-health.sh scripts/reconcile-cap.sh scripts/reconcile-crowdsec.sh scripts/lock-cap-cors.sh scripts/update-cap-key-cors.sh \
+            scripts/nginx-tvtvme.conf scripts/nginx-tvtvme-limits.conf scripts/nginx-cache.conf scripts/nginx-crowdsec-bouncer.conf \
+            scripts/prod-env-managed-keys.txt \
+            "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/scripts/"
+          rsync -avz -e "ssh -p $DEPLOY_PORT" \
+            scripts/crowdsec scripts/gluetun \
             "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/scripts/"
           if [[ -d flipt ]]; then
             rsync -avz -e "ssh -p $DEPLOY_PORT" \
@@ -329,7 +379,7 @@ jobs:
           COMMIT_MSG=$(printf '%s' "$COMMIT_MESSAGE" | head -1 | sed "s/'/'\\\\''/g")
           ssh -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" <<EOF
           set -euo pipefail
-          export NYUMATFLIX_ROOT="$DEPLOY_PATH"
+          export TVTVME_ROOT="$DEPLOY_PATH"
           export DOCKER_IMAGE="$DOCKER_IMAGE"
           export DEPLOY_SHA="${{ github.sha }}"
           export DEPLOY_SHORT_SHA="\${DEPLOY_SHA:0:7}"
