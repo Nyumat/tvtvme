@@ -8,13 +8,16 @@ import {
 import { resolveExperiencePreferences } from "@/lib/flags/experience-defaults";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
 import { useEmbedServerStore } from "@/lib/stores/embed-server-store";
+import { applySavedBrowsePreferences } from "@/lib/user/browse-preferences-store";
 
 export function ExperienceSettingsSync() {
   const flags = useFeatureFlags();
   const ready = useFeatureFlagsReady();
   useEffect(() => {
     if (!ready) return;
-    const resolved = resolveExperiencePreferences(flags);
+    const resolved = applySavedBrowsePreferences(
+      resolveExperiencePreferences(flags),
+    );
     useAppSettingsStore.setState({
       playbackAudio: resolved.playbackAudio,
       playbackQuality: resolved.playbackQuality,

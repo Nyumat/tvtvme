@@ -54,3 +54,15 @@ export const persistDisableHoverSoundClient = (enabled: boolean): void => {
     // Ignore storage errors.
   }
 };
+
+export const applySavedBrowsePreferences = <
+  T extends { disableHeroTrailers: boolean; disableHoverSound: boolean },
+>(
+  resolved: T,
+): T => ({
+  ...resolved,
+  disableHeroTrailers:
+    readDisableHeroTrailersClient() ?? resolved.disableHeroTrailers,
+  disableHoverSound:
+    readDisableHoverSoundClient() ?? resolved.disableHoverSound,
+});
