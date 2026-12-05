@@ -16,6 +16,7 @@
       "!**/yarn.lock",
       "!**/package-lock.json",
       "!**/public",
+      "!**/data/hubs/*.json",
       "!apps/web/seek.tmp.mjs",
       "!**/lodash.d.ts",
       "!**/jest.config.js"
