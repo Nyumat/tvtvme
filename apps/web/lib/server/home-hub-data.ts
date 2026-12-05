@@ -4,8 +4,8 @@ import { TMDB_WATCH_REGION } from "@/lib/constants";
 import {
   filterReleasedMovies,
   filterReleasedTvShows,
-  getTodayIsoDateUtc,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import {
   type CatalogMediaCard,
   type CatalogMovieCard,
@@ -32,9 +32,10 @@ const dedupeById = <T extends { id: number }>(items: T[]): T[] => {
   });
 };
 
-function getDiscoverBases() {
-  const today = getTodayIsoDateUtc();
+async function getDiscoverBases() {
+  const today = await getCachedTodayIsoDateUtc();
   return {
+    today,
     movie: {
       watch_region: TMDB_WATCH_REGION,
       with_origin_country: "US",
@@ -55,14 +56,14 @@ export const getHomeTrendingMovies = cache(
       return snapshot.filter((item) => item.media_type === "movie");
     }
 
-    const { movie: baseMovieDiscover } = getDiscoverBases();
+    const { today, movie: baseMovieDiscover } = await getDiscoverBases();
     const { results: moviesRaw } = await tmdb.discover.movie({
       ...baseMovieDiscover,
       page: "1",
       sort_by: "popularity.desc",
     });
 
-    return filterReleasedMovies(moviesRaw).map((movie) =>
+    return filterReleasedMovies(moviesRaw, today).map((movie) =>
       toCatalogMovieCard({ ...movie, media_type: "movie" }),
     );
   },
@@ -75,7 +76,7 @@ export const getHomePopularMovies = cache(
       return snapshot.filter((item) => item.media_type === "movie");
     }
 
-    const { movie: baseMovieDiscover } = getDiscoverBases();
+    const { today, movie: baseMovieDiscover } = await getDiscoverBases();
     const [trendingMovies, popularMoviePage] = await Promise.all([
       getHomeTrendingMovies(),
       tmdb.discover.movie({
@@ -87,7 +88,7 @@ export const getHomePopularMovies = cache(
 
     const popularMoviesRaw = popularMoviePage.results ?? [];
     const popularMoviesDeduped = dedupeById(
-      filterReleasedMovies(popularMoviesRaw),
+      filterReleasedMovies(popularMoviesRaw, today),
     );
     const trendingMovieIds = new Set(trendingMovies.map((m) => m.id));
 
@@ -103,14 +104,14 @@ export const getHomeTrendingTv = cache(async (): Promise<CatalogTvCard[]> => {
     return snapshot.filter((item) => item.media_type === "tv");
   }
 
-  const { tv: baseTvDiscover } = getDiscoverBases();
+  const { today, tv: baseTvDiscover } = await getDiscoverBases();
   const { results: tvShowsRaw } = await tmdb.discover.tv({
     ...baseTvDiscover,
     page: "1",
     sort_by: "popularity.desc",
   });
 
-  return filterReleasedTvShows(tvShowsRaw).map((show) =>
+  return filterReleasedTvShows(tvShowsRaw, today).map((show) =>
     toCatalogTvCard({ ...show, media_type: "tv" }),
   );
 });
@@ -121,7 +122,7 @@ export const getHomePopularTv = cache(async (): Promise<CatalogTvCard[]> => {
     return snapshot.filter((item) => item.media_type === "tv");
   }
 
-  const { tv: baseTvDiscover } = getDiscoverBases();
+  const { today, tv: baseTvDiscover } = await getDiscoverBases();
   const [trendingTv, popularTvPage] = await Promise.all([
     getHomeTrendingTv(),
     tmdb.discover.tv({
@@ -132,7 +133,9 @@ export const getHomePopularTv = cache(async (): Promise<CatalogTvCard[]> => {
   ]);
 
   const popularTvRaw = popularTvPage.results ?? [];
-  const popularTvDeduped = dedupeById(filterReleasedTvShows(popularTvRaw));
+  const popularTvDeduped = dedupeById(
+    filterReleasedTvShows(popularTvRaw, today),
+  );
   const trendingTvIds = new Set(trendingTv.map((t) => t.id));
 
   return popularTvDeduped

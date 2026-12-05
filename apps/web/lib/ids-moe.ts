@@ -1,4 +1,7 @@
+import { fetchJsonEffect, runEffectOrNull } from "@/lib/effect";
+
 const IDS_MOE_BASE_URL = "https://api.ids.moe";
+const IDS_MOE_TIMEOUT_MS = 4_000;
 
 export type IdsMoeMapping = {
   title: string;
@@ -24,20 +27,18 @@ export const fetchIdsMoeMappingByAniListId = async (
   const url = new URL(`/ids/${anilistId}`, IDS_MOE_BASE_URL);
   url.searchParams.set("platform", "anilist");
 
-  try {
-    const response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        accept: "application/json",
+  return runEffectOrNull(
+    fetchJsonEffect<IdsMoeMapping>({
+      service: "ids-moe",
+      input: url,
+      timeoutMs: IDS_MOE_TIMEOUT_MS,
+      init: {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          accept: "application/json",
+        },
+        next: { revalidate: 60 * 60 * 24 },
       },
-      next: { revalidate: 60 * 60 * 24 },
-    });
-
-    if (response.status === 404) return null;
-    if (!response.ok) return null;
-
-    return (await response.json()) as IdsMoeMapping;
-  } catch {
-    return null;
-  }
+    }),
+  );
 };

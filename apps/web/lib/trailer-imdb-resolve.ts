@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readMemoryCacheClock } from "@/lib/cache/memory-cache-clock";
 import { tmdb } from "@/tmdb/api";
 
 /**
@@ -23,7 +24,7 @@ const inflight = new Map<string, Promise<string | null>>();
 const readCache = (key: string): ResolveCacheEntry | undefined => {
   const entry = resolveCache.get(key);
   if (!entry) return undefined;
-  if (entry.expiresAt <= Date.now()) {
+  if (entry.expiresAt <= readMemoryCacheClock()) {
     resolveCache.delete(key);
     return undefined;
   }
@@ -31,7 +32,10 @@ const readCache = (key: string): ResolveCacheEntry | undefined => {
 };
 
 const writeCache = (key: string, imdbId: string | null) => {
-  resolveCache.set(key, { expiresAt: Date.now() + RESOLVE_TTL_MS, imdbId });
+  resolveCache.set(key, {
+    expiresAt: readMemoryCacheClock() + RESOLVE_TTL_MS,
+    imdbId,
+  });
   while (resolveCache.size > RESOLVE_CACHE_MAX) {
     const oldest = resolveCache.keys().next().value;
     if (oldest === undefined) break;

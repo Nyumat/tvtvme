@@ -1,8 +1,11 @@
 import { getCalluspiratesApiUrl } from "@/lib/scrape/calluspirates-config";
 import { toClientDirectPlaybackUrl } from "@/lib/scrape/direct-proxy";
-import { isStereoscopicDirectStream } from "@calluspirates/shared";
+import {
+  isBonusDirectStream,
+  isStereoscopicDirectStream,
+} from "@calluspirates/shared";
 import { directDiscoveryJsonPath } from "@/lib/direct/discovery-paths";
-import type { DirectStream, DirectStreamsResponse } from "@nyumatflix/playback";
+import type { DirectStream, DirectStreamsResponse } from "@tvtvme/playback";
 
 export { directDiscoveryJsonPath } from "@/lib/direct/discovery-paths";
 
@@ -40,7 +43,10 @@ export function rewriteStreamsResponse(
   return {
     ...payload,
     streams: (payload.streams ?? [])
-      .filter((stream) => !isStereoscopicDirectStream(stream))
+      .filter(
+        (stream) =>
+          !isStereoscopicDirectStream(stream) && !isBonusDirectStream(stream),
+      )
       .map((stream) => rewriteStreamForClient(apiBase, stream, accessToken)),
   };
 }

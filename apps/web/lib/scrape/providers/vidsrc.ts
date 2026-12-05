@@ -1,14 +1,28 @@
 import { scrapeFetch, scrapeFetchText } from "../fetch";
 import { probeScrapePlaybackPath } from "../playback-probe";
+import { firstOrderedOkInBatches } from "../race-first";
 import type { ScrapeMediaInput, ScrapeResult } from "../types";
 import type { VidsrcPlaybackRefresh } from "../vidsrc-constants";
 
-export const VIDSRC_MIRROR_EMBED_ORIGIN = "https://vidsrc-embed.ru";
-const STREAM_API_ORIGIN = "https://data.vidsrcme.ru";
-const PLAYER_ORIGIN = "https://cloudorchestranova.com";
+/** Public shell that returns the current player host plus its `vs` query. */
+export const VIDSRC_DISCOVERY_ORIGIN = "https://vidsrc.sh";
+/** Stream-data API. `data.vidsrcme.ru` no longer completes a TLS handshake. */
+const STREAM_API_ORIGIN = "https://data.vidsrc.sh";
+/** Player that mints the single-use `api_token` embedded in `window.CONFIG`. */
+const PLAYER_ORIGIN = "https://stellarconductornexus.com";
 const VIDSRC_WASM_NONCE_BYTES = 12;
+/**
+ * Single-attempt budgets: the race already enforces per-provider timeouts by
+ * aborting the wrapper signal, but these upstream calls never received it —
+ * a hanging stream API burned 50s+ in bench (movie:1236045) against a 20s
+ * race budget. One attempt each; the race decides what's slow.
+ */
+const VIDSRC_UPSTREAM_TIMEOUT_MS = 12_000;
 
-export const buildVidsrcStreamApiUrl = (input: ScrapeMediaInput): string => {
+export const buildVidsrcStreamApiUrl = (
+  input: ScrapeMediaInput,
+  apiToken?: string,
+): string => {
   const params = new URLSearchParams();
   switch (input.mediaType) {
     case "movie":
@@ -27,7 +41,57 @@ export const buildVidsrcStreamApiUrl = (input: ScrapeMediaInput): string => {
     }
   }
 
-  return `${STREAM_API_ORIGIN}/api.php?${params.toString()}&stream_urls`;
+  const base = `${STREAM_API_ORIGIN}/api.php?${params.toString()}&stream_urls`;
+  if (!apiToken) {
+    return base;
+  }
+  return `${base}&api_token=${encodeURIComponent(apiToken)}`;
+};
+
+export const buildVidsrcDiscoveryUrl = (input: ScrapeMediaInput): string => {
+  const params = new URLSearchParams();
+  params.set("type", input.mediaType);
+  params.set("id", String(input.tmdbId));
+  if (input.mediaType === "tv") {
+    params.set("season", String(input.seasonNumber ?? 1));
+    params.set("episode", String(input.episodeNumber ?? 1));
+  }
+  return `${VIDSRC_DISCOVERY_ORIGIN}/vs_src.php?${params.toString()}`;
+};
+
+export const buildVidsrcShellReferer = (input: ScrapeMediaInput): string => {
+  if (input.mediaType === "movie") {
+    return `${VIDSRC_DISCOVERY_ORIGIN}/embed/movie/${input.tmdbId}`;
+  }
+  const season = input.seasonNumber ?? 1;
+  const episode = input.episodeNumber ?? 1;
+  return `${VIDSRC_DISCOVERY_ORIGIN}/embed/tv/${input.tmdbId}/${season}/${episode}`;
+};
+
+/** Landing `/embed/...` URLs become `/embed/player/...` on the same host. */
+export const vidsrcPlayerUrlFromDiscoverySrc = (src: string): string | null => {
+  let url: URL;
+  try {
+    url = new URL(src);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || !url.pathname.startsWith("/embed/")) {
+    return null;
+  }
+  if (!url.pathname.startsWith("/embed/player/")) {
+    url.pathname = `/embed/player${url.pathname.slice("/embed".length)}`;
+  }
+  return url.toString();
+};
+
+export const extractVidsrcApiToken = (html: string): string | null => {
+  const match = html.match(/"apiToken"\s*:\s*"([^"]+)"/);
+  const token = match?.[1]?.trim();
+  if (!token || token.length < 16 || token.length > 4_000) {
+    return null;
+  }
+  return token;
 };
 
 export type VidsrcStreamApiPayload = {
@@ -222,14 +286,19 @@ const decryptVidsrcStreamUrls = async (
   encrypted: string,
   wasmUrl: string | null,
   wasmInline: string | null,
+  playerOrigin: string,
+  signal?: AbortSignal,
 ): Promise<string[]> => {
   let wasmBytes: Uint8Array | null = null;
   if (wasmUrl) {
     const wasmResponse = await scrapeFetch(wasmUrl, {
       headers: {
-        Referer: `${PLAYER_ORIGIN}/`,
+        Referer: `${playerOrigin}/`,
         Accept: "*/*",
       },
+      signal,
+      timeoutMs: VIDSRC_UPSTREAM_TIMEOUT_MS,
+      retryAttempts: 1,
     });
     if (wasmResponse.ok) {
       wasmBytes = new Uint8Array(await wasmResponse.arrayBuffer());
@@ -269,6 +338,14 @@ const decryptVidsrcStreamUrls = async (
   return plaintext.split("\n").filter((url) => /^https?:\/\//.test(url));
 };
 
+export const buildVidsrcGenerateUrl = (
+  tokenHost: string,
+  apiToken?: string,
+): string => {
+  const base = `https://${tokenHost}/generate.php`;
+  return apiToken ? `${base}?api_token=${encodeURIComponent(apiToken)}` : base;
+};
+
 const tokenHostFromUrl = (url: string): string | null => {
   try {
     return new URL(url).hostname;
@@ -282,14 +359,24 @@ const sleep = (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-const fetchVidsrcJwt = async (tokenHost: string): Promise<string> => {
+const fetchVidsrcJwt = async (
+  tokenHost: string,
+  playerOrigin: string,
+  apiToken: string,
+  signal?: AbortSignal,
+): Promise<string> => {
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt > 0) {
       await sleep(1_500);
     }
     const tokenResponse = await scrapeFetchText(
-      `https://${tokenHost}/generate.php`,
-      { Referer: `${PLAYER_ORIGIN}/` },
+      buildVidsrcGenerateUrl(tokenHost, apiToken),
+      { Referer: `${playerOrigin}/` },
+      {
+        signal,
+        timeoutMs: VIDSRC_UPSTREAM_TIMEOUT_MS,
+        retryAttempts: 1,
+      },
     );
     const token = parseVidsrcTokenResponse(tokenResponse.text);
     if (token) {
@@ -305,6 +392,9 @@ const fetchVidsrcJwt = async (tokenHost: string): Promise<string> => {
 const mintVidsrcStream = async (
   rawStreamUrl: string,
   tokenCache: Map<string, string>,
+  playerOrigin: string,
+  apiToken: string,
+  signal?: AbortSignal,
 ): Promise<ScrapeResult | null> => {
   const tokenHost = tokenHostFromUrl(rawStreamUrl);
   if (!tokenHost) {
@@ -313,7 +403,7 @@ const mintVidsrcStream = async (
 
   let token = tokenCache.get(tokenHost);
   if (!token) {
-    token = await fetchVidsrcJwt(tokenHost);
+    token = await fetchVidsrcJwt(tokenHost, playerOrigin, apiToken, signal);
     if (!token) {
       return null;
     }
@@ -326,27 +416,112 @@ const mintVidsrcStream = async (
     providerId: "vidsrc",
     tokenHost,
     masterTemplate,
-    playerOrigin: PLAYER_ORIGIN,
-    playerReferer: `${PLAYER_ORIGIN}/`,
+    playerOrigin,
+    playerReferer: `${playerOrigin}/`,
+    apiToken,
   };
 
   return {
     ok: true,
     providerId: "vidsrc",
     streamUrl,
-    referer: `${PLAYER_ORIGIN}/`,
+    referer: `${playerOrigin}/`,
     playbackRefresh,
   };
+};
+
+const resolveVidsrcApiToken = async (
+  input: ScrapeMediaInput,
+): Promise<{ apiToken: string; playerOrigin: string } | { error: string }> => {
+  const discovery = await scrapeFetchText(
+    buildVidsrcDiscoveryUrl(input),
+    {
+      Accept: "application/json",
+      Referer: buildVidsrcShellReferer(input),
+    },
+    {
+      signal: input.signal,
+      timeoutMs: VIDSRC_UPSTREAM_TIMEOUT_MS,
+      retryAttempts: 1,
+    },
+  );
+  if (discovery.status !== 200) {
+    return { error: `VidSrc discovery failed (${discovery.status})` };
+  }
+
+  let shellSrc = "";
+  try {
+    const parsed = JSON.parse(discovery.text) as { src?: unknown };
+    if (typeof parsed.src === "string") {
+      shellSrc = parsed.src;
+    }
+  } catch {
+    return { error: "VidSrc discovery returned invalid JSON" };
+  }
+
+  const playerUrl = vidsrcPlayerUrlFromDiscoverySrc(shellSrc);
+  if (!playerUrl) {
+    return { error: "VidSrc player URL missing" };
+  }
+
+  let playerOrigin = PLAYER_ORIGIN;
+  try {
+    playerOrigin = new URL(playerUrl).origin;
+  } catch {
+    playerOrigin = PLAYER_ORIGIN;
+  }
+
+  const player = await scrapeFetchText(
+    playerUrl,
+    {
+      Accept: "text/html",
+      // The shell iframe is vidsrc.sh. The player host 403s a document
+      // request whose Referer is its own origin.
+      Referer: buildVidsrcShellReferer(input),
+    },
+    {
+      signal: input.signal,
+      timeoutMs: VIDSRC_UPSTREAM_TIMEOUT_MS,
+      retryAttempts: 1,
+    },
+  );
+  if (player.status !== 200) {
+    return { error: `VidSrc player page failed (${player.status})` };
+  }
+
+  const apiToken = extractVidsrcApiToken(player.text);
+  if (!apiToken) {
+    return {
+      error: /"(?:turnstile|cstCaptcha)"\s*:\s*true\b/.test(player.text)
+        ? "VidSrc requires browser verification"
+        : "VidSrc player token missing",
+    };
+  }
+
+  return { apiToken, playerOrigin };
 };
 
 const scrapeVidSrcFromApi = async (
   input: ScrapeMediaInput,
 ): Promise<ScrapeResult> => {
   const providerId = "vidsrc";
-  const api = await scrapeFetchText(buildVidsrcStreamApiUrl(input), {
-    Accept: "application/json",
-    Referer: `${PLAYER_ORIGIN}/`,
-  });
+  const mintedToken = await resolveVidsrcApiToken(input);
+  if ("error" in mintedToken) {
+    return { ok: false, providerId, error: mintedToken.error };
+  }
+  const { apiToken, playerOrigin } = mintedToken;
+  const api = await scrapeFetchText(
+    buildVidsrcStreamApiUrl(input, apiToken),
+    {
+      Accept: "application/json",
+      Referer: `${playerOrigin}/`,
+    },
+    {
+      signal: input.signal,
+      timeoutMs: VIDSRC_UPSTREAM_TIMEOUT_MS,
+      retryAttempts: 1,
+    },
+  );
 
   if (api.status !== 200) {
     return {
@@ -374,6 +549,8 @@ const scrapeVidSrcFromApi = async (
       candidates.encrypted,
       candidates.wasmUrl,
       candidates.wasmInline,
+      playerOrigin,
+      input.signal,
     );
   }
 
@@ -383,22 +560,35 @@ const scrapeVidSrcFromApi = async (
 
   let mintedAny = false;
   const tokenCache = new Map<string, string>();
-  for (const rawStreamUrl of streamUrls) {
-    const minted = await mintVidsrcStream(rawStreamUrl, tokenCache);
-    if (!minted?.ok) {
-      continue;
-    }
-    mintedAny = true;
-    const playable = await probeScrapePlaybackPath(
-      {
-        url: minted.streamUrl,
-        referer: minted.referer ?? `${PLAYER_ORIGIN}/`,
-      },
-      "hls",
-    );
-    if (playable) {
-      return { ...minted, validated: true };
-    }
+  const winner = await firstOrderedOkInBatches(
+    streamUrls,
+    async (rawStreamUrl, candidateSignal) => {
+      const minted = await mintVidsrcStream(
+        rawStreamUrl,
+        tokenCache,
+        playerOrigin,
+        apiToken,
+        candidateSignal,
+      );
+      if (!minted?.ok) {
+        return null;
+      }
+      mintedAny = true;
+      const playable = await probeScrapePlaybackPath(
+        {
+          url: minted.streamUrl,
+          referer: minted.referer ?? `${playerOrigin}/`,
+        },
+        "hls",
+        { signal: candidateSignal },
+      );
+      return playable ? minted : null;
+    },
+    2,
+    { signal: input.signal },
+  );
+  if (winner) {
+    return { ...winner.value, validated: true };
   }
 
   return {

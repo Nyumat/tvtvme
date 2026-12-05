@@ -3,10 +3,8 @@
 import { getGenreName } from "@/components/content/genre-helpers";
 import { useIndexHeroTransition } from "@/components/catalog/index-hero-transition-context";
 import { FeatureHeroStickyScrollBackdrop } from "@/components/hero/feature-hero-backdrop";
-import {
-  FeatureHeroPlayButton,
-  FeatureHeroWatchlistInfoPill,
-} from "@/components/hero/feature-hero-watchlist-info-pill";
+import { useDetailPlayIntent } from "@/hooks/use-prepare-detail-playback";
+import { FeatureHeroActions } from "@/components/hero/feature-hero-watchlist-info-pill";
 import { pages } from "@/config/pages";
 import type { CanonicalCardLogo } from "@/lib/domain/typings";
 import { buildAnimeGenreUrl, buildGenreBrowseUrl } from "@/lib/genre-routes";
@@ -69,6 +67,8 @@ type IndexFeatureHeroProps = {
   label?: string;
   priority?: boolean;
   variant?: "tmdb" | "anime";
+  /** Signed-in TV play eligibility, streamed so the shell stays static. */
+  playEligibleIds?: Promise<number[]>;
 };
 
 const getTitle = (item: IndexFeatureHeroItem, mediaType: "movie" | "tv") =>
@@ -153,6 +153,7 @@ export function IndexFeatureHero({
   label,
   priority,
   variant = "tmdb",
+  playEligibleIds,
 }: IndexFeatureHeroProps) {
   const featureItems = items?.length ? items : [initialItem];
   const transition = useIndexHeroTransition();
@@ -219,7 +220,13 @@ export function IndexFeatureHero({
     ? getAnimeDetailHref(item, mediaType)
     : getTmdbDetailHref(item, mediaType);
   const hasInternalDetailHref = isInternalDetailHref(detailHref);
-  const showPlay = !isAnime || hasInternalDetailHref;
+  const showWatchlist = !isAnime || hasInternalDetailHref;
+  const { intent: playIntent, canPlay: canPlayIntent } = useDetailPlayIntent({
+    href: detailHref,
+    mediaType,
+    contentId: item.id,
+  });
+  const canPlay = showWatchlist && canPlayIntent;
   const overview = item.overview?.trim();
   const hasMetaRow = Boolean(
     rating || year || (primaryGenreHref && primaryGenreName),
@@ -231,7 +238,9 @@ export function IndexFeatureHero({
   const overviewExpandKey = `index-hero-overview-${item.id}`;
   const backdropPath = item.backdrop_path ?? item.poster_path;
   const backdropUrl = backdropPath
-    ? tmdbImage.backdrop(backdropPath, "original")
+    ? item.backdrop_path
+      ? tmdbImage.backdrop(backdropPath, "w1280")
+      : tmdbImage.poster(backdropPath, "w780")
     : null;
   const logoWidth = logo?.width && logo.width > 0 ? logo.width : 500;
   const logoHeight =
@@ -252,6 +261,7 @@ export function IndexFeatureHero({
       {backdropUrl ? (
         <FeatureHeroStickyScrollBackdrop
           imageUrl={backdropUrl}
+          imageKind={item.backdrop_path ? "backdrop" : "poster"}
           priority={priority}
         />
       ) : null}
@@ -367,7 +377,7 @@ export function IndexFeatureHero({
                       },
                     },
                   }}
-                  className="hidden overflow-hidden lg:block"
+                  className="hidden overflow-hidden overflow-anchor-none lg:block"
                 >
                   <motion.p
                     variants={{
@@ -391,21 +401,15 @@ export function IndexFeatureHero({
             </AnimatePresence>
 
             <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
-              {showPlay ? (
-                <FeatureHeroPlayButton
-                  detailHref={detailHref}
-                  mediaType={mediaType}
-                />
-              ) : null}
-
-              {!isAnime || hasInternalDetailHref ? (
-                <FeatureHeroWatchlistInfoPill
-                  contentId={item.id}
-                  mediaType={mediaType}
-                  detailHref={detailHref}
-                  title={title}
-                />
-              ) : null}
+              <FeatureHeroActions
+                intent={playIntent}
+                localCanPlay={canPlay}
+                showWatchlist={showWatchlist}
+                title={title}
+                playEligibleIds={
+                  mediaType === "tv" ? playEligibleIds : undefined
+                }
+              />
 
               {hasOverview ? (
                 <button

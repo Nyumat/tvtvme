@@ -14,13 +14,26 @@ import {
   resolveMalToAnilist,
 } from "@/lib/mal/id-resolver";
 import {
-  normalizeAnimeTitle,
-  stripSeasonSuffix,
-} from "@/lib/scrape/anime/title-match";
+  areAnimeFranchiseTitlesCompatible,
+  isSeasonChainFormat,
+  isSeasonChainRelationNode,
+} from "@/lib/anilist-canonical-entry";
+import { stripSeasonSuffix } from "@/lib/scrape/anime/title-match";
 import { applyDataRevalidateCacheLife } from "@/lib/server/route-cache-life";
 import { cache } from "react";
+import { runInChunks } from "@/lib/server/chunked-parallel";
 
 export { stripSeasonSuffix };
+export {
+  areAnimeFranchiseTitlesCompatible,
+  canonicalEntryFromRelationMap,
+  isSeasonChainRelationNode,
+  resolveCanonicalAnilistEntries,
+} from "@/lib/anilist-canonical-entry";
+export type {
+  CanonicalAnilistEntry,
+  CanonicalAnilistEntryResolution,
+} from "@/lib/anilist-canonical-entry";
 
 const ANILIST_FETCH_TIMEOUT_MS = 8000;
 
@@ -103,29 +116,8 @@ const RELATION_WALK_QUERY = `
   }
 `;
 
-const isAnimeRelationNode = (node: RelationNode | null | undefined) =>
-  node?.type === "ANIME" &&
-  node.id > 0 &&
-  node.format !== "MANGA" &&
-  node.format !== "NOVEL";
-
-/**
- * AniList marks side-story OVAs/movies as PREQUEL/SEQUEL of mainline TV
- * entries (e.g. Attack on Titan: No Regrets is a "PREQUEL" of Attack on
- * Titan). Walking into those would make a 2-episode OVA the franchise root
- * and shift every real season by one. Only series-like formats participate
- * in the season chain; unknown formats stay allowed to be safe.
- */
-const NON_SEASON_CHAIN_FORMATS = new Set(["OVA", "SPECIAL", "MOVIE", "MUSIC"]);
-
-export const isSeasonChainRelationNode = (
-  node: RelationNode | null | undefined,
-): boolean =>
-  isAnimeRelationNode(node) &&
-  !NON_SEASON_CHAIN_FORMATS.has(node?.format ?? "");
-
 const isSeasonChainMedia = (media: RelationMedia): boolean =>
-  !NON_SEASON_CHAIN_FORMATS.has(media.format ?? "");
+  isSeasonChainFormat(media.format);
 
 /**
  * Transient AniList failure (rate limit, timeout, 5xx) during a relation
@@ -388,8 +380,18 @@ const resolveAniListFranchiseUncached = async (
   entryAnilistId: number,
   fetchMedia: RelationMediaFetcher,
 ): Promise<AniListFranchise> => {
-  const rootAnilistId = await findFranchiseRoot(entryAnilistId, fetchMedia);
-  const seasonIds = await collectForwardSequelChain(rootAnilistId, fetchMedia);
+  // Root and forward walks can revisit every prequel. Share the exact graph
+  // promises across both walks, including custom and MAL fallback fetchers.
+  const pending = new Map<number, Promise<RelationMedia | null>>();
+  const fetchOnce: RelationMediaFetcher = (id) => {
+    const existing = pending.get(id);
+    if (existing) return existing;
+    const result = fetchMedia(id);
+    pending.set(id, result);
+    return result;
+  };
+  const rootAnilistId = await findFranchiseRoot(entryAnilistId, fetchOnce);
+  const seasonIds = await collectForwardSequelChain(rootAnilistId, fetchOnce);
   return buildFranchiseFromSeasonIds(entryAnilistId, seasonIds);
 };
 
@@ -403,10 +405,20 @@ const fetchRelationMediaFromMalUncached: RelationMediaFetcher = async (
   if (!mal) return null;
 
   const malToAnilist = new Map<number, number>([[mal.id, anilistId]]);
-  for (const edge of mal.related_anime ?? []) {
-    const relatedAnilistId = await resolveMalToAnilist(edge.node.id);
+  const relatedIds = [
+    ...new Set((mal.related_anime ?? []).map((edge) => edge.node.id)),
+  ];
+  const relatedMappings = await runInChunks(
+    relatedIds,
+    async (malId) => ({
+      malId,
+      anilistId: await resolveMalToAnilist(malId),
+    }),
+    4,
+  );
+  for (const { malId, anilistId: relatedAnilistId } of relatedMappings) {
     if (relatedAnilistId) {
-      malToAnilist.set(edge.node.id, relatedAnilistId);
+      malToAnilist.set(malId, relatedAnilistId);
     }
   }
 
@@ -499,39 +511,4 @@ export const resolveAniListFranchise = async (
     if (fallback) return fallback;
     return buildFranchiseFromSeasonIds(entryAnilistId, [entryAnilistId]);
   }
-};
-
-type AnimeTitle =
-  | {
-      romaji?: string | null;
-      english?: string | null;
-    }
-  | null
-  | undefined;
-
-const normalizedFranchiseTitles = (title: AnimeTitle): string[] =>
-  [...new Set([title?.english, title?.romaji])]
-    .filter((value): value is string => Boolean(value?.trim()))
-    .map((value) => normalizeAnimeTitle(stripSeasonSuffix(value)))
-    .filter(Boolean);
-
-/**
- * AniList can label unrelated specials as sequels. Keep a relation in the
- * season chain only when its English or Romaji title shares the same base.
- */
-export const areAnimeFranchiseTitlesCompatible = (
-  current: AnimeTitle,
-  related: AnimeTitle,
-): boolean => {
-  const currentTitles = normalizedFranchiseTitles(current);
-  const relatedTitles = normalizedFranchiseTitles(related);
-
-  return currentTitles.some((currentTitle) =>
-    relatedTitles.some(
-      (relatedTitle) =>
-        currentTitle === relatedTitle ||
-        relatedTitle.startsWith(`${currentTitle} `) ||
-        currentTitle.startsWith(`${relatedTitle} `),
-    ),
-  );
 };

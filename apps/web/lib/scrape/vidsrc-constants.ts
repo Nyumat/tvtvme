@@ -7,4 +7,6 @@ export type VidsrcPlaybackRefresh = {
   masterTemplate: string;
   playerOrigin: string;
   playerReferer: string;
+  /** player-page `api_token`; generate.php rejects mints without it */
+  apiToken?: string;
 };

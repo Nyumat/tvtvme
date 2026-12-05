@@ -1,74 +1,19 @@
-import {
-  CatalogRankedRowFallback,
-  CatalogRowFallback,
-} from "@/components/catalog/catalog-suspense-fallbacks";
-import { IndexFeatureHeroFallback } from "@/components/catalog/index-feature-hero-fallback";
-import {
-  AnimeHubLoadingSections,
-  HomeHubLoadingSections,
-  MoviesDiscoverHubLoadingSections,
-  TrendingHubLoadingSections,
-  TvDiscoverHubLoadingSections,
-} from "@/components/catalog/hub-loading-manifests";
-import { IndexPageSkeleton } from "@/components/catalog/index-page-skeleton";
+type CatalogHubLoadingProps = { withPageContainer?: boolean };
 
-type CatalogHubLoadingProps = {
-  withPageContainer?: boolean;
-};
-
-export function CatalogHubLoading({
-  withPageContainer = true,
-}: CatalogHubLoadingProps = {}) {
-  return (
-    <IndexPageSkeleton background="hub" withPageContainer={withPageContainer}>
-      <HomeHubLoadingSections />
-    </IndexPageSkeleton>
-  );
+export function CatalogHubLoading(_props: CatalogHubLoadingProps = {}) {
+  return null;
 }
-
-/** Lightweight shell for catalog routes that do not define their own loading UI. */
 export function CatalogNavigationLoading() {
-  return (
-    <IndexPageSkeleton background="hub" withPageContainer={false}>
-      <IndexFeatureHeroFallback />
-      <CatalogRankedRowFallback bleed />
-      <CatalogRowFallback bleed />
-      <CatalogRowFallback bleed />
-    </IndexPageSkeleton>
-  );
+  return null;
 }
-
-export function CatalogDiscoverHubLoading({
-  withPageContainer = false,
-  mediaType = "movie",
-}: CatalogHubLoadingProps & { mediaType?: "movie" | "tv" } = {}) {
-  return (
-    <IndexPageSkeleton background="hub" withPageContainer={withPageContainer}>
-      {mediaType === "tv" ? (
-        <TvDiscoverHubLoadingSections />
-      ) : (
-        <MoviesDiscoverHubLoadingSections />
-      )}
-    </IndexPageSkeleton>
-  );
+export function CatalogDiscoverHubLoading(
+  _props: CatalogHubLoadingProps & { mediaType?: "movie" | "tv" } = {},
+) {
+  return null;
 }
-
-export function AnimeIndexHubLoading({
-  withPageContainer = false,
-}: CatalogHubLoadingProps = {}) {
-  return (
-    <IndexPageSkeleton background="hub" withPageContainer={withPageContainer}>
-      <AnimeHubLoadingSections />
-    </IndexPageSkeleton>
-  );
+export function AnimeIndexHubLoading(_props: CatalogHubLoadingProps = {}) {
+  return null;
 }
-
-export function TrendingIndexHubLoading({
-  withPageContainer = false,
-}: CatalogHubLoadingProps = {}) {
-  return (
-    <IndexPageSkeleton background="hub" withPageContainer={withPageContainer}>
-      <TrendingHubLoadingSections />
-    </IndexPageSkeleton>
-  );
+export function TrendingIndexHubLoading(_props: CatalogHubLoadingProps = {}) {
+  return null;
 }

@@ -9,10 +9,12 @@ import {
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { isActiveEpisode, type ActiveTvEpisode } from "@/lib/tv-active-episode";
 import { useMemo } from "react";
 import {
   getRatingColor,
   getTextColorForBackground,
+  type EpisodeRating,
   type SeasonRatings,
 } from "./types";
 
@@ -21,10 +23,12 @@ type EpisodeNodeData = {
   name: string;
   seasonNumber: number;
   episodeNumber: number;
+  isActive?: boolean;
 };
 
 type LabelNodeData = {
   label: string;
+  isActive?: boolean;
 };
 
 type GridlineNodeData = {
@@ -49,7 +53,12 @@ function EpisodeNodeComponent({ data }: NodeProps<EpisodeNode>) {
 
   return (
     <div
-      className="w-12 h-8 rounded flex items-center justify-center"
+      className={
+        "w-12 h-8 rounded flex items-center justify-center transition-shadow" +
+        (data.isActive
+          ? " ring-2 ring-primary ring-offset-2 ring-offset-background shadow-lg"
+          : "")
+      }
       style={{ backgroundColor: bgColor }}
     >
       <span style={{ color: textColor }} className="text-sm font-bold">
@@ -61,7 +70,12 @@ function EpisodeNodeComponent({ data }: NodeProps<EpisodeNode>) {
 
 function LabelNodeComponent({ data }: NodeProps<LabelNode>) {
   return (
-    <div className="text-xs text-muted-foreground font-medium whitespace-nowrap">
+    <div
+      className={
+        "text-xs font-medium whitespace-nowrap " +
+        (data.isActive ? "text-primary font-semibold" : "text-muted-foreground")
+      }
+    >
       {data.label}
     </div>
   );
@@ -87,7 +101,22 @@ const nodeTypes: NodeTypes = {
   gridline: GridlineNodeComponent,
 } as const;
 
-function seasonsToNodes(seasons: SeasonRatings[]): CanvasNode[] {
+function ratingCandidate(episode: EpisodeRating, seasonNumber: number) {
+  return {
+    id: episode.id,
+    seasonNumber,
+    episodeNumber: episode.episodeNumber,
+    sourceTmdbSeasonNumber: episode.sourceTmdbSeasonNumber,
+    sourceTmdbEpisodeNumber: episode.sourceTmdbEpisodeNumber,
+    sourceAnilistId: episode.sourceAnilistId,
+    sourceEpisodeNumber: episode.sourceEpisodeNumber,
+  };
+}
+
+function seasonsToNodes(
+  seasons: SeasonRatings[],
+  activeEpisode?: ActiveTvEpisode | null,
+): CanvasNode[] {
   const nodes: CanvasNode[] = [];
 
   const maxEpisodes = Math.max(...seasons.map((s) => s.episodes.length), 0);
@@ -112,11 +141,17 @@ function seasonsToNodes(seasons: SeasonRatings[]): CanvasNode[] {
   }
 
   seasons.forEach((season, sIdx) => {
+    const isActiveSeason = season.episodes.some((episode) =>
+      isActiveEpisode(
+        ratingCandidate(episode, season.seasonNumber),
+        activeEpisode ?? null,
+      ),
+    );
     nodes.push({
       id: `label-s${season.seasonNumber}`,
       type: "label",
       position: { x: -labelOffset, y: sIdx * nodeHeight + 8 },
-      data: { label: `S${season.seasonNumber}` },
+      data: { label: `S${season.seasonNumber}`, isActive: isActiveSeason },
       draggable: false,
       selectable: false,
     });
@@ -172,6 +207,10 @@ function seasonsToNodes(seasons: SeasonRatings[]): CanvasNode[] {
           name: ep.name,
           seasonNumber: season.seasonNumber,
           episodeNumber: ep.episodeNumber,
+          isActive: isActiveEpisode(
+            ratingCandidate(ep, season.seasonNumber),
+            activeEpisode ?? null,
+          ),
         },
         draggable: false,
         selectable: false,
@@ -184,10 +223,14 @@ function seasonsToNodes(seasons: SeasonRatings[]): CanvasNode[] {
 
 type CanvasViewProps = {
   seasons: SeasonRatings[];
+  activeEpisode?: ActiveTvEpisode | null;
 };
 
-export function CanvasView({ seasons }: CanvasViewProps) {
-  const nodes = useMemo(() => seasonsToNodes(seasons), [seasons]);
+export function CanvasView({ seasons, activeEpisode }: CanvasViewProps) {
+  const nodes = useMemo(
+    () => seasonsToNodes(seasons, activeEpisode),
+    [seasons, activeEpisode],
+  );
 
   return (
     <div className="h-[400px] w-full rounded-lg border border-white/10 overflow-hidden">

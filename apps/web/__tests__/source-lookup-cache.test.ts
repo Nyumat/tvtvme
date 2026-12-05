@@ -14,7 +14,6 @@ import {
 } from "@/lib/playback/source-lookup-cache";
 import { createMetadataCache } from "@/lib/scrape/metadata-cache";
 import { resolveFirstBingrServer } from "@/lib/scrape/providers/bingr";
-import { raceWingsdatabaseMirrors } from "@/lib/scrape/providers/vidking";
 
 type Deferred<T> = {
   promise: Promise<T>;
@@ -186,6 +185,8 @@ describe("provider lookup runner", () => {
     providerId,
     providerName: providerId,
     playUrl: `https://cdn/${providerId}.m3u8`,
+    maxVideoHeight: 720,
+    defaultAudioLang: "en",
   });
 
   it("tries an explicitly chosen provider before racing the rest", async () => {
@@ -345,52 +346,5 @@ describe("bingr server race", () => {
     );
 
     expect(success?.streamUrl).toBe("https://cdn/s1.m3u8");
-  });
-});
-
-describe("wingsdatabase mirror race", () => {
-  it("probes the first mirror's candidates without waiting for slow mirrors", async () => {
-    const slow: { signal?: AbortSignal } = {};
-    const race = await raceWingsdatabaseMirrors({
-      mirrors: ["cdn/sources-with-title", "downloader2/sources-with-title"],
-      referer: "https://vidking",
-      fetchPayload: async (mirror, signal) => {
-        if (mirror.startsWith("downloader2")) {
-          slow.signal = signal;
-          return new Promise(() => undefined);
-        }
-        return {
-          sources: [
-            {
-              quality: "1080p",
-              url: "https://moon.ironbubble.site/r2/cdn2/tok/1080p/index.m3u8",
-            },
-          ],
-        };
-      },
-      probe: async (_url, referer) => referer,
-    });
-
-    expect(race.winner?.candidate.streamUrl).toContain("1080p");
-    expect(slow.signal?.aborted).toBe(true);
-  });
-
-  it("resolves null when no candidate validates", async () => {
-    const race = await raceWingsdatabaseMirrors({
-      mirrors: ["cdn/sources-with-title"],
-      referer: "https://vidking",
-      fetchPayload: async () => ({
-        sources: [
-          {
-            quality: "720p",
-            url: "https://moon.ironbubble.site/r2/cdn2/tok/720p/index.m3u8",
-          },
-        ],
-      }),
-      probe: async () => null,
-    });
-
-    expect(race.winner).toBeNull();
-    expect(race.candidates).toHaveLength(1);
   });
 });

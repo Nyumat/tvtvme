@@ -62,6 +62,16 @@ const resolveDefaultPrefetchSeason = (contentId: number | null): number => {
   return resolveLocalTvWatchCoords(contentId)?.seasonNumber ?? 1;
 };
 
+const seasonNumberFromHref = (link: string): number | null => {
+  const query = link.split("?")[1];
+  if (!query) return null;
+  const season = Number.parseInt(
+    new URLSearchParams(query).get("season") ?? "",
+    10,
+  );
+  return Number.isInteger(season) && season > 0 ? season : null;
+};
+
 function getMediaType(
   item: CanonicalMediaCard | MediaItem,
 ): MediaAboveFoldType | null {
@@ -190,7 +200,8 @@ export function useMediaCardPrefetch(
 
     const tvRouteId = String(prefetchId);
     const contentId = normalizeTvContentKey(prefetchId);
-    const seasonNumber = resolveDefaultPrefetchSeason(contentId);
+    const seasonNumber =
+      seasonNumberFromHref(link) ?? resolveDefaultPrefetchSeason(contentId);
     const seasonWarmKey = `${tvRouteId}:season:${seasonNumber}`;
     if (warmedSeasons.has(seasonWarmKey)) {
       return;
@@ -198,10 +209,19 @@ export function useMediaCardPrefetch(
 
     const catalog = resolveTvDetailCatalogFromHref(link);
     void queryClient
-      .prefetchQuery({
+      .fetchQuery({
         queryKey: queryKeys.tvSeasonRoute(tvRouteId, seasonNumber),
-        queryFn: () =>
-          fetchSeasonDetailsForCatalog(tvRouteId, seasonNumber, catalog),
+        queryFn: async () => {
+          const season = await fetchSeasonDetailsForCatalog(
+            tvRouteId,
+            seasonNumber,
+            catalog,
+          );
+          if (!season?.episodes?.length) {
+            throw new Error("Season prefetch has no episodes");
+          }
+          return season;
+        },
         staleTime: queryStaleTime(60 * 60 * 1000),
       })
       .then(() => {

@@ -35,7 +35,7 @@ describe("scrape subtitles", () => {
           url: "https://cdn.example/a.vtt",
         },
       ],
-      "https://www.vidking.net/",
+      "https://vidsrc.net/",
     );
 
     expect(tracks).toHaveLength(2);
@@ -127,7 +127,7 @@ describe("scrape subtitles", () => {
       buildScrapePlayUrl({
         url: "https://cdn.example/subtitles.ass?token=x",
       }),
-    ).toMatch(/\/captions\.vtt$/);
+    ).toMatch(/\/captions\.vtt(?:\?caption-version=\d+)?$/);
   });
 
   it("serves bogus .wtt Tym URLs through the VTT caption endpoint", () => {
@@ -135,12 +135,12 @@ describe("scrape subtitles", () => {
       buildScrapePlayUrl({
         url: "https://sub.1x2.space/subtitle/tv/125988/1/1/Slovak - Slovak.wtt",
       }),
-    ).toMatch(/\/captions\.vtt$/);
+    ).toMatch(/\/captions\.vtt(?:\?caption-version=\d+)?$/);
     expect(
       buildScrapePlayUrl({
         url: "https://sub.1x2.space/subtitle/tv/125988/1/1/Slovak.wtt?token=x",
       }),
-    ).toMatch(/\/captions\.vtt$/);
+    ).toMatch(/\/captions\.vtt(?:\?caption-version=\d+)?$/);
   });
 
   it("converts extensionless AnimeOnsen ASS tracks through the VTT endpoint", () => {
@@ -156,7 +156,7 @@ describe("scrape subtitles", () => {
     );
 
     expect(track?.type).toBe("vtt");
-    expect(track?.src).toMatch(/\/captions\.vtt$/);
+    expect(track?.src).toMatch(/\/captions\.vtt(?:\?caption-version=\d+)?$/);
   });
 
   it("keeps the scrape referer on proxied subtitle tracks", () => {
@@ -208,7 +208,7 @@ describe("scrape quality fallbacks", () => {
   });
 
   it("orders alternate qualities highest-first after primary playUrl", () => {
-    const referer = "https://www.vidking.net/";
+    const referer = "https://vidsrc.net/";
     const primary = "/api/scrape/play/primary/asset.m3u8";
     const high = buildScrapePlayUrl({
       url: "https://cdn.example/1080.m3u8",

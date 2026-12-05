@@ -4,13 +4,12 @@ import {
   subtitleAppearancesEqual,
   type SubtitleAppearance,
 } from "@/lib/playback/subtitle-appearance";
-import { patchUserSettings } from "@/lib/user/patch-user-settings";
 
 export const SUBTITLE_APPEARANCE_STORAGE_KEY =
-  "nyumatflix.playback.subtitle-appearance";
+  "tvtvme.playback.subtitle-appearance";
 
 export const SUBTITLE_APPEARANCE_CHANGE_EVENT =
-  "nyumatflix:subtitle-appearance-change";
+  "tvtvme:subtitle-appearance-change";
 
 let cachedSnapshot: SubtitleAppearance | null = null;
 
@@ -52,7 +51,6 @@ export const setSubtitleAppearance = (
     window.dispatchEvent(
       new CustomEvent(SUBTITLE_APPEARANCE_CHANGE_EVENT, { detail: clamped }),
     );
-    void patchUserSettings({ subtitleAppearance: clamped });
   }
 
   return clamped;
@@ -67,7 +65,6 @@ export const resetSubtitleAppearance = (): SubtitleAppearance => {
         detail: DEFAULT_SUBTITLE_APPEARANCE,
       }),
     );
-    void patchUserSettings({ subtitleAppearance: DEFAULT_SUBTITLE_APPEARANCE });
   }
 
   return DEFAULT_SUBTITLE_APPEARANCE;

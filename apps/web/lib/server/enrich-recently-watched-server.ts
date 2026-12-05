@@ -2,9 +2,10 @@ import "server-only";
 
 import {
   getCachedAnilistTvMedia,
-  getCachedAnilistTvShowDetail,
+  mapAniListStatus,
   type AniListTvMedia,
 } from "@/lib/anilist-tv-detail";
+import { getAniListTitle, type AniListMedia } from "@/lib/anilist-shared";
 import { getTmdbIdFromFribb } from "@/lib/fribb-mapping";
 import {
   getCachedMovieDetail,
@@ -17,8 +18,10 @@ import type {
 } from "@/lib/playback/enrich-recently-watched";
 import { shouldPreferAnilistWatchlistMedia } from "@/lib/watchlist/anilist-watchlist-id";
 import { resolveTmdbShowToAnilistId } from "@/lib/anime/cross-id-resolver";
-import { enrichLocalizedCatalogBackdrops } from "@/lib/server/enrich-catalog-backdrops";
+import { pickLocalizedCatalogBackdropPath } from "@/lib/catalog-hub-backdrop";
+import { loadTmdbImages } from "@/lib/server/enrich-catalog-backdrops";
 import { isAnime } from "@/utils/anilist-helpers";
+import type { GetImagesResponse } from "@/tmdb/models";
 
 export type TvDetailEnrichmentResult = {
   detail: TvDetailForEnrichment;
@@ -32,30 +35,29 @@ export type TvDetailFetcher = (
   seasonNumber?: number | null,
 ) => Promise<TvDetailEnrichmentResult>;
 
-const withLocalizedTmdbBackdrop = async <
-  T extends { id?: number; backdrop_path?: string | null },
->(
-  detail: T,
+const startLocalizedBackdrop = (
+  id: number,
   mediaType: "movie" | "tv",
-  fallbackId: number,
-): Promise<T> => {
-  const id =
-    typeof detail.id === "number" && detail.id > 0 ? detail.id : fallbackId;
-  const [enriched] = await enrichLocalizedCatalogBackdrops([
-    {
-      id,
-      media_type: mediaType,
-      backdrop_path: detail.backdrop_path,
-    },
-  ]);
-  if (
-    !enriched?.backdrop_path ||
-    enriched.backdrop_path === detail.backdrop_path
-  ) {
+): Promise<GetImagesResponse | null> =>
+  loadTmdbImages(id, mediaType).catch(() => null);
+
+const applyLocalizedBackdrop = <T extends { backdrop_path?: string | null }>(
+  detail: T,
+  images: GetImagesResponse | null,
+): T => {
+  if (!images) {
     return detail;
   }
 
-  return { ...detail, backdrop_path: enriched.backdrop_path };
+  const picked = pickLocalizedCatalogBackdropPath({
+    backdrop_path: detail.backdrop_path,
+    images,
+  });
+  if (!picked.path || picked.path === detail.backdrop_path) {
+    return detail;
+  }
+
+  return { ...detail, backdrop_path: picked.path };
 };
 
 const readTvDetailName = (
@@ -68,33 +70,50 @@ const readTvDetailName = (
   return detail.name;
 };
 
+/**
+ * Card-only projection of AniList media. The full `getCachedAnilistTvShowDetail`
+ * resolves the whole franchise (AniList + TMDB season/episode enrichment) which
+ * is unnecessary for a continue-watching card and dominates cold-load latency.
+ */
+const anilistMediaToTvDetail = (
+  media: AniListTvMedia,
+): TvDetailForEnrichment => {
+  const year = media.startDate?.year ?? media.seasonYear;
+  return {
+    name: getAniListTitle(media as AniListMedia),
+    backdrop_path: media.bannerImage ?? null,
+    poster_path:
+      media.coverImage?.extraLarge ?? media.coverImage?.large ?? null,
+    vote_average:
+      typeof media.averageScore === "number"
+        ? media.averageScore / 10
+        : undefined,
+    first_air_date: year ? `${year}-01-01` : undefined,
+    genres: (media.genres ?? []).map((name, index) => ({
+      id: 16_000 + index,
+      name,
+    })),
+    genre_ids: [16],
+    status: mapAniListStatus(media.status),
+    sourceAnilistId: media.id,
+  };
+};
+
 const loadAnilistBackedTvDetail = async (
   contentId: number,
   mappedTmdbId: number | null,
 ): Promise<TvDetailEnrichmentResult> => {
-  let anilistMedia: AniListTvMedia | null = null;
-  try {
-    anilistMedia = await getCachedAnilistTvMedia(contentId);
-  } catch {
-    anilistMedia = null;
-  }
-
   const tmdbLookupId = mappedTmdbId ?? contentId;
-  const [tmdbDetail, anilistDetail] = await Promise.all([
+  const [tmdbDetail, anilistMedia] = await Promise.all([
     getCachedTvShowDetail(String(tmdbLookupId), {
       append: "shell",
     }),
-    anilistMedia
-      ? getCachedAnilistTvShowDetail(String(contentId), {
-          acceptBareNumeric: true,
-        })
-      : Promise.resolve(null),
+    getCachedAnilistTvMedia(contentId).catch(() => null),
   ]);
 
   const tmdbName = readTvDetailName(tmdbDetail);
 
   if (
-    anilistDetail &&
     anilistMedia &&
     shouldPreferAnilistWatchlistMedia({
       anilistMedia,
@@ -104,18 +123,21 @@ const loadAnilistBackedTvDetail = async (
       contentId,
     })
   ) {
-    return { detail: anilistDetail, catalog: "anime" };
+    return { detail: anilistMediaToTvDetail(anilistMedia), catalog: "anime" };
   }
 
   if (tmdbDetail && tmdbName) {
     return {
-      detail: await withLocalizedTmdbBackdrop(tmdbDetail, "tv", tmdbLookupId),
+      detail: applyLocalizedBackdrop(
+        tmdbDetail,
+        await startLocalizedBackdrop(tmdbLookupId, "tv"),
+      ),
       catalog: null,
     };
   }
 
-  if (anilistDetail) {
-    return { detail: anilistDetail, catalog: "anime" };
+  if (anilistMedia) {
+    return { detail: anilistMediaToTvDetail(anilistMedia), catalog: "anime" };
   }
 
   return null;
@@ -141,16 +163,15 @@ const loadTvDetailForEnrichment = async (
     return result ? { ...result, sourceAnilistId: contentId } : null;
   }
 
-  const tmdbDetail = await getCachedTvShowDetail(String(contentId), {
-    append: "shell",
-  });
+  const [tmdbDetail, images] = await Promise.all([
+    getCachedTvShowDetail(String(contentId), {
+      append: "shell",
+    }),
+    startLocalizedBackdrop(contentId, "tv"),
+  ]);
   const tmdbName = readTvDetailName(tmdbDetail);
   if (tmdbDetail && tmdbName) {
-    const localizedDetail = await withLocalizedTmdbBackdrop(
-      tmdbDetail,
-      "tv",
-      contentId,
-    );
+    const localizedDetail = applyLocalizedBackdrop(tmdbDetail, images);
     if (isAnime(localizedDetail)) {
       // Genre-detected anime on a TMDB id: `contentId` is NOT an AniList id.
       // Resolve the real mapping (cached) or leave null — the href then
@@ -195,21 +216,25 @@ export const fetchTvDetailForEnrichment = loadTvDetailForEnrichment;
 const fetchServerMovieDetail = async (
   contentId: number,
 ): Promise<MovieDetailForEnrichment | null> => {
-  const detail = await getCachedMovieDetail(String(contentId), {
-    append: "shell",
-  });
+  const [detail, images] = await Promise.all([
+    getCachedMovieDetail(String(contentId), {
+      append: "shell",
+    }),
+    startLocalizedBackdrop(contentId, "movie"),
+  ]);
   if (!detail) {
     return null;
   }
 
   if ("title" in detail && typeof detail.title === "string") {
-    const localized = await withLocalizedTmdbBackdrop(
-      detail,
-      "movie",
-      contentId,
-    );
+    const localized = applyLocalizedBackdrop(detail, images);
     return {
       title: detail.title,
+      original_title:
+        "original_title" in detail && typeof detail.original_title === "string"
+          ? detail.original_title
+          : undefined,
+      adult: "adult" in detail && detail.adult === true,
       backdrop_path: localized.backdrop_path,
       poster_path: detail.poster_path,
       vote_average: detail.vote_average,

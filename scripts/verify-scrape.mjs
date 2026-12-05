@@ -3,7 +3,7 @@
 const TMDB_IDS = [550, 27205, 603];
 const BASE_URL = process.env.SCRAPE_TEST_BASE_URL ?? "http://localhost:3000";
 
-const providers = ["vidking", "vidsrc", "2embed"];
+const providers = ["vidsrc", "bingr", "2embed"];
 
 const postScrape = async (providerId, tmdbId) => {
   const response = await fetch(`${BASE_URL}/api/scrape`, {

@@ -16,28 +16,48 @@ import {
 } from "@/lib/playback/recently-watched";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
+import { useSession } from "next-auth/react";
+import { getSignedInLedgerUserId } from "@/lib/playback/progress-ledger-facade";
 
 export function useWatchHistory(scope: RecentlyWatchedScope = "all") {
   const hydrated = useIsHydrated();
+  const { data: session, status: sessionStatus } = useSession();
+  const userId = session?.user?.id;
   const progressRevision = usePlaybackProgressRevision();
   const mediaTypes = mediaTypesForScope(scope);
   const watchlistEnabled = useSignedInWatchlistEnabled();
 
   const watchlistQuery = useQuery({
     ...watchlistQueryOptions(),
+    queryKey: [...queryKeys.watchlist(), "account", userId ?? null],
     enabled: watchlistEnabled,
   });
 
   const stubs = useMemo(() => {
-    if (!hydrated) {
+    if (
+      !hydrated ||
+      sessionStatus === "loading" ||
+      getSignedInLedgerUserId() !== (userId ?? null)
+    ) {
       return null;
     }
 
-    return collectLocalWatchHistoryStubs(watchlistQuery.data ?? [], {
-      limit: WATCH_HISTORY_LIMIT,
-      mediaTypes,
-    });
-  }, [hydrated, watchlistQuery.data, mediaTypes, progressRevision]);
+    return collectLocalWatchHistoryStubs(
+      watchlistEnabled ? (watchlistQuery.data ?? []) : [],
+      {
+        limit: WATCH_HISTORY_LIMIT,
+        mediaTypes,
+      },
+    );
+  }, [
+    hydrated,
+    sessionStatus,
+    userId,
+    watchlistEnabled,
+    watchlistQuery.data,
+    mediaTypes,
+    progressRevision,
+  ]);
 
   const stubsKey = useMemo(
     () =>
@@ -51,7 +71,13 @@ export function useWatchHistory(scope: RecentlyWatchedScope = "all") {
   );
 
   const itemsQuery = useQuery({
-    queryKey: [...queryKeys.watchlist(), "watch-history", scope, stubsKey],
+    queryKey: [
+      ...queryKeys.watchlist(),
+      "watch-history",
+      userId ?? null,
+      scope,
+      stubsKey,
+    ],
     queryFn: () =>
       enrichRecentlyWatchedStubsChunked(
         stubs ?? [],
@@ -63,14 +89,16 @@ export function useWatchHistory(scope: RecentlyWatchedScope = "all") {
 
   const items = useMemo(
     () =>
-      (itemsQuery.data ?? []).filter((item) =>
+      (stubs?.length ? (itemsQuery.data ?? []) : []).filter((item) =>
         matchesRecentlyWatchedScope(item, scope),
       ),
-    [itemsQuery.data, scope],
+    [itemsQuery.data, scope, stubs],
   );
 
   const isLoading =
     !hydrated ||
+    sessionStatus === "loading" ||
+    getSignedInLedgerUserId() !== (userId ?? null) ||
     (watchlistEnabled && watchlistQuery.isLoading) ||
     (Boolean(stubs?.length) && itemsQuery.isLoading);
 

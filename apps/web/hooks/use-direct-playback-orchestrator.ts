@@ -6,8 +6,6 @@ import { usePlayerEngine } from "@/hooks/use-movi-preview";
 
 import {
   classifyStreamFailure,
-  findNextViableStream,
-  streamAdvanceNote,
   type EngineErrorKind,
   type PlaybackFailureReason,
 } from "@/lib/direct/playbackFailure";
@@ -19,10 +17,10 @@ import {
   shouldRetainMoviEngine,
   type DirectEngineSelectionOptions,
   type DirectPlaybackEngine,
-} from "@nyumatflix/playback";
+} from "@tvtvme/playback";
 import { prefetchMoviMediaBytes } from "@/lib/player/prefetch-player-media";
 import { streamIdentity } from "@/lib/direct/streamUtils";
-import type { DirectStream } from "@nyumatflix/playback";
+import type { DirectStream } from "@tvtvme/playback";
 
 type UseDirectPlaybackOrchestratorOptions = {
   stream: DirectStream;
@@ -83,76 +81,58 @@ export function useDirectPlaybackOrchestrator({
   activeStreamRef.current = activeStream;
 
   const exhaustActiveStream = useCallback(
-    async (lastEngine: DirectPlaybackEngine | null) => {
+    (lastEngine: DirectPlaybackEngine | null) => {
       if (advancingRef.current) return;
       advancingRef.current = true;
-      setFailed(false);
       setBuffering(true);
 
       const current = activeStreamRef.current;
-      const reason = await classifyStreamFailure(
-        current,
-        lastEngine,
-        lastErrorKindRef.current,
+      triedStreamsRef.current.add(streamIdentity(current));
+      const next = candidateListRef.current.find(
+        (candidate) => !triedStreamsRef.current.has(streamIdentity(candidate)),
       );
-
-      const next = await findNextViableStream(
-        candidateListRef.current,
-        triedStreamsRef.current,
-      );
-
-      if (next.kind === "stream") {
-        triedStreamsRef.current.add(streamIdentity(next.stream));
-        setStatusNote(streamAdvanceNote(reason, next.stream.name));
-        setFailureReason(null);
+      if (next) {
         setFailed(false);
-        setActiveStream(next.stream);
+        setFailureReason(null);
+        setStatusNote(null);
         advancingRef.current = false;
+        setActiveStream(next);
         return;
       }
 
-      if (lastErrorKindRef.current === "timeout") {
-        triedEnginesRef.current = new Set();
-        const initial = selectInitialEngine(current, engineSelection);
-        readyReportedRef.current = false;
-        setStatusNote("Still starting…");
-        setFailureReason(null);
-        setFailed(false);
-        setBuffering(true);
-        setPlaybackAttempt((attempt) => attempt + 1);
-        setEngine(initial);
-        setEngineLabel(
-          initial
-            ? playbackEngineLabel(initial, engineSourceUrl(current, initial))
-            : "Unavailable",
+      void (async () => {
+        const reason = await classifyStreamFailure(
+          current,
+          lastEngine,
+          lastErrorKindRef.current,
         );
+        setFailureReason(reason);
+        setFailed(true);
+        setBuffering(false);
+        setStatusNote(null);
         advancingRef.current = false;
-        return;
-      }
-
-      const finalReason =
-        triedStreamsRef.current.size > 1 ? next.reason : reason;
-      setFailureReason(finalReason);
-      setFailed(true);
-      setBuffering(false);
-      setStatusNote(null);
-      advancingRef.current = false;
-      onExhaustedRef.current?.();
+        onExhaustedRef.current?.();
+      })();
     },
-    [engineSelection],
+    [],
   );
 
+  const incomingKey = streamIdentity(stream);
+  const incomingStreamRef = useRef(stream);
+  incomingStreamRef.current = stream;
+
   useEffect(() => {
-    setActiveStream(stream);
-    triedStreamsRef.current = new Set([streamIdentity(stream)]);
+    const incoming = incomingStreamRef.current;
+    setActiveStream(incoming);
+    triedStreamsRef.current = new Set([streamIdentity(incoming)]);
     advancingRef.current = false;
     setStatusNote(null);
     setFailureReason(
-      selectInitialEngine(stream, engineSelection) === null
+      selectInitialEngine(incoming, engineSelection) === null
         ? "no_engine"
         : null,
     );
-  }, [engineSelection, stream]);
+  }, [engineSelection, incomingKey]);
 
   useEffect(() => {
     triedEnginesRef.current = new Set();
@@ -174,14 +154,8 @@ export function useDirectPlaybackOrchestrator({
   }, [activeStream, engineSelection, exhaustActiveStream]);
 
   useEffect(() => {
-    if (!activeStream.fallbackUrl) return;
-    if (shouldRetainMoviEngine(activeStream)) return;
-    void fetch(activeStream.fallbackUrl).catch(() => undefined);
-  }, [activeStream]);
-
-  useEffect(() => {
     if (engine !== "movi") return;
-    prefetchMoviMediaBytes(engineSourceUrl(activeStream, "movi"));
+    return prefetchMoviMediaBytes(engineSourceUrl(activeStream, "movi"));
   }, [activeStream, engine]);
 
   const handleEngineReady = useCallback(() => {

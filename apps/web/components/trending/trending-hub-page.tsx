@@ -36,9 +36,7 @@ export async function TrendingHubPage() {
       backdrop={backdrop}
       heroBackdrops={heroBackdrops}
     >
-      <Suspense fallback={<IndexFeatureHeroFallback />}>
-        <TrendingFeatureHero />
-      </Suspense>
+      <TrendingFeatureHero hubFeature={hubFeature} />
 
       <Suspense fallback={<RecentlyWatchedRowFallback bleed />}>
         <RecentlyWatchedRow bleed />

@@ -1,5 +1,13 @@
+import { Effect, Scheduler } from "effect";
+
+import { fetchEffect, runEffect } from "@/lib/effect";
+import { VIDNEST_SCRAPE_RESOLVERS } from "@/lib/scrape/providers/vidnest";
 import { scrapePreferProxyHostname } from "@/lib/scrape/proxy-hosts";
 import { scrapeProxyDispatcher, scrapeProxyUrl } from "@/lib/scrape/proxy";
+import {
+  VIDNEST_NEW_API_ORIGIN,
+  appendVidnestStreamNonce,
+} from "@/lib/scrape/vidnest-stream-nonce";
 import {
   VIDEO_SERVER_HEALTH_MAX_BATCH_SIZE,
   VIDEO_SERVER_HEALTH_TIMEOUT_MS,
@@ -15,29 +23,17 @@ const ALLOWED_VIDEO_SERVER_HOSTS = new Set([
   "vidsrc.wtf",
   "viduki.net",
   "www.viduki.net",
-  "multiembed.mov",
-  "www.multiembed.mov",
   "www.2embed.cc",
-  "111movies.com",
   "vidnest.fun",
   "vidfast.pro",
-  "player.videasy.net",
-  "www.vidking.net",
-  "vixsrc.to",
   "vidlink.pro",
   "www.vidcore.org",
-  "1embed.cc",
   "vidlux.xyz",
   "hentaini.com",
+  "anikino.net",
 ]);
 
-const VIDNEST_RESOLVERS = [
-  "movies5f",
-  "hollymoviehd",
-  "videasy",
-  "klikxxi",
-  "moviesapi",
-] as const;
+const VIDNEST_HEALTH_RESOLVERS = VIDNEST_SCRAPE_RESOLVERS.slice(0, 4);
 
 export type VideoServerHealthState = "available" | "unavailable" | "unknown";
 
@@ -89,11 +85,6 @@ async function fetchBounded(
   headers?: HeadersInit,
   signal?: AbortSignal,
 ): Promise<Response> {
-  const timeoutSignal = AbortSignal.timeout(VIDEO_SERVER_HEALTH_TIMEOUT_MS);
-  const combinedSignal = signal
-    ? AbortSignal.any([signal, timeoutSignal])
-    : timeoutSignal;
-
   let hostname = "";
   try {
     hostname = new URL(url).hostname;
@@ -106,16 +97,46 @@ async function fetchBounded(
       ? scrapeProxyDispatcher()
       : undefined;
 
-  return fetch(url, {
-    method: "GET",
-    headers,
-    redirect: "follow",
-    signal: combinedSignal,
-    cache: "no-store",
-    // @ts-expect-error undici dispatcher for gluetun egress
-    dispatcher: proxyDispatcher,
-  });
+  // timeoutFail forks its fibers. Flush them before yielding so the caller
+  // signal is already attached when the caller aborts in the same turn.
+  const scheduler = new Scheduler.SyncScheduler();
+  const pending = runEffect(
+    fetchEffect({
+      service: "video-server-health",
+      input: url,
+      timeoutMs: VIDEO_SERVER_HEALTH_TIMEOUT_MS,
+      init: {
+        method: "GET",
+        headers,
+        redirect: "follow",
+        signal,
+        cache: "no-store",
+        dispatcher: proxyDispatcher,
+      },
+    }).pipe(Effect.withScheduler(scheduler)),
+  );
+  scheduler.flush();
+  return pending;
 }
+
+const vidnestResolverPayloadLooksValid = (body: unknown): boolean => {
+  if (typeof body !== "object" || body === null) {
+    return false;
+  }
+
+  const record = body as Record<string, unknown>;
+  if (typeof record.data === "string" && record.data.length > 0) {
+    return true;
+  }
+
+  return (
+    record.v === 2 &&
+    typeof record.d === "string" &&
+    record.d.length > 0 &&
+    typeof record.n === "string" &&
+    record.n.length > 0
+  );
+};
 
 function parseVidnestPath(url: URL): string | null {
   const parts = url.pathname.split("/").filter(Boolean);
@@ -150,11 +171,13 @@ async function checkVidnest(
 
   const resolvers = mediaPath.startsWith("anime/")
     ? (["hianime"] as const)
-    : VIDNEST_RESOLVERS;
+    : VIDNEST_HEALTH_RESOLVERS;
   const attempts = await Promise.allSettled(
     resolvers.map(async (resolver) => {
       const response = await fetchBounded(
-        `https://new.vidnest.fun/${resolver}/${mediaPath}`,
+        appendVidnestStreamNonce(
+          `${VIDNEST_NEW_API_ORIGIN}/${resolver}/${mediaPath}`,
+        ),
         {
           Accept: "application/json",
           Referer: "https://vidnest.fun/",
@@ -168,12 +191,7 @@ async function checkVidnest(
       }
 
       const body = (await response.json()) as unknown;
-      const resolved =
-        typeof body === "object" &&
-        body !== null &&
-        "data" in body &&
-        typeof body.data === "string" &&
-        body.data.length > 0;
+      const resolved = vidnestResolverPayloadLooksValid(body);
       return { resolved, status: response.status };
     }),
   );
@@ -299,28 +317,6 @@ async function check2Embed(
   }
 }
 
-async function checkMultiembed(
-  value: string,
-  signal?: AbortSignal,
-): Promise<VideoServerHealthResult> {
-  try {
-    const response = await fetchBounded(
-      value,
-      { Accept: "text/html,application/xhtml+xml" },
-      signal,
-    );
-    const status = response.status;
-    await response.body?.cancel();
-
-    if (status >= 200 && status < 400) {
-      return result("available", status, "http-status");
-    }
-    return result("unavailable", status, "http-status");
-  } catch {
-    return result("unknown", null, "network");
-  }
-}
-
 export async function checkVideoServerUrl(
   value: string,
   signal?: AbortSignal,
@@ -330,14 +326,7 @@ export async function checkVideoServerUrl(
   if (url.hostname === "vidnest.fun") return checkVidnest(url, signal);
   if (url.hostname === "www.2embed.cc") return check2Embed(value, signal);
   if (
-    url.hostname === "multiembed.mov" ||
-    url.hostname === "www.multiembed.mov"
-  ) {
-    return checkMultiembed(value, signal);
-  }
-  if (
     url.hostname === "vsembed.ru" ||
-    url.hostname === "player.videasy.net" ||
     url.hostname === "vidsrc.wtf" ||
     url.hostname === "www.vidsrc.wtf" ||
     url.hostname === "viduki.net" ||

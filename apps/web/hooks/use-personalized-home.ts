@@ -3,12 +3,14 @@
 import { queryStaleTime } from "@/lib/cache-policy";
 import {
   fetchPersonalizedHome,
+  PERSONALIZED_HOME_STALE_MS,
   type PersonalizedHomeData,
 } from "@/lib/personalization/personalized-home-client";
 import { queryKeys } from "@/lib/query-keys";
+import type { PersonalizedHomeSection } from "@/lib/personalization/personalized-home-types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 const emptyPersonalizedHome: PersonalizedHomeData = {
   recentlyWatched: [],
@@ -16,17 +18,26 @@ const emptyPersonalizedHome: PersonalizedHomeData = {
   becauseYouWatched: null,
 };
 
-export function usePersonalizedHome(options?: { enabled?: boolean }) {
+export function usePersonalizedHome(options?: {
+  enabled?: boolean;
+  section?: PersonalizedHomeSection;
+  initialData?: PersonalizedHomeData;
+}) {
   const queryClient = useQueryClient();
   const { data: session, status: sessionStatus } = useSession();
-  const isSignedIn = Boolean(session?.user?.id);
+  const userId = session?.user?.id;
+  const isSignedIn = Boolean(userId);
   const enabled = options?.enabled ?? true;
+  const section = options?.section;
+  const initialData = options?.initialData;
+  const [initialDataUpdatedAt] = useState(() => Date.now());
 
   const query = useQuery({
-    queryKey: queryKeys.personalizedHome(),
-    queryFn: fetchPersonalizedHome,
+    queryKey: queryKeys.personalizedHome(userId, section),
+    queryFn: ({ signal }) => fetchPersonalizedHome({ section, signal }),
     enabled: enabled && isSignedIn,
-    staleTime: queryStaleTime(5 * 60_000),
+    ...(initialData ? { initialData, initialDataUpdatedAt } : {}),
+    staleTime: queryStaleTime(PERSONALIZED_HOME_STALE_MS),
     refetchOnWindowFocus: false,
     refetchOnMount: false,
   });
@@ -37,14 +48,20 @@ export function usePersonalizedHome(options?: { enabled?: boolean }) {
     });
   }, [queryClient]);
 
-  const data = query.data ?? emptyPersonalizedHome;
+  const data = isSignedIn
+    ? (query.data ?? initialData ?? emptyPersonalizedHome)
+    : (initialData ?? emptyPersonalizedHome);
 
   return {
     recentlyWatched: data.recentlyWatched,
     upNext: data.upNext,
     becauseYouWatched: data.becauseYouWatched,
     isLoading:
-      enabled && isSignedIn && (sessionStatus === "loading" || query.isLoading),
+      !initialData &&
+      enabled &&
+      isSignedIn &&
+      (sessionStatus === "loading" || query.isLoading),
+    isError: isSignedIn && query.isError,
     isSignedIn,
     invalidate,
   };

@@ -9,7 +9,7 @@ import {
   type DirectSseStream,
 } from "@/lib/direct/scrape-sse";
 import { ensureDirectSession } from "@/lib/direct/session";
-import type { DirectStream, DirectStreamsResponse } from "@nyumatflix/playback";
+import type { DirectStream, DirectStreamsResponse } from "@tvtvme/playback";
 import type { ProgressiveDirectStreamRequest } from "@/lib/direct/progressive-streams-request";
 
 export type CollectDirectStreamsClientOptions = {

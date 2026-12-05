@@ -1,8 +1,13 @@
 import { fetchAnilistMediaMeta, type AnilistMediaMeta } from "../anilist-meta";
+import { preferredAudioLangForTranslation } from "../audio-preference";
 import { expandAdultAnimeSlugAliases } from "../adult-title-slug-aliases";
 import type { AnimeScrapeInput, AnimeScrapeResult } from "../types";
 import type { ScrapeQuality } from "../../types";
 import { cancelResponseBody, scrapeFetch } from "../../fetch";
+import {
+  MEGAPLAY_ORIGIN,
+  resolveMegaplayEmbedStream,
+} from "../../megaplay-sources";
 import {
   SCRAPE_PLAY_PROBE_TIMEOUT_MS,
   probeScrapePlaybackPath,
@@ -33,59 +38,21 @@ type AnipmCatalogTitleResponse = {
   sources?: AnipmCatalogSource[];
 };
 
-type AnipmDirectKind = "file" | "hls" | "dash";
-
-type AnipmSrcServer = {
-  kind?: string;
+type AnipmBackupEmbed = {
+  available?: boolean;
   url?: string;
-  provider?: string;
-  name?: string;
+  direct?: { stream?: string };
 };
 
-type AnipmSrcServersResponse = {
-  sub?: AnipmSrcServer[];
-  dub?: AnipmSrcServer[];
+type AnipmPlaybackBootstrap = {
+  core?: { malId?: number };
+  backupEmbed?: AnipmBackupEmbed;
 };
 
 type ResolvedAnipmStream = {
   streamUrl: string;
   streamKind: StreamKind;
   label: string;
-};
-
-const isAnipmDirectKind = (
-  value: string | undefined,
-): value is AnipmDirectKind =>
-  value === "file" || value === "hls" || value === "dash";
-
-const anipmStreamKind = (kind: AnipmDirectKind): StreamKind => {
-  switch (kind) {
-    case "file":
-      return "mp4";
-    case "hls":
-      return "hls";
-    case "dash":
-      return "dash";
-    default: {
-      const exhaustive: never = kind;
-      return exhaustive;
-    }
-  }
-};
-
-const rankAnipmKind = (kind: AnipmDirectKind): number => {
-  switch (kind) {
-    case "file":
-      return 3;
-    case "hls":
-      return 2;
-    case "dash":
-      return 1;
-    default: {
-      const exhaustive: never = kind;
-      return exhaustive;
-    }
-  }
 };
 
 export const toAnipmEpisodeSlug = (
@@ -280,86 +247,105 @@ const scrapeAnipmHentai = async (
 
 const scrapeAnipmAnime = async (
   input: AnimeScrapeInput,
-  meta: AnilistMediaMeta,
 ): Promise<AnimeScrapeResult> => {
   const providerId = "anipm" as const;
-  const params = new URLSearchParams({
-    title: meta.english ?? meta.romaji ?? meta.titles[0] ?? "",
-    ep: String(input.episodeNumber),
-    anilistId: String(input.anilistId),
-  });
+  const lang = input.translationType === "dub" ? "dub" : "sub";
 
-  const serversResponse = await scrapeFetch(
-    `${ANIPM_API}/anime/src/servers?${params.toString()}`,
+  // New ani.pm exposes no direct server list; the reliable source is the
+  // `backupEmbed` returned by playback-bootstrap (MegaPlay / Settlar).
+  const bootstrap = await scrapeFetch(
+    `${ANIPM_API}/anime/playback-bootstrap/anilist/${input.anilistId}?ep=${input.episodeNumber}&lang=${lang}&backup=1`,
     {
-      headers: { Referer: `${ANIPM_ORIGIN}/` },
+      headers: {
+        Accept: "application/json",
+        Referer: `${ANIPM_ORIGIN}/`,
+      },
       timeoutMs: ANIPM_SERVER_TIMEOUT_MS,
       retryAttempts: 1,
+      signal: input.signal,
     },
   );
 
-  if (!serversResponse.ok) {
-    await cancelResponseBody(serversResponse);
+  if (!bootstrap.ok) {
+    await cancelResponseBody(bootstrap);
     return {
       ok: false,
       providerId,
-      error: `ani.pm servers failed (${serversResponse.status})`,
+      error: `ani.pm playback-bootstrap failed (${bootstrap.status})`,
     };
   }
 
-  const serversPayload =
-    (await serversResponse.json()) as AnipmSrcServersResponse;
-  const lane =
-    input.translationType === "dub"
-      ? (serversPayload.dub ?? [])
-      : (serversPayload.sub ?? []);
-
-  const toAbsolute = (url: string) =>
-    url.startsWith("http") ? url : `${ANIPM_ORIGIN}${url}`;
-
-  const playable = lane
-    .filter(
-      (
-        server,
-      ): server is AnipmSrcServer & { kind: AnipmDirectKind; url: string } =>
-        Boolean(server.url) && isAnipmDirectKind(server.kind),
-    )
-    .sort((left, right) => rankAnipmKind(right.kind) - rankAnipmKind(left.kind))
-    .map((server) => ({
-      streamUrl: toAbsolute(server.url),
-      streamKind: anipmStreamKind(server.kind),
-      label: server.name?.trim() || server.provider?.trim() || server.kind,
-    }));
-
-  if (playable.length === 0) {
-    return { ok: false, providerId, error: "ani.pm direct file missing" };
+  const payload = (await bootstrap.json()) as AnipmPlaybackBootstrap;
+  const backup = payload.backupEmbed;
+  if (!backup?.available) {
+    return {
+      ok: false,
+      providerId,
+      error: "ani.pm backup embed unavailable",
+    };
   }
 
-  const referer = `${ANIPM_ORIGIN}/`;
-  const primary = await firstPlayableAnipmStream(playable, referer);
-  if (!primary) {
-    return { ok: false, providerId, error: "ani.pm direct file missing" };
+  const preferredAudioLang = preferredAudioLangForTranslation(
+    input.translationType,
+  );
+
+  if (backup.url) {
+    const resolved = await resolveMegaplayEmbedStream(backup.url);
+    if (resolved) {
+      const streamReferer = `${MEGAPLAY_ORIGIN}/`;
+      const ok = await probeScrapePlaybackPath(
+        { url: resolved.streamUrl, referer: streamReferer },
+        "hls",
+        {
+          timeoutMs: ANIPM_CANDIDATE_TIMEOUT_MS,
+          retryAttempts: 1,
+          signal: input.signal,
+        },
+      );
+      if (ok) {
+        return {
+          ok: true,
+          providerId,
+          validated: true,
+          streamUrl: resolved.streamUrl,
+          streamKind: "hls",
+          referer: streamReferer,
+          subtitles: resolved.subtitles,
+          preferredAudioLang,
+        };
+      }
+    }
   }
 
-  const qualities: ScrapeQuality[] = playable
-    .filter(
-      (stream) =>
-        stream.streamKind === primary.streamKind &&
-        stream.streamUrl !== primary.streamUrl,
-    )
-    .map((stream, index) => ({
-      label: stream.label || `Source ${index + 2}`,
-      url: stream.streamUrl,
-    }));
+  const settlar = backup.direct?.stream;
+  if (settlar) {
+    const streamReferer = `${ANIPM_ORIGIN}/`;
+    const ok = await probeScrapePlaybackPath(
+      { url: settlar, referer: streamReferer },
+      "hls",
+      {
+        timeoutMs: ANIPM_CANDIDATE_TIMEOUT_MS,
+        retryAttempts: 1,
+        signal: input.signal,
+      },
+    );
+    if (ok) {
+      return {
+        ok: true,
+        providerId,
+        validated: true,
+        streamUrl: settlar,
+        streamKind: "hls",
+        referer: streamReferer,
+        preferredAudioLang,
+      };
+    }
+  }
 
   return {
-    ok: true,
+    ok: false,
     providerId,
-    validated: true,
-    streamUrl: primary.streamUrl,
-    streamKind: primary.streamKind,
-    referer,
-    qualities: qualities.length > 0 ? qualities : undefined,
+    error: "ani.pm backup stream unplayable",
   };
 };
 
@@ -382,7 +368,7 @@ export async function scrapeAnipm(
       return scrapeAnipmHentai(input, meta);
     }
 
-    return scrapeAnipmAnime(input, meta);
+    return scrapeAnipmAnime(input);
   } catch (error) {
     return {
       ok: false,

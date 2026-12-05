@@ -29,6 +29,32 @@ export function unwrapDirectProxyPath(pathOrUrl: string): string {
   return pathOrUrl;
 }
 
+export function readAccessTokenFromUrl(url: string): string | null {
+  try {
+    const token = new URL(url, "http://local.invalid").searchParams.get(
+      "access_token",
+    );
+    return token && token.length > 0 ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+const DIRECT_PROXY_TRANSCODE_HLS_RESOURCE =
+  /^\/api\/direct\/transcode\/hls\/(init\.mp4|segment\.m4s)$/;
+
+export function isDirectProxyTranscodeHlsResource(pathname: string): boolean {
+  return DIRECT_PROXY_TRANSCODE_HLS_RESOURCE.test(pathname);
+}
+
+export function hasSignedTranscodeResourceQuery(
+  searchParams: URLSearchParams,
+): boolean {
+  const sig = searchParams.get("sig")?.trim();
+  const exp = searchParams.get("exp")?.trim();
+  return Boolean(sig && exp);
+}
+
 export function appendAccessToken(url: string, token: string): string {
   const parsed = new URL(url, "http://local.invalid");
   parsed.searchParams.set("access_token", token);
@@ -88,24 +114,13 @@ export function isClientDirectPlaybackUrl(playUrl: string): boolean {
   }
 }
 
-import { appendAccessTokenToTranscodePlaylist } from "@/lib/direct/transcode-hls-auth";
-
-/** Rewrite calluspirates-relative HLS paths for same-origin NyumatFlix proxy. */
-export function rewriteDirectProxyPlaylist(
-  body: string,
-  accessToken?: string,
-): string {
-  let rewritten = body
+/** Rewrite calluspirates-relative HLS paths for same-origin tvtvme proxy. */
+export function rewriteDirectProxyPlaylist(body: string): string {
+  return body
     .replaceAll("/api/transcode/", `${DIRECT_PROXY_PREFIX}/transcode/`)
     .replaceAll("/api/media?", `${DIRECT_PROXY_PREFIX}/media?`)
     .replaceAll('URI="/api/media?', `URI="${DIRECT_PROXY_PREFIX}/media?`)
     .replaceAll("URI='/api/media?", `URI='${DIRECT_PROXY_PREFIX}/media?`);
-
-  if (accessToken) {
-    rewritten = appendAccessTokenToTranscodePlaylist(rewritten, accessToken);
-  }
-
-  return rewritten;
 }
 
 export function shouldRewriteDirectProxyPlaylist(pathname: string): boolean {

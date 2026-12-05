@@ -5,11 +5,18 @@ import {
   SCRAPE_PLAY_PROBE_TIMEOUT_MS,
   probeScrapePlaybackPath,
 } from "../playback-probe";
-import { firstOkInBatches } from "../race-first";
-import { fetchVdrkCatalogSubtitles } from "../subtitles";
+import { firstScoredOkInBatches } from "../race-first";
 import type { ScrapeMediaInput, ScrapeResult } from "../types";
+import { defaultSpokenAudioLang } from "../spoken-audio";
 import { looksLikeHlsStreamUrl } from "../stream-url-patterns";
-import { scoreVidrockSource } from "./vidrock-source-score";
+import {
+  pickVidrockAudioVersions,
+  scoreVidrockCandidate,
+  scoreVidrockSource,
+  VIDROCK_DEFAULT_LANGUAGE,
+  vidrockCandidateIsGoodEnough,
+  vidrockLanguageCode,
+} from "./vidrock-source-score";
 
 const VIDROCK_ORIGIN = "https://vidrock.net";
 export const VIDROCK_SUBTITLE_ORIGIN = "https://sub.vdrk.site";
@@ -36,6 +43,7 @@ type DecryptedSource = {
   name: string;
   type: "hls" | "mp4" | "unknown";
   url: string;
+  language: string | null;
 };
 
 const buildApiUrl = (input: ScrapeMediaInput): string => {
@@ -93,19 +101,34 @@ const decryptPayload = (payload: VidrockPayload): DecryptedSource[] => {
         name,
         type: classifyType(entry.type, url),
         url,
+        language: entry.language?.trim() || null,
       });
     } catch {
       // skip undecryptable slots
     }
   }
 
-  return sources.sort((a, b) => sourcePriority(b) - sourcePriority(a));
+  const seen = new Set<string>();
+  return sources
+    .sort((a, b) => sourcePriority(b) - sourcePriority(a))
+    .filter((source) => {
+      if (seen.has(source.url)) return false;
+      seen.add(source.url);
+      return true;
+    });
 };
 
 const resolveMp4Playlist = async (
   playlistUrl: string,
-): Promise<string | null> => {
+  signal: AbortSignal,
+): Promise<{
+  url: string;
+  kind: "hls" | "mp4";
+  playlistBody?: string;
+  resolution?: number;
+} | null> => {
   const response = await scrapeFetch(playlistUrl, {
+    signal,
     headers: {
       Accept: "application/json,*/*",
       Referer: `${VIDROCK_ORIGIN}/`,
@@ -132,14 +155,25 @@ const resolveMp4Playlist = async (
       const ranked = [...rows]
         .filter((row) => Boolean(row.url))
         .sort((a, b) => (b.resolution ?? 0) - (a.resolution ?? 0));
-      return ranked[0]?.url ?? null;
+      const best = ranked[0];
+      const url = best?.url;
+      return url
+        ? {
+            url,
+            kind: classifyType(undefined, url) === "hls" ? "hls" : "mp4",
+            resolution:
+              typeof best.resolution === "number" && best.resolution > 0
+                ? best.resolution
+                : undefined,
+          }
+        : null;
     } catch {
       return null;
     }
   }
 
   if (body.includes("#EXTM3U")) {
-    return playlistUrl;
+    return { url: playlistUrl, kind: "hls", playlistBody: body };
   }
 
   return null;
@@ -161,6 +195,7 @@ export async function scrapeVidrock(
       {
         timeoutMs: SCRAPE_PLAY_PROBE_TIMEOUT_MS,
         retryAttempts: SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
+        signal: input.signal,
       },
     );
 
@@ -192,52 +227,112 @@ export async function scrapeVidrock(
       };
     }
 
-    const subtitlesPromise = fetchVdrkCatalogSubtitles(input);
-
-    const winner = await firstOkInBatches(
-      sources,
-      async (source) => {
-        let streamUrl = source.url;
-
-        if (
-          source.type === "mp4" &&
-          !/\.mp4(?:[?#]|$)/i.test(source.url) &&
-          /\/playlist\//i.test(source.url)
-        ) {
-          const resolved = await resolveMp4Playlist(source.url);
-          if (!resolved) {
-            return null;
-          }
-          streamUrl = resolved;
-        }
-
-        const referer = `${VIDROCK_ORIGIN}/`;
-        const kind =
-          source.type === "mp4" || /\.mp4(?:[?#]|$)/i.test(streamUrl)
-            ? "mp4"
-            : "hls";
-        const ok = await probeScrapePlaybackPath(
-          { url: streamUrl, referer },
-          kind,
-        );
-        if (!ok) {
-          return null;
-        }
-
-        return { streamUrl, referer };
-      },
-      VIDROCK_PLAYABLE_CANDIDATE_BATCH,
+    // VidRock always starts on English. The Audio menu still lists the rest.
+    const preferredCode = VIDROCK_DEFAULT_LANGUAGE;
+    const preferredSources = sources.filter(
+      (source) => vidrockLanguageCode(source.language) === preferredCode,
+    );
+    const otherSources = sources.filter(
+      (source) => vidrockLanguageCode(source.language) !== preferredCode,
     );
 
+    const probeSource = async (
+      source: DecryptedSource,
+      candidateSignal: AbortSignal,
+    ) => {
+      let streamUrl = source.url;
+      let kind: "hls" | "mp4" =
+        source.type === "mp4" || /\.mp4(?:[?#]|$)/i.test(source.url)
+          ? "mp4"
+          : "hls";
+      let playlistBody: string | undefined;
+      let advertisedHeight = 0;
+
+      if (
+        source.type === "mp4" &&
+        !/\.mp4(?:[?#]|$)/i.test(source.url) &&
+        /\/playlist\//i.test(source.url)
+      ) {
+        const resolved = await resolveMp4Playlist(source.url, candidateSignal);
+        if (!resolved) {
+          return null;
+        }
+        streamUrl = resolved.url;
+        kind = resolved.kind;
+        playlistBody = resolved.playlistBody;
+        advertisedHeight = resolved.resolution ?? 0;
+      }
+
+      const referer = `${VIDROCK_ORIGIN}/`;
+      const measured: { maxVideoHeight?: number } = {};
+      const ok = await probeScrapePlaybackPath(
+        { url: streamUrl, referer },
+        kind,
+        { signal: candidateSignal, playlistBody, measured },
+      );
+      if (!ok) {
+        return null;
+      }
+
+      const height =
+        advertisedHeight > 0
+          ? advertisedHeight
+          : (measured.maxVideoHeight ?? 0);
+      return {
+        streamUrl,
+        referer,
+        height,
+        priority: scoreVidrockSource(source),
+      };
+    };
+
+    const raceSources = (candidates: DecryptedSource[]) =>
+      firstScoredOkInBatches(
+        candidates,
+        probeSource,
+        VIDROCK_PLAYABLE_CANDIDATE_BATCH,
+        {
+          signal: input.signal,
+          hedgeDelayMs: 250,
+          score: (value) =>
+            scoreVidrockCandidate({
+              height: value.height,
+              priority: value.priority,
+            }),
+          isGoodEnough: (value) => vidrockCandidateIsGoodEnough(value.height),
+        },
+      );
+
+    // Each VidRock server is one dubbed file. Probe English first so a
+    // taller Hindi encode cannot beat a playable English file.
+    // Unlabeled servers stay on the original single race.
+    const winner = preferredSources.length
+      ? ((await raceSources(preferredSources)) ??
+        (await raceSources(otherSources)))
+      : await raceSources(sources);
+
     if (winner) {
-      const subtitles = await subtitlesPromise;
+      const audioVersions = pickVidrockAudioVersions(sources, {
+        language: winner.item.language,
+        streamUrl: winner.value.streamUrl,
+      });
+      const defaultAudioLang = defaultSpokenAudioLang(
+        audioVersions,
+        winner.item.language,
+      );
+      // The subtitles endpoint enriches playback after startup. A catalog
+      // timeout must not hold an already validated video source for 8 seconds.
       return {
         ok: true,
         providerId,
         streamUrl: winner.value.streamUrl,
         referer: winner.value.referer,
+        ...(winner.value.height > 0
+          ? { maxVideoHeight: winner.value.height }
+          : {}),
+        ...(audioVersions.length > 0 ? { audioVersions } : {}),
+        ...(defaultAudioLang ? { defaultAudioLang } : {}),
         validated: true,
-        ...(subtitles.length > 0 ? { subtitles } : {}),
       };
     }
 

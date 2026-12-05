@@ -1,5 +1,13 @@
 import { isFfsHostAllowedPath } from "@/lib/ffs/ffs-host-paths";
 import { isFfsHost } from "@/lib/ffs/require-ffs-host";
+import {
+  parseAnimeAnilistRouteId,
+  isAnimeAnilistRouteId,
+} from "@/lib/anilist-route-id";
+import {
+  ANIME_ENTRY_RESOLVED_HEADER,
+  resolveAnimeEntryRedirect,
+} from "@/lib/server/anime-entry-redirect";
 import { apiRequestGuardResponse } from "@/lib/api/request-guard";
 import { DEFAULT_FLAG_VALUES } from "@/lib/flags/flag-catalog";
 import {
@@ -125,11 +133,42 @@ export async function proxy(request: NextRequest) {
     }
   }
 
+  const animeMatch = pathname.match(/^\/anime\/([^/]+)$/);
+  const animeEntryId =
+    animeMatch?.[1] && isAnimeAnilistRouteId(animeMatch[1])
+      ? parseAnimeAnilistRouteId(animeMatch[1])
+      : null;
+  let animeEntryChecked = false;
+  if (animeEntryId && animeEntryId > 0) {
+    try {
+      const decision = await resolveAnimeEntryRedirect(animeEntryId);
+      animeEntryChecked = decision.checked;
+      if (decision.href) {
+        const url = request.nextUrl.clone();
+        const target = new URL(decision.href, request.url);
+        url.pathname = target.pathname;
+        const season = target.searchParams.get("season");
+        if (season) url.searchParams.set("season", season);
+        else url.searchParams.delete("season");
+        if (url.href !== request.nextUrl.href) {
+          return NextResponse.redirect(url, 307);
+        }
+      }
+    } catch {
+      animeEntryChecked = false;
+    }
+  }
+
   const requestHeaders = new Headers(request.headers);
+  requestHeaders.delete(ANIME_ENTRY_RESOLVED_HEADER);
+  if (animeEntryChecked) {
+    requestHeaders.set(ANIME_ENTRY_RESOLVED_HEADER, "1");
+  }
   requestHeaders.set(
     "x-search-params",
     request.nextUrl.searchParams.toString(),
   );
+  requestHeaders.set("x-pathname", pathname);
   if (siteFlags.maintenanceMode && !ffsHost) {
     requestHeaders.set("x-maintenance-mode", "1");
   }

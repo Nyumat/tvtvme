@@ -1,5 +1,6 @@
 import "server-only";
 
+import { catalogFieldsForWrite } from "@/lib/content/content-catalog";
 import { db, playbackProgress, watchlist } from "@/db";
 import { and, desc, eq } from "drizzle-orm";
 import type {
@@ -18,6 +19,9 @@ type PlaybackDb = Pick<typeof db, "select" | "insert" | "update">;
 export type ServerPlaybackProgressRow = {
   mediaType: PlaybackMediaType;
   contentId: number;
+  contentCatalog?: "tmdb" | "anime" | null;
+  anilistId?: number | null;
+  tmdbId?: number | null;
   seasonNumber: number;
   episodeNumber: number;
   watchedSeconds: number;
@@ -35,11 +39,17 @@ const toListedEntry = (
     contentId: row.contentId,
     seasonNumber,
     episodeNumber,
+    contentCatalog: row.contentCatalog ?? null,
+    anilistId: row.anilistId ?? null,
+    tmdbId: row.tmdbId ?? null,
   });
 
   return {
     mediaType: row.mediaType,
     contentId: row.contentId,
+    contentCatalog: row.contentCatalog ?? null,
+    anilistId: row.anilistId ?? null,
+    tmdbId: row.tmdbId ?? null,
     seasonNumber,
     episodeNumber,
     watched: row.watchedSeconds,
@@ -48,6 +58,21 @@ const toListedEntry = (
     storageKey,
   };
 };
+
+const rowFromDb = (
+  row: typeof playbackProgress.$inferSelect,
+): ServerPlaybackProgressRow => ({
+  mediaType: row.mediaType,
+  contentId: row.contentId,
+  contentCatalog: row.contentCatalog,
+  anilistId: row.anilistId,
+  tmdbId: row.tmdbId,
+  seasonNumber: row.seasonNumber,
+  episodeNumber: row.episodeNumber,
+  watchedSeconds: row.watchedSeconds,
+  durationSeconds: row.durationSeconds,
+  updatedAt: row.updatedAt,
+});
 
 export const listUserPlaybackProgress = async (
   userId: string,
@@ -58,17 +83,7 @@ export const listUserPlaybackProgress = async (
     .where(eq(playbackProgress.userId, userId))
     .orderBy(desc(playbackProgress.updatedAt));
 
-  return rows.map((row) =>
-    toListedEntry({
-      mediaType: row.mediaType,
-      contentId: row.contentId,
-      seasonNumber: row.seasonNumber,
-      episodeNumber: row.episodeNumber,
-      watchedSeconds: row.watchedSeconds,
-      durationSeconds: row.durationSeconds,
-      updatedAt: row.updatedAt,
-    }),
-  );
+  return rows.map((row) => toListedEntry(rowFromDb(row)));
 };
 
 export const getUserPlaybackProgress = async (
@@ -108,16 +123,21 @@ export const upsertUserPlaybackProgress = async (
   userId: string,
   key: PlaybackProgressKey,
   entry: Omit<PlaybackProgressEntry, "updatedAt">,
-  options?: { updatedAt?: number },
+  options?: { updatedAt?: number; pinUpdatedAt?: boolean },
 ): Promise<void> => {
   const updatedAt =
     options?.updatedAt != null ? new Date(options.updatedAt) : new Date();
-  await upsertUserPlaybackProgressRow(db, userId, key, entry, updatedAt);
+  await upsertUserPlaybackProgressRow(db, userId, key, entry, updatedAt, {
+    pinUpdatedAt: options?.pinUpdatedAt === true,
+  });
 };
 
 export type PlaybackProgressWrite = {
   mediaType: PlaybackMediaType;
   contentId: number;
+  contentCatalog?: "tmdb" | "anime" | null;
+  anilistId?: number | null;
+  tmdbId?: number | null;
   seasonNumber?: number;
   episodeNumber?: number;
   watched: number;
@@ -143,6 +163,9 @@ export const bulkUpsertUserPlaybackProgress = async (
           contentId: listed.contentId,
           seasonNumber: listed.seasonNumber,
           episodeNumber: listed.episodeNumber,
+          contentCatalog: listed.contentCatalog ?? null,
+          anilistId: listed.anilistId ?? null,
+          tmdbId: listed.tmdbId ?? null,
         },
         {
           watched: listed.watched,
@@ -160,9 +183,17 @@ const upsertUserPlaybackProgressRow = async (
   key: PlaybackProgressKey,
   entry: Omit<PlaybackProgressEntry, "updatedAt">,
   updatedAt: Date,
+  options?: { pinUpdatedAt?: boolean },
 ): Promise<void> => {
   const seasonNumber = key.seasonNumber ?? 0;
   const episodeNumber = key.episodeNumber ?? 0;
+  const catalogFields = catalogFieldsForWrite({
+    mediaType: key.mediaType,
+    contentId: key.contentId,
+    contentCatalog: key.contentCatalog,
+    anilistId: key.anilistId,
+    tmdbId: key.tmdbId,
+  });
 
   const existingRows = await executor
     .select({
@@ -170,6 +201,9 @@ const upsertUserPlaybackProgressRow = async (
       watchedSeconds: playbackProgress.watchedSeconds,
       durationSeconds: playbackProgress.durationSeconds,
       updatedAt: playbackProgress.updatedAt,
+      contentCatalog: playbackProgress.contentCatalog,
+      anilistId: playbackProgress.anilistId,
+      tmdbId: playbackProgress.tmdbId,
     })
     .from(playbackProgress)
     .where(
@@ -189,6 +223,9 @@ const upsertUserPlaybackProgressRow = async (
       userId,
       contentId: key.contentId,
       mediaType: key.mediaType,
+      contentCatalog: catalogFields.contentCatalog,
+      anilistId: catalogFields.anilistId,
+      tmdbId: catalogFields.tmdbId,
       seasonNumber,
       episodeNumber,
       watchedSeconds: entry.watched,
@@ -210,10 +247,21 @@ const upsertUserPlaybackProgressRow = async (
     updatedAt.getTime(),
   );
 
+  const identityPatch =
+    existing.contentCatalog === "tmdb" &&
+    catalogFields.contentCatalog === "anime"
+      ? {
+          contentCatalog: catalogFields.contentCatalog,
+          anilistId: catalogFields.anilistId,
+          tmdbId: catalogFields.tmdbId ?? existing.tmdbId,
+        }
+      : {};
+
   if (
     merged.watched === existingEntry.watched &&
     merged.duration === existingEntry.duration &&
-    merged.updatedAt === existingEntry.updatedAt
+    merged.updatedAt === existingEntry.updatedAt &&
+    Object.keys(identityPatch).length === 0
   ) {
     return;
   }
@@ -223,7 +271,8 @@ const upsertUserPlaybackProgressRow = async (
     .set({
       watchedSeconds: merged.watched,
       durationSeconds: merged.duration,
-      updatedAt: new Date(merged.updatedAt),
+      updatedAt: options?.pinUpdatedAt ? updatedAt : new Date(merged.updatedAt),
+      ...identityPatch,
     })
     .where(eq(playbackProgress.id, existing.id));
 };
@@ -233,6 +282,11 @@ export const dismissWatchlistTitle = async (
   mediaType: PlaybackMediaType,
   contentId: number,
   dismissedAt: Date = new Date(),
+  identity?: {
+    contentCatalog?: "tmdb" | "anime" | null;
+    anilistId?: number | null;
+    tmdbId?: number | null;
+  },
 ): Promise<void> => {
   const existing = await db
     .select({ id: watchlist.id })
@@ -254,10 +308,21 @@ export const dismissWatchlistTitle = async (
     return;
   }
 
+  const catalogFields = catalogFieldsForWrite({
+    mediaType,
+    contentId,
+    contentCatalog: identity?.contentCatalog,
+    anilistId: identity?.anilistId,
+    tmdbId: identity?.tmdbId,
+  });
+
   await db.insert(watchlist).values({
     userId,
     contentId,
     mediaType,
+    contentCatalog: catalogFields.contentCatalog,
+    anilistId: catalogFields.anilistId,
+    tmdbId: catalogFields.tmdbId,
     status: "watching",
     dismissedAt,
     lastWatchedAt: dismissedAt,

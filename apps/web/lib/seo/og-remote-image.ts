@@ -1,5 +1,7 @@
 import "server-only";
 
+import { readMemoryCacheClock } from "@/lib/cache/memory-cache-clock";
+import { fetchEffect, readArrayBuffer, runEffect } from "@/lib/effect";
 import sharp from "sharp";
 import { OG_IMAGE_SIZE } from "./constants";
 import type {
@@ -35,7 +37,7 @@ const setImageDataUriCache = (url: string, dataUri: string) => {
 
   imageDataUriCache.set(url, {
     dataUri,
-    expiresAt: Date.now() + IMAGE_DATA_URI_CACHE_TTL_MS,
+    expiresAt: readMemoryCacheClock() + IMAGE_DATA_URI_CACHE_TTL_MS,
   });
   imageDataUriCacheBytes += Buffer.byteLength(dataUri);
 
@@ -59,17 +61,23 @@ export async function fetchOgImageDataUri(
   if (!url) return null;
 
   const cached = imageDataUriCache.get(url);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached && cached.expiresAt > readMemoryCacheClock()) {
     return cached.dataUri;
   }
 
   try {
-    const response = await fetch(url, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+    const response = await runEffect(
+      fetchEffect({
+        service: "og-remote-image",
+        input: url,
+        timeoutMs: FETCH_TIMEOUT_MS,
+      }),
+    );
     if (!response.ok) return null;
 
-    const input = Buffer.from(await response.arrayBuffer());
+    const input = Buffer.from(
+      await runEffect(readArrayBuffer("og-remote-image", response)),
+    );
     const pngBuffer = await sharp(input)
       .rotate()
       .resize(width, height, { fit: "cover", position: "centre" })

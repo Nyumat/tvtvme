@@ -17,8 +17,12 @@ class VideoStub extends EventTarget {
 }
 
 class ClassListStub extends Set<string> {
-  contains(name: string): boolean { return this.has(name); }
-  remove(...names: string[]): void { names.forEach((name) => this.delete(name)); }
+  contains(name: string): boolean {
+    return this.has(name);
+  }
+  remove(...names: string[]): void {
+    names.forEach((name) => this.delete(name));
+  }
   toggle(name: string, enabled: boolean): boolean {
     if (enabled) this.add(name);
     else this.delete(name);
@@ -78,15 +82,20 @@ const expectVideoLayout = (element: LayoutHarness) => {
 };
 
 describe("Movi audio layout", () => {
-  it.each<PlayerState>(["idle", "loading", "ready", "paused", "buffering", "seeking", "playing"])(
-    "does not collapse an unresolved video in state %s",
-    (state) => {
-      const { element, player } = createHarness();
-      player.getState.mockReturnValue(state);
-      element.updateCoverArtOverlay();
-      expectVideoLayout(element);
-    },
-  );
+  it.each<PlayerState>([
+    "idle",
+    "loading",
+    "ready",
+    "paused",
+    "buffering",
+    "seeking",
+    "playing",
+  ])("does not collapse an unresolved video in state %s", (state) => {
+    const { element, player } = createHarness();
+    player.getState.mockReturnValue(state);
+    element.updateCoverArtOverlay();
+    expectVideoLayout(element);
+  });
 
   it("waits for native media data even after the manifest finishes loading", () => {
     const video = new VideoStub();
@@ -137,9 +146,16 @@ describe("Movi audio layout", () => {
 
   it("keeps a known video rendition visible before its first frame", () => {
     const { element, player } = createHarness();
-    player.trackManager.setTracks([{
-      id: 0, type: "video", codec: "avc1", width: 1728, height: 720, frameRate: 24,
-    }]);
+    player.trackManager.setTracks([
+      {
+        id: 0,
+        type: "video",
+        codec: "avc1",
+        width: 1728,
+        height: 720,
+        frameRate: 24,
+      },
+    ]);
     element._mediaMetadataReady = true;
     element.updateCoverArtOverlay();
     expectVideoLayout(element);

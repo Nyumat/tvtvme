@@ -19,6 +19,35 @@ const sseBody = (frames: string[]): ReadableStream<Uint8Array> => {
 };
 
 describe("collectStreamsFromDirectSse", () => {
+  it("preserves distinct addon sources without hashes and merges repeated URLs", async () => {
+    const first = {
+      name: "Chernobyl 1080p",
+      url: "/api/media?u=first",
+      hash: "",
+    };
+    const second = {
+      name: "Chernobyl 720p",
+      url: "/api/media?u=second",
+      hash: "",
+    };
+    const updated = { ...first, name: "Chernobyl 1080p ready" };
+    const response = new Response(
+      sseBody([
+        `event: streams\ndata: ${JSON.stringify({ streams: [first, second] })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({ streams: [updated, second] })}\n\n`,
+      ]),
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+
+    const payload = await collectStreamsFromDirectSse(
+      response,
+      new AbortController().signal,
+      () => false,
+    );
+
+    expect(payload.streams).toEqual([updated, second]);
+  });
+
   it("returns as soon as a playable stream chunk arrives", async () => {
     const response = new Response(
       sseBody([

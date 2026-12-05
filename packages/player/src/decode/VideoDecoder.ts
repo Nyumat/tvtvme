@@ -142,7 +142,6 @@ export class MoviVideoDecoder {
       return this.initSoftwareDecoder();
     }
 
-
     if (!("VideoDecoder" in window)) {
       // No WebCodecs (e.g. Firefox, esp. mobile) — fall back to the WASM
       // software decoder instead of failing (which left video stuck buffering
@@ -178,7 +177,6 @@ export class MoviVideoDecoder {
       Logger.error(TAG, `Unsupported codec: ${track.codec}`);
       return false;
     }
-
 
     // Build config object
     const config: VideoDecoderConfig = {
@@ -246,14 +244,23 @@ export class MoviVideoDecoder {
       // If the hardware-preferred config wasn't supported, retry without the
       // preference — some browsers report unsupported when hw decode is
       // unavailable instead of silently falling back to software.
-      if (!support.supported && config.hardwareAcceleration === "prefer-hardware") {
+      if (
+        !support.supported &&
+        config.hardwareAcceleration === "prefer-hardware"
+      ) {
         const configNoHw = { ...config };
         delete configNoHw.hardwareAcceleration;
-        const supportNoHw = await VideoDecoder.isConfigSupported(configNoHw).catch(
-          () => ({ supported: false, config: configNoHw }) as VideoDecoderSupport,
+        const supportNoHw = await VideoDecoder.isConfigSupported(
+          configNoHw,
+        ).catch(
+          () =>
+            ({ supported: false, config: configNoHw }) as VideoDecoderSupport,
         );
         if (supportNoHw.supported) {
-          Logger.info(TAG, `Hardware decode unavailable for ${config.codec}; using no-preference.`);
+          Logger.info(
+            TAG,
+            `Hardware decode unavailable for ${config.codec}; using no-preference.`,
+          );
           delete config.hardwareAcceleration;
           support = supportNoHw;
         }
@@ -298,9 +305,9 @@ export class MoviVideoDecoder {
           // Try profile-4 strings first (Chrome accepts these for Rext content),
           // then Main10 (profile 2) with extradata patching as last resort.
           const rextFallbacks = [
-            `hvc1.4.10.${levelStr}.B0`,  // Rext with actual level (best match)
-            "hvc1.4.10.L93.B0",          // Rext with safe low level
-            `hvc1.2.4.${levelStr}.B0`,   // Main10 with actual level (needs extradata patch)
+            `hvc1.4.10.${levelStr}.B0`, // Rext with actual level (best match)
+            "hvc1.4.10.L93.B0", // Rext with safe low level
+            `hvc1.2.4.${levelStr}.B0`, // Main10 with actual level (needs extradata patch)
           ];
           for (const fallback of rextFallbacks) {
             if (fallback === codecString) continue;
@@ -311,20 +318,28 @@ export class MoviVideoDecoder {
             // If switching to Main10 (profile 2), patch extradata to match —
             // hardware decoders cross-check codec string vs hvcC header.
             if (fallback.startsWith("hvc1.2") && rextConfig.description) {
-              const descBytes = rextConfig.description instanceof Uint8Array
-                ? rextConfig.description
-                : new Uint8Array(rextConfig.description as ArrayBuffer);
+              const descBytes =
+                rextConfig.description instanceof Uint8Array
+                  ? rextConfig.description
+                  : new Uint8Array(rextConfig.description as ArrayBuffer);
               if (descBytes.length > 5 && (descBytes[1] & 0x1f) === 4) {
                 const patched = new Uint8Array(descBytes);
                 patched[1] = (patched[1] & 0xe0) | 2; // Profile IDC 4 → 2
                 rextConfig.description = patched;
-                Logger.info(TAG, `Patched extradata: Profile IDC 4 → 2 (Main10)`);
+                Logger.info(
+                  TAG,
+                  `Patched extradata: Profile IDC 4 → 2 (Main10)`,
+                );
               }
             }
 
-            const rextSupport = await VideoDecoder.isConfigSupported(rextConfig);
+            const rextSupport =
+              await VideoDecoder.isConfigSupported(rextConfig);
             if (rextSupport.supported) {
-              Logger.info(TAG, `HEVC Rext fallback ${fallback} IS supported. Switching.`);
+              Logger.info(
+                TAG,
+                `HEVC Rext fallback ${fallback} IS supported. Switching.`,
+              );
               config.codec = fallback;
               config.description = rextConfig.description;
               if (config.colorSpace) delete config.colorSpace;
@@ -475,15 +490,21 @@ export class MoviVideoDecoder {
     // For high-FPS content (>60fps), cap software decode at 60fps to prevent
     // main thread blocking that starves the audio pipeline.
     // The presentation loop already targets 60fps — extra frames are wasted CPU.
-    const swTargetFps = this.targetFps > 0
-      ? this.targetFps
-      : (this.currentTrack.frameRate > 60 ? 60 : 0);
+    const swTargetFps =
+      this.targetFps > 0
+        ? this.targetFps
+        : this.currentTrack.frameRate > 60
+          ? 60
+          : 0;
     const success = await this.swDecoder.configure(
       this.currentTrack,
       swTargetFps,
     );
     if (swTargetFps > 0 && this.currentTrack.frameRate > swTargetFps) {
-      Logger.info(TAG, `Software decoder FPS capped: ${this.currentTrack.frameRate}fps → ${swTargetFps}fps`);
+      Logger.info(
+        TAG,
+        `Software decoder FPS capped: ${this.currentTrack.frameRate}fps → ${swTargetFps}fps`,
+      );
     }
     if (success) {
       this.isConfigured = true;
@@ -667,7 +688,12 @@ export class MoviVideoDecoder {
     if (this.useSoftware && this.swDecoder) {
       // RESURRECTION LOGIC: Periodically try to switch back to hardware only on a TRUE IDR keyframe
       // DISABLED if software is explicitly forced or content needs software (4:2:2/4:4:4)
-      if (keyframe && !this.forceSoftware && !this.requiresSoftware && this.shouldRetryHardware(data)) {
+      if (
+        keyframe &&
+        !this.forceSoftware &&
+        !this.requiresSoftware &&
+        this.shouldRetryHardware(data)
+      ) {
         Logger.info(
           TAG,
           `Found a sync frame! Attempting hardware resurrection (Attempt ${this.hardwareRetryCount + 1})...`,
@@ -739,7 +765,10 @@ export class MoviVideoDecoder {
     }
     if (keyframe && this.waitingForKeyframe) {
       if (this.skippedWhileWaiting > 0) {
-        Logger.debug(TAG, `Skipped ${this.skippedWhileWaiting} non-keyframes while waiting for keyframe`);
+        Logger.debug(
+          TAG,
+          `Skipped ${this.skippedWhileWaiting} non-keyframes while waiting for keyframe`,
+        );
         this.skippedWhileWaiting = 0;
       }
     }
@@ -782,15 +811,23 @@ export class MoviVideoDecoder {
     }
 
     // Diagnostic for Annex B conversion — log first keyframe + first non-keyframe
-    if (this.isAnnexBSource && (this._loggedConversion < 2)) {
-      if ((keyframe && this._loggedConversion === 0) || (!keyframe && this._loggedConversion === 1)) {
+    if (this.isAnnexBSource && this._loggedConversion < 2) {
+      if (
+        (keyframe && this._loggedConversion === 0) ||
+        (!keyframe && this._loggedConversion === 1)
+      ) {
         this._loggedConversion++;
         const nalUnits = MoviVideoDecoder.splitAnnexBNalUnits(data);
-        const nalTypes = nalUnits.map(n => (n[0] >> 1) & 0x3f);
-        const filtered = nalTypes.filter(t => t < 62);
+        const nalTypes = nalUnits.map((n) => (n[0] >> 1) & 0x3f);
+        const filtered = nalTypes.filter((t) => t < 62);
         // Check first bytes of packet to verify Annex B format
-        const head = Array.from(data.subarray(0, 8)).map(b => b.toString(16).padStart(2, '0')).join(' ');
-        Logger.info(TAG, `Annex B ${keyframe ? 'KEY' : 'DELTA'}: ${data.length}B → ${chunkData.length}B, NALs: [${nalTypes}], kept: [${filtered}], head: ${head}`);
+        const head = Array.from(data.subarray(0, 8))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join(" ");
+        Logger.info(
+          TAG,
+          `Annex B ${keyframe ? "KEY" : "DELTA"}: ${data.length}B → ${chunkData.length}B, NALs: [${nalTypes}], kept: [${filtered}], head: ${head}`,
+        );
       }
     }
 
@@ -829,8 +866,8 @@ export class MoviVideoDecoder {
     const chunkType: EncodedVideoChunkType = craAsDelta
       ? "delta"
       : keyframe
-      ? "key"
-      : "delta";
+        ? "key"
+        : "delta";
 
     const chunk = new EncodedVideoChunk({
       type: chunkType,
@@ -1038,7 +1075,9 @@ export class MoviVideoDecoder {
       Logger.warn(TAG, "HEVC Rext profile error.");
 
       // Use Rext (profile 4) with actual level from the track
-      const levelStr = this.currentTrack?.level ? `L${this.currentTrack.level}` : "L120";
+      const levelStr = this.currentTrack?.level
+        ? `L${this.currentTrack.level}`
+        : "L120";
       const fallbackStr = `hvc1.4.10.${levelStr}.B0`;
       // If we aren't already using the fallback string, try switching to it
       if (this.lastConfig.codec !== fallbackStr) {
@@ -1164,19 +1203,26 @@ export class MoviVideoDecoder {
     // Chroma: 00=4:4:4, 01=4:2:0, 02=4:2:2, 03=4:2:0 colocated
     if (codecLower === "vp9") {
       // Determine level from resolution: 4K→51, 1080p→41, 720p→31
-      const level = _width && _width > 1920 ? 51 : _width && _width > 1280 ? 41 : 31;
+      const level =
+        _width && _width > 1920 ? 51 : _width && _width > 1280 ? 41 : 31;
       const levelStr = level.toString().padStart(2, "0");
 
       // Profile 1: 8-bit 4:2:2/4:4:4
       if (profile === 1) {
         // Chroma: 02 for 4:2:2 (most common for Profile 1)
-        Logger.info(TAG, `Mapping VP9 Profile 1 to vp09.01.${levelStr}.08.02 (4:2:2 8-bit)`);
+        Logger.info(
+          TAG,
+          `Mapping VP9 Profile 1 to vp09.01.${levelStr}.08.02 (4:2:2 8-bit)`,
+        );
         return `vp09.01.${levelStr}.08.02.01.01.01.00`;
       }
 
       // Profile 2: 10-bit 4:2:0 (HDR)
       if (profile === 2) {
-        Logger.info(TAG, `Mapping VP9 Profile 2 to vp09.02.${levelStr}.10 (HDR)`);
+        Logger.info(
+          TAG,
+          `Mapping VP9 Profile 2 to vp09.02.${levelStr}.10 (HDR)`,
+        );
         return `vp09.02.${levelStr}.10.01.09.16.09.00`;
       }
 
@@ -1195,7 +1241,11 @@ export class MoviVideoDecoder {
     }
 
     // VVC / H.266
-    if (codecLower === "vvc" || codecLower === "vvc1" || codecLower === "vvi1") {
+    if (
+      codecLower === "vvc" ||
+      codecLower === "vvc1" ||
+      codecLower === "vvi1"
+    ) {
       return "vvc1.1.L51"; // Main profile, Level 5.1
     }
 
@@ -1285,7 +1335,7 @@ export class MoviVideoDecoder {
       await Promise.race([
         this.decoder.flush(),
         new Promise<void>((_, reject) =>
-          setTimeout(() => reject(new Error("flush timeout")), 1000)
+          setTimeout(() => reject(new Error("flush timeout")), 1000),
         ),
       ]);
     } catch (error) {
@@ -1471,7 +1521,9 @@ export class MoviVideoDecoder {
    */
   getStats(): { decoderType: string; queueSize: number; errorCount: number } {
     return {
-      decoderType: this.useSoftware ? "Software (FFmpeg)" : "Hardware (WebCodecs)",
+      decoderType: this.useSoftware
+        ? "Software (FFmpeg)"
+        : "Hardware (WebCodecs)",
       queueSize: this.queueSize,
       errorCount: this.errorCount,
     };
@@ -1491,9 +1543,20 @@ export class MoviVideoDecoder {
     while (i < len) {
       // Find start code
       let startCodeLen = 0;
-      if (i + 3 <= len && data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1) {
+      if (
+        i + 3 <= len &&
+        data[i] === 0 &&
+        data[i + 1] === 0 &&
+        data[i + 2] === 1
+      ) {
         startCodeLen = 3;
-      } else if (i + 4 <= len && data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 0 && data[i + 3] === 1) {
+      } else if (
+        i + 4 <= len &&
+        data[i] === 0 &&
+        data[i + 1] === 0 &&
+        data[i + 2] === 0 &&
+        data[i + 3] === 1
+      ) {
         startCodeLen = 4;
       } else {
         i++;
@@ -1505,8 +1568,12 @@ export class MoviVideoDecoder {
       // Find next start code or end
       let nalEnd = len;
       for (let j = nalStart + 1; j < len - 2; j++) {
-        if (data[j] === 0 && data[j + 1] === 0 &&
-            (data[j + 2] === 1 || (j + 3 < len && data[j + 2] === 0 && data[j + 3] === 1))) {
+        if (
+          data[j] === 0 &&
+          data[j + 1] === 0 &&
+          (data[j + 2] === 1 ||
+            (j + 3 < len && data[j + 2] === 0 && data[j + 3] === 1))
+        ) {
           nalEnd = j;
           break;
         }
@@ -1529,7 +1596,12 @@ export class MoviVideoDecoder {
     const output: number[] = [];
     let i = 0;
     while (i < data.length) {
-      if (i + 2 < data.length && data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 3) {
+      if (
+        i + 2 < data.length &&
+        data[i] === 0 &&
+        data[i + 1] === 0 &&
+        data[i + 2] === 3
+      ) {
         output.push(0, 0);
         i += 3; // Skip the 03 prevention byte
       } else {
@@ -1545,7 +1617,10 @@ export class MoviVideoDecoder {
    * Extracts VPS, SPS, PPS NAL units and packages them into ISO 14496-15 format.
    * Uses track metadata for reliable profile/tier/level (Annex B NALs have EPB that corrupt offsets).
    */
-  static annexBToHvcC(annexB: Uint8Array, track?: { profile?: number; level?: number }): Uint8Array | null {
+  static annexBToHvcC(
+    annexB: Uint8Array,
+    track?: { profile?: number; level?: number },
+  ): Uint8Array | null {
     const nalUnits = this.splitAnnexBNalUnits(annexB);
     if (nalUnits.length === 0) return null;
 
@@ -1557,9 +1632,11 @@ export class MoviVideoDecoder {
     for (const nal of nalUnits) {
       if (nal.length < 2) continue;
       const nalType = (nal[0] >> 1) & 0x3f;
-      if (nalType === 32) vpsUnits.push(nal);       // VPS
-      else if (nalType === 33) spsUnits.push(nal);   // SPS
-      else if (nalType === 34) ppsUnits.push(nal);   // PPS
+      if (nalType === 32)
+        vpsUnits.push(nal); // VPS
+      else if (nalType === 33)
+        spsUnits.push(nal); // SPS
+      else if (nalType === 34) ppsUnits.push(nal); // PPS
     }
 
     if (spsUnits.length === 0) {
@@ -1586,9 +1663,15 @@ export class MoviVideoDecoder {
       profileCompatFlags = ptlNal.slice(ptlOffset + 1, ptlOffset + 5);
       constraintBytes = ptlNal.slice(ptlOffset + 5, ptlOffset + 11);
       generalLevelIdc = ptlNal[ptlOffset + 11];
-      Logger.debug(TAG, `hvcC from NAL: profile=${generalProfileIdc}, tier=${generalTierFlag}, level=${generalLevelIdc}`);
+      Logger.debug(
+        TAG,
+        `hvcC from NAL: profile=${generalProfileIdc}, tier=${generalTierFlag}, level=${generalLevelIdc}`,
+      );
     } else if (track?.profile != null || track?.level != null) {
-      Logger.debug(TAG, `hvcC from track metadata: profile=${generalProfileIdc}, level=${generalLevelIdc}`);
+      Logger.debug(
+        TAG,
+        `hvcC from track metadata: profile=${generalProfileIdc}, level=${generalLevelIdc}`,
+      );
     }
 
     // Build hvcC record
@@ -1672,8 +1755,9 @@ export class MoviVideoDecoder {
     for (const nal of nalUnits) {
       if (nal.length < 1) continue;
       const nalType = nal[0] & 0x1f;
-      if (nalType === 7) spsUnits.push(nal);  // SPS
-      else if (nalType === 8) ppsUnits.push(nal);  // PPS
+      if (nalType === 7)
+        spsUnits.push(nal); // SPS
+      else if (nalType === 8) ppsUnits.push(nal); // PPS
     }
 
     if (spsUnits.length === 0) {
@@ -1697,7 +1781,7 @@ export class MoviVideoDecoder {
     avcC[pos++] = sps[1]; // AVCProfileIndication
     avcC[pos++] = sps[2]; // profile_compatibility
     avcC[pos++] = sps[3]; // AVCLevelIndication
-    avcC[pos++] = 0xff;   // lengthSizeMinusOne = 3 (4 bytes), with 6 reserved 1-bits
+    avcC[pos++] = 0xff; // lengthSizeMinusOne = 3 (4 bytes), with 6 reserved 1-bits
     avcC[pos++] = 0xe0 | spsUnits.length; // numSPS with 3 reserved 1-bits
 
     for (const s of spsUnits) {

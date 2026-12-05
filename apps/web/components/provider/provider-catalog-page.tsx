@@ -37,7 +37,7 @@ function ProviderShaderBackdrop() {
       className="pointer-events-none absolute inset-0 overflow-hidden bg-background"
     >
       <SilkShaderBackground className="h-full w-full opacity-65" />
-      <div className="absolute inset-0 bg-linear-to-b from-black/50 via-black/72 to-background" />
+      <div className="absolute inset-0 bg-linear-to-b from-black/62 via-black/78 to-background" />
       <div className="absolute inset-x-0 bottom-0 h-1/2 bg-linear-to-b from-transparent to-background" />
     </div>
   );

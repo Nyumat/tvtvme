@@ -32,13 +32,19 @@ export function castSupported(): boolean {
 
 export function airPlaySupported(video?: HTMLVideoElement): boolean {
   if (typeof video === "undefined") return false;
-  return typeof (video as HTMLVideoElement & { webkitShowPlaybackTargetPicker?: unknown })
-    .webkitShowPlaybackTargetPicker === "function";
+  return (
+    typeof (
+      video as HTMLVideoElement & { webkitShowPlaybackTargetPicker?: unknown }
+    ).webkitShowPlaybackTargetPicker === "function"
+  );
 }
 
 export function remotePlaybackSupported(video?: HTMLVideoElement): boolean {
   if (typeof video === "undefined") return false;
-  return typeof (video as HTMLVideoElement & { remote?: RemotePlayback }).remote !== "undefined";
+  return (
+    typeof (video as HTMLVideoElement & { remote?: RemotePlayback }).remote !==
+    "undefined"
+  );
 }
 
 export function shouldPreferNativeHls(url: string): boolean {
@@ -84,7 +90,10 @@ export function usesCanvasCopyLoop(config: PlayerConfig): boolean {
   if (config.presentation === "native") return false;
   if (config.lcevc) return false;
   if (config.drm) return false;
-  return !!(config.canvas && (config.renderer === "canvas" || !config.renderer));
+  return !!(
+    config.canvas &&
+    (config.renderer === "canvas" || !config.renderer)
+  );
 }
 
 export function applyStreamVideoVisibility(

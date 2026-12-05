@@ -18,6 +18,8 @@ export interface HeroProps {
   route?: string;
   logo?: Logo;
   hideTitle?: boolean;
+  /** When set, the banner does not call `usePathname()` (that hook suspends). */
+  pathname?: string;
 }
 
 export interface MediaCarouselProps {

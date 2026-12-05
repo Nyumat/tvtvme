@@ -2,24 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import { buildSeasonIndex } from "@/lib/anime/season-segment-merge";
 import { seasonIndexLookupKey } from "@/lib/anime/season-index-types";
+import {
+  aotAniBridgeMappings,
+  aotFribbRows,
+} from "./fixtures/aot-mapping-fixtures";
 
 describe("buildSeasonIndex", () => {
   it("merges AniBridge and Fribb segments for a split-cour TMDB season", () => {
     const index = buildSeasonIndex({
-      mappings: {
-        "tmdb_show:1429:s4": {
-          "anilist:110277": { "1-16": "1-16" },
-          "anilist:131681": { "17-28": "1-12" },
-        },
-      },
-      fribbRows: [
-        {
-          anilist_id: 146984,
-          themoviedb_id: { tv: 1429 },
-          season: { tmdb: 4 },
-          episode_offset: { tmdb: 28 },
-        },
-      ],
+      mappings: aotAniBridgeMappings,
+      fribbRows: aotFribbRows,
       generatedAt: "2026-01-01T00:00:00.000Z",
     });
 
@@ -29,8 +21,18 @@ describe("buildSeasonIndex", () => {
       segments: [
         { startEpisode: 1, endEpisode: 16, anilistMediaId: 110277 },
         { startEpisode: 17, endEpisode: 28, anilistMediaId: 131681 },
-        { startEpisode: 29, endEpisode: 29, anilistMediaId: 146984 },
-        { startEpisode: 30, endEpisode: 30, anilistMediaId: 162314 },
+        {
+          startEpisode: 29,
+          endEpisode: 29,
+          anilistMediaId: 146984,
+          isSpecial: true,
+        },
+        {
+          startEpisode: 30,
+          endEpisode: 30,
+          anilistMediaId: 162314,
+          isSpecial: true,
+        },
       ],
     });
   });

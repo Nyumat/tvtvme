@@ -192,14 +192,13 @@ export const collectAniBridgeAnilistIdsForTmdbShow = (
 
   const ids: number[] = [];
   for (const season of seasons) {
-    const entry =
-      mappings[anibridgeTmdbSeasonKey(tmdbShowId, season.seasonNumber)];
-    if (!entry) continue;
-
-    for (const target of Object.keys(entry)) {
-      const anilistId = parseAniBridgeAnilistKey(target);
-      if (anilistId && !ids.includes(anilistId)) {
-        ids.push(anilistId);
+    for (const segment of buildAniBridgeSeasonSegments(
+      mappings,
+      tmdbShowId,
+      season.seasonNumber,
+    )) {
+      if (!ids.includes(segment.anilistMediaId)) {
+        ids.push(segment.anilistMediaId);
       }
     }
   }

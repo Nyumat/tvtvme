@@ -11,6 +11,8 @@ export type SourceOverlayItem = {
   kind: "scrape" | "embed";
   status: ScrapeItem["status"] | EmbedAvailabilityStatus;
   error?: string;
+  quality?: string;
+  url?: string;
 };
 
 const embedAvailabilityRank = (
@@ -35,6 +37,7 @@ export function buildSourceOverlayItems(input: {
     kind: "scrape",
     status: item.status,
     error: item.error,
+    ...(item.quality ? { quality: item.quality } : {}),
   }));
 
   const embedOnlyServers = input.embedServers.filter(

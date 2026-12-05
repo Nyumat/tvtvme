@@ -1,5 +1,6 @@
 import { preferredAudioLangForTranslation } from "../audio-preference";
 import { isPlayableHlsStream } from "../hls-sanity";
+import { spokenLanguageCode } from "../../spoken-audio";
 import type { AnimeScrapeInput, AnimeScrapeResult } from "../types";
 import type { ScrapeQuality, ScrapeSubtitle } from "../../types";
 import { cancelResponseBody, scrapeFetch } from "../../fetch";
@@ -50,8 +51,36 @@ const qualityRank = (label: string | undefined): number => {
   return 0;
 };
 
-export const rankKyrenSources = (sources: KyrenSource[]): KyrenSource[] =>
-  [...sources].sort((a, b) => qualityRank(b.quality) - qualityRank(a.quality));
+const preferredKyrenSpokenLanguage = (
+  translationType: AnimeScrapeInput["translationType"],
+): "en" | "ja" | null => {
+  if (translationType === "dub") return "en";
+  if (translationType === "sub") return "ja";
+  return null;
+};
+
+/** Quality order, with the requested spoken language first when it is labeled. */
+export const rankKyrenSources = (
+  sources: KyrenSource[],
+  translationType?: AnimeScrapeInput["translationType"],
+): KyrenSource[] => {
+  const byQuality = [...sources].sort(
+    (a, b) => qualityRank(b.quality) - qualityRank(a.quality),
+  );
+  const preferred = preferredKyrenSpokenLanguage(translationType);
+  if (!preferred) return byQuality;
+
+  const matches = byQuality.filter(
+    (source) => spokenLanguageCode(source.language) === preferred,
+  );
+  // Unlabeled lists, and dubs with no English, stay in quality order.
+  if (matches.length === 0) return byQuality;
+
+  const rest = byQuality.filter(
+    (source) => spokenLanguageCode(source.language) !== preferred,
+  );
+  return [...matches, ...rest];
+};
 
 const kyrenPlayerReferer = (
   idMal: number | undefined,
@@ -115,10 +144,11 @@ const resolveKyrenPlayableSource = async (
 const resolveAnimeInfo = async (
   anilistId: number,
   referer: string,
+  signal?: AbortSignal,
 ): Promise<KyrenInfo | null> => {
   const response = await scrapeFetch(
     `${KYREN_ORIGIN}/api/anime/info/${anilistId}`,
-    { headers: kyrenHeaders(referer) },
+    { headers: kyrenHeaders(referer), signal },
   );
 
   if (!response.ok) {
@@ -158,12 +188,17 @@ export async function scrapeKyren(
   const servers = lang === "dub" ? KYREN_SERVERS_DUB : KYREN_SERVERS_SUB;
 
   try {
-    const info = await resolveAnimeInfo(input.anilistId, `${KYREN_ORIGIN}/`);
+    const info = await resolveAnimeInfo(
+      input.anilistId,
+      `${KYREN_ORIGIN}/`,
+      input.signal,
+    );
     const title = resolveStreamTitle(info, input.query);
     const playerReferer = kyrenPlayerReferer(info?.idMal, input.episodeNumber);
     let lastError = "Kyren returned no sources";
 
     for (const server of servers) {
+      input.signal?.throwIfAborted();
       const params = new URLSearchParams({ lang, title, server });
       if (typeof info?.seasonYear === "number" && info.seasonYear > 0) {
         params.set("year", String(info.seasonYear));
@@ -174,7 +209,10 @@ export async function scrapeKyren(
 
       const response = await scrapeFetch(
         `${KYREN_ORIGIN}/api/stream/${input.anilistId}/${input.episodeNumber}?${params.toString()}`,
-        { headers: kyrenHeaders(playerReferer) },
+        {
+          headers: kyrenHeaders(playerReferer),
+          signal: input.signal,
+        },
       );
 
       if (!response.ok) {
@@ -192,7 +230,7 @@ export async function scrapeKyren(
         continue;
       }
 
-      const ranked = rankKyrenSources(sources);
+      const ranked = rankKyrenSources(sources, input.translationType);
 
       for (const source of ranked) {
         const playable = await resolveKyrenPlayableSource(
@@ -204,7 +242,11 @@ export async function scrapeKyren(
         }
 
         if (
-          !(await isPlayableHlsStream(playable.streamUrl, playable.referer))
+          !(await isPlayableHlsStream(
+            playable.streamUrl,
+            playable.referer,
+            input.signal,
+          ))
         ) {
           lastError = "Kyren stream URL failed validation";
           continue;

@@ -44,9 +44,7 @@ export const getFeaturedSeason = (
   return { season: current, year };
 };
 
-export const getAnimeSeasonContext = (
-  date: Date = new Date(),
-): AnimeSeasonContext => {
+export const getAnimeSeasonContext = (date: Date): AnimeSeasonContext => {
   const month = date.getMonth() + 1;
   const year = date.getFullYear();
   const currentSeason = getAniListSeasonForMonth(month);

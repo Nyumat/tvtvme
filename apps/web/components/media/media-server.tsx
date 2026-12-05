@@ -186,6 +186,7 @@ export const MediaTrailerDialog: React.FC<MediaTrailerDialogProps> = ({
           <iframe
             className="aspect-square size-full rounded-md sm:aspect-video"
             src={yt.video(trailer.key, true)}
+            referrerPolicy="strict-origin-when-cross-origin"
             allow="autoplay; encrypted-media"
             allowFullScreen={true}
           />

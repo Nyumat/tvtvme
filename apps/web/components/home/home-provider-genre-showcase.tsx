@@ -16,6 +16,8 @@ import {
 import { MovieCard } from "@/components/movie/movie-card";
 import { TvCard } from "@/components/tv/tv-card";
 import { CarouselItem } from "@/components/ui/carousel";
+import { Button } from "@/components/ui/button";
+import { TabViewTransition } from "@/components/view-transitions/tab-view-transition";
 import {
   carouselItemClassName,
   useCatalogCardStyle,
@@ -27,41 +29,10 @@ import {
   writeProviderPopularCache,
   type ProviderPopularCacheKey,
 } from "@/lib/client/provider-popular-cache";
-import { isAbortError } from "@/lib/scrape/abort";
 import type { MediaItem } from "@/lib/domain/typings";
 import type { MovieWithMediaType, TvShowWithMediaType } from "@/tmdb/models";
-import { useCallback, useEffect, useRef, useState } from "react";
-
-const loadKindsForProvider = async (
-  providerId: string,
-  kinds: CatalogMediaKind[],
-  signal: AbortSignal,
-  onLoaded: (key: ProviderPopularCacheKey, items: MediaItem[]) => void,
-) => {
-  await Promise.all(
-    kinds.map(async (kind) => {
-      const key = providerPopularCacheKey(providerId, kind);
-      if (readProviderPopularCache(key)) {
-        onLoaded(key, readProviderPopularCache(key)!);
-        return;
-      }
-
-      try {
-        const items = await fetchProviderPopularItems(providerId, kind, signal);
-        if (signal.aborted) {
-          return;
-        }
-        writeProviderPopularCache(key, items);
-        onLoaded(key, items);
-      } catch (error) {
-        if (signal.aborted || isAbortError(error)) {
-          return;
-        }
-        throw error;
-      }
-    }),
-  );
-};
+import { runTabViewTransition } from "@/lib/view-transitions/tab-transition";
+import { useCallback, useEffect, useState } from "react";
 
 export function HomeProviderGenreShowcase({
   providers,
@@ -74,6 +45,10 @@ export function HomeProviderGenreShowcase({
 }) {
   const [providerId, setProviderId] = useState(String(defaultProviderId));
   const [mediaKind, setMediaKind] = useState<CatalogMediaKind>("movie");
+  const [errorKey, setErrorKey] = useState<ProviderPopularCacheKey | null>(
+    null,
+  );
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const [itemsByKey, setItemsByKey] = useState<
     Partial<Record<ProviderPopularCacheKey, MediaItem[]>>
   >(() => {
@@ -84,11 +59,10 @@ export function HomeProviderGenreShowcase({
     }
     return { ...initialItemsByKey };
   });
-  const loadGenerationRef = useRef(0);
-
   const mergeItems = useCallback(
     (key: ProviderPopularCacheKey, items: MediaItem[]) => {
       setItemsByKey((current) => ({ ...current, [key]: items }));
+      setErrorKey((current) => (current === key ? null : current));
     },
     [],
   );
@@ -102,98 +76,51 @@ export function HomeProviderGenreShowcase({
         return;
       }
 
-      void fetchProviderPopularItems(targetProviderId, kind).then((items) => {
-        mergeItems(key, items);
-      });
+      void fetchProviderPopularItems(targetProviderId, kind)
+        .then((items) => {
+          mergeItems(key, items);
+        })
+        .catch(() => undefined);
     },
     [mediaKind, mergeItems],
   );
 
-  const prefetchProviderBothKinds = useCallback(
-    (targetProviderId: string) => {
-      prefetchProvider(targetProviderId, "movie");
-      prefetchProvider(targetProviderId, "tv");
-    },
-    [prefetchProvider],
-  );
-
-  useEffect(() => {
-    const generation = ++loadGenerationRef.current;
-    const controller = new AbortController();
-
-    void loadKindsForProvider(
-      providerId,
-      ["movie", "tv"],
-      controller.signal,
-      (key, items) => {
-        if (generation !== loadGenerationRef.current) {
-          return;
-        }
-        mergeItems(key, items);
-      },
-    );
-
-    return () => {
-      controller.abort();
-    };
-  }, [mergeItems, providerId]);
-
+  // Load only the visible provider+kind. The fetch layer dedupes + caches, and we
+  // deliberately avoid AbortController: StrictMode remounts were aborting the
+  // shared in-flight request and forcing a duplicate ("(canceled)" network spam).
+  // Other providers warm only the active kind on hover/focus.
   useEffect(() => {
     const key = providerPopularCacheKey(providerId, mediaKind);
-    if (itemsByKey[key] !== undefined || readProviderPopularCache(key)) {
-      if (readProviderPopularCache(key) && !itemsByKey[key]) {
-        mergeItems(key, readProviderPopularCache(key)!);
-      }
+    setErrorKey(null);
+    const cached = readProviderPopularCache(key);
+    if (cached) {
+      mergeItems(key, cached);
       return;
     }
 
-    const controller = new AbortController();
-    void fetchProviderPopularItems(providerId, mediaKind, controller.signal)
+    let cancelled = false;
+    void fetchProviderPopularItems(providerId, mediaKind)
       .then((items) => {
-        if (!controller.signal.aborted) {
+        if (!cancelled) {
           mergeItems(key, items);
         }
       })
-      .catch((error) => {
-        if (!controller.signal.aborted && !isAbortError(error)) {
-          throw error;
+      .catch(() => {
+        if (!cancelled) {
+          setErrorKey(key);
         }
       });
 
     return () => {
-      controller.abort();
+      cancelled = true;
     };
-  }, [itemsByKey, mediaKind, mergeItems, providerId]);
-
-  useEffect(() => {
-    const schedule = () => {
-      for (const provider of providers.slice(0, 6)) {
-        const id = String(provider.id);
-        if (id === providerId) {
-          continue;
-        }
-        prefetchProvider(id, "movie");
-        prefetchProvider(id, "tv");
-      }
-    };
-
-    if (typeof window.requestIdleCallback === "function") {
-      const idleId = window.requestIdleCallback(schedule, { timeout: 3000 });
-      return () => {
-        window.cancelIdleCallback(idleId);
-      };
-    }
-
-    const timeoutId = window.setTimeout(schedule, 600);
-    return () => {
-      window.clearTimeout(timeoutId);
-    };
-  }, [prefetchProvider, providerId, providers]);
+  }, [mediaKind, mergeItems, providerId, retryAttempt]);
 
   const catalogCardStyle = useCatalogCardStyle();
   const activeKey = providerPopularCacheKey(providerId, mediaKind);
   const items = itemsByKey[activeKey];
-  const isCarouselLoading = items === undefined;
+  const hasError = errorKey === activeKey;
+  const isCarouselLoading = items === undefined && !hasError;
   const itemClassName = carouselItemClassName(catalogCardStyle);
 
   const handleProviderChange = (nextProviderId: string) => {
@@ -203,71 +130,100 @@ export function HomeProviderGenreShowcase({
     setProviderId(nextProviderId);
   };
 
+  const handleMediaKindChange = (nextKind: CatalogMediaKind) => {
+    if (nextKind === mediaKind) {
+      return;
+    }
+    runTabViewTransition(() => setMediaKind(nextKind));
+  };
+
   const activeProviderName =
     providers.find((provider) => String(provider.id) === providerId)?.name ??
     "provider";
 
-  if (!isCarouselLoading && items && items.length === 0) {
-    return null;
-  }
-
   const carouselItems =
-    items && mediaKind === "movie"
-      ? (items as MovieWithMediaType[])
-      : (items as TvShowWithMediaType[]);
+    mediaKind === "movie"
+      ? ((items ?? []) as MovieWithMediaType[])
+      : ((items ?? []) as TvShowWithMediaType[]);
 
   return (
-    <CatalogHubRow
-      ariaLabel={`Popular on ${activeProviderName}`}
-      bleed
-      busy={isCarouselLoading}
-      header={
-        <CatalogHubRowToolbar
-          bleed
-          toolbar
-          heading={
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h2 className="shrink-0 text-xl font-semibold tracking-tight text-foreground md:text-2xl">
-                Only on
-              </h2>
-              <ProviderWatchSelect
-                providers={providers}
-                value={providerId}
-                onValueChange={handleProviderChange}
-                onProviderPrefetch={prefetchProviderBothKinds}
-                onMenuOpen={() => {
-                  for (const provider of providers) {
-                    prefetchProviderBothKinds(String(provider.id));
-                  }
-                }}
-                large
+    <TabViewTransition activeKey={mediaKind}>
+      <CatalogHubRow
+        ariaLabel={`Popular on ${activeProviderName}`}
+        bleed
+        busy={isCarouselLoading}
+        header={
+          <CatalogHubRowToolbar
+            bleed
+            toolbar
+            heading={
+              <div className="flex min-w-0 items-baseline gap-2">
+                <h2 className="shrink-0 text-xl font-semibold tracking-tight text-foreground md:text-2xl">
+                  Only on
+                </h2>
+                <ProviderWatchSelect
+                  providers={providers}
+                  value={providerId}
+                  onValueChange={handleProviderChange}
+                  onProviderPrefetch={prefetchProvider}
+                  large
+                />
+              </div>
+            }
+            trailing={
+              <MoviesSeriesTabs
+                value={mediaKind}
+                onChange={handleMediaKindChange}
               />
-            </div>
-          }
-          trailing={
-            <MoviesSeriesTabs value={mediaKind} onChange={setMediaKind} />
-          }
-        />
-      }
-    >
-      {isCarouselLoading
-        ? Array.from({ length: 6 }).map((_, index) => (
-            <CarouselItem key={index} className={itemClassName}>
-              <CatalogCarouselTileSkeleton style={catalogCardStyle} />
-            </CarouselItem>
-          ))
-        : carouselItems.map((item, index) => (
-            <CarouselItem
-              key={`${providerId}-${mediaKind}-${item.id}-${index}`}
-              className={itemClassName}
+            }
+          />
+        }
+      >
+        {hasError && (
+          <CarouselItem className="basis-full">
+            <div
+              role="status"
+              className="flex items-center gap-2 py-6 text-muted-foreground"
             >
-              {mediaKind === "movie" ? (
-                <MovieCard {...item} />
-              ) : (
-                <TvCard {...item} />
-              )}
-            </CarouselItem>
-          ))}
-    </CatalogHubRow>
+              <p>Couldn’t load titles.</p>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setErrorKey(null);
+                  setRetryAttempt((attempt) => attempt + 1);
+                }}
+              >
+                Retry
+              </Button>
+            </div>
+          </CarouselItem>
+        )}
+        {!isCarouselLoading && !hasError && carouselItems.length === 0 && (
+          <CarouselItem className="basis-full">
+            <p role="status" className="py-6 text-muted-foreground">
+              No titles available.
+            </p>
+          </CarouselItem>
+        )}
+        {isCarouselLoading
+          ? Array.from({ length: 6 }).map((_, index) => (
+              <CarouselItem key={index} className={itemClassName}>
+                <CatalogCarouselTileSkeleton style={catalogCardStyle} />
+              </CarouselItem>
+            ))
+          : carouselItems.map((item, index) => (
+              <CarouselItem
+                key={`${providerId}-${mediaKind}-${item.id}-${index}`}
+                className={itemClassName}
+              >
+                {mediaKind === "movie" ? (
+                  <MovieCard {...item} />
+                ) : (
+                  <TvCard {...item} />
+                )}
+              </CarouselItem>
+            ))}
+      </CatalogHubRow>
+    </TabViewTransition>
   );
 }

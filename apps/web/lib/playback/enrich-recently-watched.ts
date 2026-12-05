@@ -1,3 +1,4 @@
+import { isHiddenCatalogRecord } from "@/lib/catalog/hidden-catalog-listing";
 import { tvCompleteFieldsFromDetail } from "@/lib/playback/continue-watching-complete";
 import {
   toRecentlyWatchedItem,
@@ -7,6 +8,8 @@ import {
 
 export type MovieDetailForEnrichment = {
   title?: string;
+  original_title?: string | null;
+  adult?: boolean;
   backdrop_path?: string | null;
   poster_path?: string | null;
   vote_average?: number;
@@ -110,6 +113,9 @@ export const fetchRecentlyWatchedEnrichment = async (
 
   if (stub.mediaType === "movie") {
     const detail = await fetchers.fetchMovie(stub.contentId);
+    if (isHiddenCatalogRecord(detail, stub.title)) {
+      return null;
+    }
     if (!detail) {
       return stub.title ? { isAnime: false } : null;
     }
@@ -132,6 +138,9 @@ export const fetchRecentlyWatchedEnrichment = async (
   }
 
   const fetched = await fetchers.fetchTv(stub);
+  if (isHiddenCatalogRecord(fetched?.detail, stub.title)) {
+    return null;
+  }
   if (!fetched) {
     return stub.title ? { isAnime: false } : null;
   }

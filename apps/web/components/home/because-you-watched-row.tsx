@@ -3,14 +3,36 @@
 import { CatalogRowFallback } from "@/components/catalog/catalog-suspense-fallbacks";
 import { TrendCarousel } from "@/components/trend/trend-client";
 import { usePersonalizedHome } from "@/hooks/use-personalized-home";
-import type { BecauseYouWatchedSeed } from "@/lib/personalization/because-you-watched";
+import type {
+  BecauseYouWatchedResult,
+  BecauseYouWatchedSeed,
+} from "@/lib/personalization/because-you-watched";
+import type { PersonalizedHomeData } from "@/lib/personalization/personalized-home-types";
 import { useEffect, useMemo, useState } from "react";
 
 const seedValue = (seed: BecauseYouWatchedSeed) =>
   `${seed.mediaType}:${seed.contentId}`;
 
-export function BecauseYouWatchedRow() {
-  const { becauseYouWatched: row, isLoading } = usePersonalizedHome();
+export function BecauseYouWatchedRow({
+  initialRow = null,
+}: {
+  initialRow?: BecauseYouWatchedResult | null;
+}) {
+  const initialData = useMemo<PersonalizedHomeData | undefined>(
+    () =>
+      initialRow
+        ? {
+            recentlyWatched: [],
+            upNext: [],
+            becauseYouWatched: initialRow,
+          }
+        : undefined,
+    [initialRow],
+  );
+  const { becauseYouWatched: row, isLoading } = usePersonalizedHome({
+    section: "becauseYouWatched",
+    initialData,
+  });
   const seeds = useMemo(() => {
     if (!row) {
       return [];

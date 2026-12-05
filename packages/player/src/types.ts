@@ -39,6 +39,8 @@ export interface VideoTrack extends Track {
   colorPrimaries?: string;
   colorTransfer?: string;
   bitRate?: number;
+  /** Playlist URL for this rendition, when the source is HLS. */
+  url?: string;
   rotation?: number;
   colorRange?: string;
   isHDR?: boolean;
@@ -108,15 +110,15 @@ export interface SourceConfig {
 export interface AudioSourceEntry {
   url: string;
   type?: string;
-  lang: string;       // BCP 47 language code (e.g., "en", "hi", "ja")
-  label: string;      // Display name (e.g., "English", "Hindi")
+  lang: string; // BCP 47 language code (e.g., "en", "hi", "ja")
+  label: string; // Display name (e.g., "English", "Hindi")
 }
 
 /** External subtitle source (VTT/SRT) with language metadata */
 export interface SubtitleSourceEntry {
   url: string;
-  lang: string;       // BCP 47 language code
-  label: string;      // Display name
+  lang: string; // BCP 47 language code
+  label: string; // Display name
   format?: "vtt" | "srt"; // Auto-detected from URL extension if omitted
   /** Stable track id — required when multiple tracks share the same lang */
   id?: string;
@@ -167,6 +169,51 @@ export type HlsJsConfigPatch = {
   levelLoadingMaxRetry?: number;
   manifestLoadingMaxRetry?: number;
   backBufferLength?: number;
+  progressive?: boolean;
+  startFragPrefetch?: boolean;
+  testBandwidth?: boolean;
+  maxLoadingDelay?: number;
+  abrEwmaDefaultEstimate?: number;
+  detectStallWithCurrentTimeMs?: number;
+  capLevelToPlayerSize?: boolean;
+  liveSyncDurationCount?: number;
+  liveMaxLatencyDurationCount?: number;
+  maxLiveSyncPlaybackRate?: number;
+  fragLoadPolicy?: {
+    default: {
+      maxTimeToFirstByteMs: number;
+      maxLoadTimeMs: number;
+      timeoutRetry: {
+        maxNumRetry: number;
+        retryDelayMs: number;
+        maxRetryDelayMs: number;
+      } | null;
+      errorRetry: {
+        maxNumRetry: number;
+        retryDelayMs: number;
+        maxRetryDelayMs: number;
+      } | null;
+    };
+  };
+  playlistLoadPolicy?: {
+    default: {
+      maxTimeToFirstByteMs: number;
+      maxLoadTimeMs: number;
+      timeoutRetry: {
+        maxNumRetry: number;
+        retryDelayMs: number;
+        maxRetryDelayMs: number;
+      } | null;
+      errorRetry: {
+        maxNumRetry: number;
+        retryDelayMs: number;
+        maxRetryDelayMs: number;
+      } | null;
+    };
+  };
+  fLoader?: import("hls.js").FragmentLoaderConstructor;
+  pLoader?: import("hls.js").PlaylistLoaderConstructor;
+  audioPreference?: { lang?: string };
 };
 
 export type PlayerErrorCategory =
@@ -250,7 +297,7 @@ export interface PlayerConfig {
 export interface Chapter {
   title: string;
   start: number; // seconds
-  end: number;   // seconds
+  end: number; // seconds
 }
 
 export interface MediaInfo {
@@ -280,7 +327,10 @@ export interface VideoDecoderConfig {
     matrix?: VideoMatrixCoefficients | null;
     fullRange?: boolean | null;
   };
-  hardwareAcceleration?: "no-preference" | "prefer-hardware" | "prefer-software";
+  hardwareAcceleration?:
+    | "no-preference"
+    | "prefer-hardware"
+    | "prefer-software";
 }
 
 export interface AudioDecoderConfig {
@@ -373,6 +423,12 @@ export interface PlayerEventMap {
   filerevoked: { offset: number; length: number; reason: string };
   loadStart: void;
   loadEnd: void;
+  /**
+   * Native media element exists and the stream engine is about to attach.
+   * Hosts should insert it into the document before returning so the first
+   * segments are not deferred until after load() resolves.
+   */
+  nativeVideo: void;
   seeking: number;
   seeked: number;
   bufferUpdate: { start: number; end: number }[];
@@ -393,4 +449,8 @@ export interface PlayerEventMap {
    */
   linearmode: void;
   subtitleTrackChange: { lang: string | null; label: string | null };
+  subtitleLoadState: {
+    id: string | null;
+    state: "loading" | "ready" | "failed" | "off";
+  };
 }

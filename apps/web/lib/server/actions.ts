@@ -1,13 +1,26 @@
 import "server-only";
 
+import { match } from "ts-pattern";
+
+import {
+  omitHiddenCatalogListings,
+  sanitizeCatalogPayload,
+  tmdbListingKind,
+} from "@/lib/catalog/hidden-catalog-listing";
 import { movieDb, TMDB_API_KEY, TMDB_BASE_URL } from "@/lib/constants";
 import { filterZeroRevenueMovies } from "@/lib/movie-revenue-filter";
 import { addRomanceFiltering, filterRomanceContent } from "@/lib/romance-media";
-import { redactTmdbUrl, tmdbFetchInit } from "@/lib/tmdb-cache-policy";
+import {
+  createTmdbDevelopmentCacheKey,
+  redactTmdbUrl,
+  tmdbFetchInit,
+} from "@/lib/tmdb-cache-policy";
+import { getCachedTmdbResponse } from "@/lib/server/tmdb-response-cache";
 import {
   isMovieDiscoverEndpoint,
   withMovieDiscoverIncludeVideo,
 } from "@/lib/tmdb-discover-defaults";
+import { fetchEffect, HttpFailure, readJson, runEffect } from "@/lib/effect";
 import { logger } from "@/lib/utils";
 import {
   mapItemsToCanonicalCardsValue,
@@ -30,10 +43,8 @@ import {
   MediaItemSchema,
   MovieCategory,
   ReleaseDatesResponseSchema,
-  TmdbMovieListResponse,
   TmdbResponse,
   TmdbResponseSchema,
-  TmdbTvListResponse,
   TVShowCategory,
 } from "@/lib/domain/typings";
 import type { PersonDetails } from "@/tmdb/models";
@@ -65,27 +76,19 @@ interface TmdbContentRatingsResponse {
   results: TmdbContentRating[];
 }
 
+interface CatalogListResponse {
+  page?: number;
+  results?: unknown[];
+  total_pages?: number;
+  total_results?: number;
+}
+
 interface TmdbCreditsResponse {
   crew: Array<{
     job: string;
     [key: string]: unknown;
   }>;
 }
-
-const emptyTmdbResponse = <T>(): TmdbResponse<T> => ({
-  page: 1,
-  results: [],
-  total_pages: 0,
-  total_results: 0,
-});
-
-const isNetworkFetchError = (error: unknown): boolean => {
-  if (!(error instanceof TypeError)) {
-    return false;
-  }
-
-  return error.message === "fetch failed";
-};
 
 export interface Movie {
   adult: boolean;
@@ -194,11 +197,9 @@ export const getCategories = cache(async function getCategories(
     const movieGenresResponse = movieGenres as unknown as TmdbGenreResponse;
     const tvGenresResponse = tvGenres as unknown as TmdbGenreResponse;
     const movieGenresData = GenreSchema.array().parse(
-      movieGenresResponse.genres || [],
+      movieGenresResponse.genres,
     );
-    const tvGenresData = GenreSchema.array().parse(
-      tvGenresResponse.genres || [],
-    );
+    const tvGenresData = GenreSchema.array().parse(tvGenresResponse.genres);
     const allGenres = [...movieGenresData, ...tvGenresData];
     const uniqueGenres = allGenres.filter(
       (genre, index, self) =>
@@ -210,8 +211,40 @@ export const getCategories = cache(async function getCategories(
 
   const genres = await fetchTMDBData(`/genre/${type}/list`);
   const genresResponse = genres as unknown as TmdbGenreResponse;
-  return GenreSchema.array().parse(genresResponse.genres || []);
+  return GenreSchema.array().parse(genresResponse.genres);
 });
+
+const tmdbFetchCause = (error: unknown): unknown =>
+  error instanceof HttpFailure &&
+  (error.kind === "transport" || error.kind === "decode") &&
+  error.cause !== undefined
+    ? error.cause
+    : error;
+
+const fetchTmdbResponse = async (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> => {
+  try {
+    return await runEffect(
+      fetchEffect({
+        service: "tmdb",
+        input,
+        init,
+      }),
+    );
+  } catch (error) {
+    throw tmdbFetchCause(error);
+  }
+};
+
+const readTmdbJson = async <T>(response: Response): Promise<T> => {
+  try {
+    return await runEffect(readJson<T>("tmdb", response));
+  } catch (error) {
+    throw tmdbFetchCause(error);
+  }
+};
 
 export async function fetchTMDBData<T = MediaItem>(
   endpoint: string,
@@ -246,48 +279,72 @@ export async function fetchTMDBData<T = MediaItem>(
     }
   }
 
-  let response: Response;
-  try {
-    response = await fetch(
-      url.toString(),
-      tmdbFetchInit({
-        endpoint: url.toString(),
-        params: url.searchParams,
-        revalidate: 3600,
-      }),
-    );
-  } catch (error) {
-    if (isNetworkFetchError(error)) {
-      return emptyTmdbResponse<T>();
+  const init = tmdbFetchInit({
+    endpoint: url.toString(),
+    params: url.searchParams,
+    revalidate: 3600,
+  });
+  const load = async (): Promise<TmdbResponse<T>> => {
+    const response = await fetchTmdbResponse(url.toString(), {
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      logger.error(
+        `TMDB API error: ${response.status} ${response.statusText} ${response.body} ${response.headers} ${redactTmdbUrl(response.url)}`,
+      );
+      throw new Error(
+        `TMDB API error: ${response.status} ${response.statusText}`,
+      );
     }
-    throw error;
-  }
 
-  if (!response.ok) {
-    logger.error(
-      `TMDB API error: ${response.status} ${response.statusText} ${response.body} ${response.headers} ${redactTmdbUrl(response.url)}`,
+    const rawData: unknown = await readTmdbJson<unknown>(response);
+    const result = TmdbResponseSchema.safeParse(rawData);
+
+    if (!result.success || result.data.success === false) {
+      throw new Error(`Invalid TMDB response for ${endpoint}`);
+    }
+
+    // Lists must contain an explicit array. An absent list is an upstream
+    // failure, whereas a valid empty array can mean there are no matches.
+    const isListEndpoint =
+      /^\/(?:discover|search|trending)\//.test(endpoint) ||
+      /^\/(?:movie|tv)\/(?:popular|top_rated|now_playing|upcoming|on_the_air|airing_today)$/.test(
+        endpoint,
+      );
+    if (isListEndpoint && !Array.isArray(result.data.results)) {
+      throw new Error(`Missing TMDB results for ${endpoint}`);
+    }
+
+    if (/^\/genre\/(?:movie|tv)\/list$/.test(endpoint)) {
+      GenreSchema.array().parse(result.data.genres);
+    }
+    if (
+      /^\/person\/\d+\/movie_credits$/.test(endpoint) &&
+      !Array.isArray(result.data.crew)
+    ) {
+      throw new Error(`Missing TMDB credits for ${endpoint}`);
+    }
+
+    const sanitized = sanitizeCatalogPayload(
+      result.data,
+      tmdbListingKind(endpoint),
     );
-    throw new Error(
-      `TMDB API error: ${response.status} ${response.statusText}`,
-    );
-  }
-
-  const rawData = await response.json();
-
-  const result = TmdbResponseSchema.safeParse(rawData);
-
-  if (!result.success) {
-    logger.warn("TMDB response failed validation:", result.error.message);
     return {
-      ...rawData,
-      results: rawData.results || [],
-    } as TmdbResponse<T>;
-  }
-
-  return {
-    ...result.data,
-    results: (result.data.results || []) as T[],
+      ...sanitized,
+      results: (sanitized.results || []) as T[],
+    };
   };
+
+  // Cache only validated data. Raw HTTP 200 error bodies must never outlive
+  // the request. Large detail responses retain their existing cache bypass.
+  if (init.cache === "no-store") return load();
+  return getCachedTmdbResponse({
+    cacheKey: `tmdb-actions:v2:${createTmdbDevelopmentCacheKey(endpoint, url.searchParams)}`,
+    tags: [],
+    revalidateSeconds: 3600,
+    load,
+  });
 }
 
 export async function getNumberOfEpisodes(
@@ -307,25 +364,49 @@ export async function getNumberOfSeasons(
 }
 
 export async function determineMediaType(id: string | number) {
+  // TMDB detail JSON omits `success`. Only an explicit false is a rejection.
+  const identified = (
+    data: {
+      success?: boolean;
+      id?: unknown;
+      title?: unknown;
+      name?: unknown;
+    },
+    textKey: "title" | "name",
+  ) => {
+    if (data.success === false) return false;
+    if (typeof data.id === "number" && Number.isFinite(data.id)) return true;
+    const text = data[textKey];
+    return typeof text === "string" && text.trim().length > 0;
+  };
+
   try {
-    const movieResponse = await fetch(
+    const movieResponse = await fetchTmdbResponse(
       `${TMDB_BASE_URL}/movie/${id}?api_key=${TMDB_API_KEY}`,
     );
 
     if (movieResponse.ok) {
-      const movieData = await movieResponse.json();
-      if (!movieData.success === false) {
+      const movieData = await readTmdbJson<{
+        success?: boolean;
+        id?: unknown;
+        title?: unknown;
+      }>(movieResponse);
+      if (identified(movieData, "title")) {
         return "movie";
       }
     }
 
-    const tvResponse = await fetch(
+    const tvResponse = await fetchTmdbResponse(
       `${TMDB_BASE_URL}/tv/${id}?api_key=${TMDB_API_KEY}`,
     );
 
     if (tvResponse.ok) {
-      const tvData = await tvResponse.json();
-      if (!tvData.success === false) {
+      const tvData = await readTmdbJson<{
+        success?: boolean;
+        id?: unknown;
+        name?: unknown;
+      }>(tvResponse);
+      if (identified(tvData, "name")) {
         return "tv";
       }
     }
@@ -340,11 +421,11 @@ export async function determineMediaType(id: string | number) {
 export async function fetchMediaDetails(id: string | number) {
   const mediaType = await determineMediaType(id);
   try {
-    const response = await fetch(
+    const response = await fetchTmdbResponse(
       `${TMDB_BASE_URL}/${mediaType}/${id}?api_key=${TMDB_API_KEY}`,
     );
     if (response.ok) {
-      const data = await response.json();
+      const data = await readTmdbJson<Record<string, unknown>>(response);
       return { ...data, mediaType };
     }
     return null;
@@ -517,16 +598,17 @@ export async function fetchPersonFilmography(
       language: "en-US",
     });
 
-    const creditsList = [
-      ...(creditsData.cast || []),
-      ...(creditsData.crew || []),
-    ];
+    if (!Array.isArray(creditsData.cast) || !Array.isArray(creditsData.crew)) {
+      throw new Error("Invalid TMDB combined credits response");
+    }
+    const creditsList = [...creditsData.cast, ...creditsData.crew];
 
     const uniqueCredits = creditsList.filter(
       (item) => item.poster_path && item.id,
     );
 
-    const deduplicatedCredits = uniqueCredits.reduce(
+    const visibleCredits = omitHiddenCatalogListings(uniqueCredits);
+    const deduplicatedCredits = visibleCredits.reduce(
       (acc, current) => {
         const currentKey = getCreditItemKey(current);
         const existingIndex = acc.findIndex(
@@ -571,7 +653,7 @@ export async function fetchPersonFilmography(
     };
   } catch (error) {
     logger.error(`Error fetching filmography for person ${personId}:`, error);
-    return { page, results: [], total_pages: 0, total_results: 0 };
+    throw error;
   }
 }
 
@@ -613,66 +695,69 @@ export async function getPersonDetails(
   }
 }
 
+const stripHiddenListings = <
+  T extends { results?: unknown[] | null } | null | undefined,
+>(
+  response: T,
+): T => {
+  if (!response || !Array.isArray(response.results)) return response;
+  return {
+    ...response,
+    results: omitHiddenCatalogListings(response.results),
+  };
+};
+
 export async function getMovies(
   type: MovieCategory,
   page: number,
-): Promise<TmdbMovieListResponse | null> {
-  switch (type) {
-    case "popular":
-      return await movieDb.moviePopular({ language: "en-US", page });
-    case "top-rated":
-      return await movieDb.movieTopRated({ language: "en-US", page });
-    case "now-playing":
-      return await movieDb.movieNowPlaying({ language: "en-US", page });
-    case "upcoming":
-      return await movieDb.upcomingMovies({
+): Promise<CatalogListResponse | null> {
+  const response = await match(type)
+    .with("popular", () => movieDb.moviePopular({ language: "en-US", page }))
+    .with("top-rated", () => movieDb.movieTopRated({ language: "en-US", page }))
+    .with("now-playing", () =>
+      movieDb.movieNowPlaying({ language: "en-US", page }),
+    )
+    .with("upcoming", () =>
+      movieDb.upcomingMovies({
         language: "en-US",
         page,
         region: "US",
-      });
-    case "studio-a24":
-      return await fetchMoviesByCompany(41077, page); // A24 company ID
-    case "studio-disney":
-      return await fetchMoviesByCompany(2, page); // Disney company ID
-    case "studio-pixar":
-      return await fetchMoviesByCompany(3, page); // Pixar company ID
-    case "studio-warner-bros":
-      return await fetchMoviesByCompany(174, page); // Warner Bros company ID
-    case "studio-universal":
-      return await fetchMoviesByCompany(33, page); // Universal company ID
-    case "studio-dreamworks":
-      return await fetchMoviesByCompany(521, page); // DreamWorks company ID
-    case "director-nolan":
-      return await fetchMoviesByPerson(525, page, "Director"); // Christopher Nolan
-    case "director-tarantino":
-      return await fetchMoviesByPerson(138, page, "Director"); // Quentin Tarantino
-    case "director-spielberg":
-      return await fetchMoviesByPerson(488, page, "Director"); // Steven Spielberg
-    case "director-scorsese":
-      return await fetchMoviesByPerson(1032, page, "Director"); // Martin Scorsese
-    case "director-fincher":
-      return await fetchMoviesByPerson(7467, page, "Director"); // David Fincher
-    default:
-      return await movieDb.moviePopular({ language: "en-US", page });
-  }
+      }),
+    )
+    .with("studio-a24", () => fetchMoviesByCompany(41077, page))
+    .with("studio-disney", () => fetchMoviesByCompany(2, page))
+    .with("studio-pixar", () => fetchMoviesByCompany(3, page))
+    .with("studio-warner-bros", () => fetchMoviesByCompany(174, page))
+    .with("studio-universal", () => fetchMoviesByCompany(33, page))
+    .with("studio-dreamworks", () => fetchMoviesByCompany(521, page))
+    .with("director-nolan", () => fetchMoviesByPerson(525, page, "Director"))
+    .with("director-tarantino", () =>
+      fetchMoviesByPerson(138, page, "Director"),
+    )
+    .with("director-spielberg", () =>
+      fetchMoviesByPerson(488, page, "Director"),
+    )
+    .with("director-scorsese", () =>
+      fetchMoviesByPerson(1032, page, "Director"),
+    )
+    .with("director-fincher", () => fetchMoviesByPerson(7467, page, "Director"))
+    .exhaustive();
+  return stripHiddenListings(response);
 }
 
 export async function getTVShows(
   type: TVShowCategory,
   page: number,
-): Promise<TmdbTvListResponse | null> {
-  switch (type) {
-    case "popular":
-      return await movieDb.tvPopular({ language: "en-US", page });
-    case "top-rated":
-      return await movieDb.tvTopRated({ language: "en-US", page });
-    case "on-the-air":
-      return await movieDb.tvOnTheAir({ language: "en-US", page });
-    case "airing-today":
-      return await movieDb.tvAiringToday({ language: "en-US", page });
-    default:
-      return await movieDb.tvPopular({ language: "en-US", page });
-  }
+): Promise<CatalogListResponse | null> {
+  const response = await match(type)
+    .with("popular", () => movieDb.tvPopular({ language: "en-US", page }))
+    .with("top-rated", () => movieDb.tvTopRated({ language: "en-US", page }))
+    .with("on-the-air", () => movieDb.tvOnTheAir({ language: "en-US", page }))
+    .with("airing-today", () =>
+      movieDb.tvAiringToday({ language: "en-US", page }),
+    )
+    .exhaustive();
+  return stripHiddenListings(response);
 }
 
 export async function fetchMovieCertification(
@@ -824,7 +909,7 @@ export async function fetchMoviesByCompany(
     };
   } catch (error) {
     logger.error(`Error fetching movies for company ${companyId}:`, error);
-    return { page, results: [], total_pages: 0, total_results: 0 };
+    throw error;
   }
 }
 
@@ -838,7 +923,10 @@ export async function fetchMoviesByPerson(
       `/person/${personId}/movie_credits`,
     );
     const creditsResponse = creditsData as unknown as TmdbCreditsResponse;
-    let creditsList = creditsResponse.crew || [];
+    if (!Array.isArray(creditsResponse.crew)) {
+      throw new Error("Invalid TMDB movie credits response");
+    }
+    let creditsList = creditsResponse.crew;
 
     if (job) {
       creditsList = creditsList.filter(
@@ -866,7 +954,7 @@ export async function fetchMoviesByPerson(
     };
   } catch (error) {
     logger.error(`Error fetching movies for person ${personId}:`, error);
-    return { page, results: [], total_pages: 0, total_results: 0 };
+    throw error;
   }
 }
 
@@ -891,7 +979,7 @@ export async function getPaginatedContentByCategory(
     };
   } catch (error) {
     logger.error(`Error fetching paginated category ${category}`, error);
-    return { results: [], totalPages: 0, totalResults: 0 };
+    throw error;
   }
 }
 
@@ -933,22 +1021,25 @@ async function getCategoryEndpoint(
  */
 async function fetchPaginatedData<T>(url: string): Promise<TmdbResponse<T>> {
   try {
-    const response = await fetch(url);
+    const response = await fetchTmdbResponse(url);
     if (!response.ok) {
       throw new Error(
         `Failed to fetch data: ${response.status} ${response.statusText}`,
       );
     }
 
-    const data = await response.json();
-    return data as TmdbResponse<T>;
+    const data = TmdbResponseSchema.parse(
+      await readTmdbJson<unknown>(response),
+    );
+    if (data.success === false || !Array.isArray(data.results)) {
+      throw new Error("Invalid TMDB paginated response");
+    }
+    return sanitizeCatalogPayload(
+      data,
+      tmdbListingKind(url),
+    ) as TmdbResponse<T>;
   } catch (error) {
     logger.error(`Error fetching paginated data from ${url}:`, error);
-    return {
-      page: 1,
-      results: [],
-      total_pages: 0,
-      total_results: 0,
-    } as TmdbResponse<T>;
+    throw error;
   }
 }

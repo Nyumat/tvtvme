@@ -1,10 +1,13 @@
 import { DetailPageLoading } from "@/components/layout/page-loading/detail-page-loading";
+import { dynamicCatalogPrefetch as prefetch } from "@/lib/route-segment-config";
 import { resolveAnilistTvDetailRedirects } from "@/lib/server/anime-tv-detail-route";
 import { resolveKitsuAnimeDetailRedirects } from "@/lib/server/kitsu-anime-detail-route";
 import { resolveMalAnimeDetailRedirects } from "@/lib/server/mal-anime-detail-route";
 import { resolveTmdbAnimeDetailRedirects } from "@/lib/server/tmdb-anime-detail-route";
 import { TvShowDetailLayoutContent } from "@/lib/server/tv-detail-layout-content";
 import { Suspense } from "react";
+
+export { prefetch };
 
 type Props = {
   children: React.ReactNode;
@@ -37,10 +40,8 @@ export default async function AnimeDetailLayout(props: Props) {
   const { id } = await params;
 
   return (
-    <Suspense fallback={<DetailPageLoading mediaType="tv" />}>
-      <AnimeDetailGate id={id} params={params}>
-        {children}
-      </AnimeDetailGate>
-    </Suspense>
+    <AnimeDetailGate id={id} params={params}>
+      {children}
+    </AnimeDetailGate>
   );
 }

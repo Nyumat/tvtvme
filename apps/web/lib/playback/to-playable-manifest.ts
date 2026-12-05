@@ -4,8 +4,8 @@ import type {
   ManifestSubtitle,
   PlayableManifest,
   PlaybackManifestKind,
-} from "@nyumatflix/playback";
-import type { DirectStream } from "@nyumatflix/playback";
+} from "@tvtvme/playback";
+import type { DirectStream } from "@tvtvme/playback";
 import {
   progressStorageKey,
   type PlaybackProgressKey,
@@ -27,7 +27,11 @@ export type ScrapePlaybackPayload = {
   qualities?: ScrapeQuality[];
   subtitles?: ScrapeSubtitle[];
   audioVersions?: ScrapeAudioVersion[];
+  nativeAudioTrackCount?: number;
+  nativeSubtitleTrackCount?: number;
+  maxVideoHeight?: number;
   defaultAudioLang?: string;
+  audioLanguages?: string[];
   defaultHardSubLang?: string;
   preferredAudioLang?: string;
   directPlayback?: "hls" | "direct" | "extended";
@@ -108,8 +112,13 @@ export const toPlayableManifestFromScrape = (
   const isDirectViaScrape =
     payload.providerId === "direct" && Boolean(payload.directPlayback);
   const manifestKind = streamKindToManifestKind(inferredKind);
-  const startupSubtitles =
-    manifestKind === "dash"
+  // Prefer muxed captions when known; otherwise allow catalog sidecars as a fallback.
+  const skipCatalogSubtitles =
+    payload.providerId === "direct" &&
+    (payload.nativeSubtitleTrackCount ?? 0) > 0;
+  const startupSubtitles = skipCatalogSubtitles
+    ? []
+    : manifestKind === "dash"
       ? trimDashStartupSubtitles(
           payload.subtitles,
           payload.preferredAudioLang ?? payload.defaultAudioLang,
@@ -128,7 +137,11 @@ export const toPlayableManifestFromScrape = (
     providerId: payload.providerId,
     providerLabel: payload.providerName,
     referer: payload.referer,
-    qualities: payload.qualities?.map(mapQuality),
+    qualities: payload.qualities?.map((quality) =>
+      mapQuality(
+        skipCatalogSubtitles ? { ...quality, subtitles: undefined } : quality,
+      ),
+    ),
     subtitles: startupSubtitles?.map(mapSubtitle) ?? [],
     audioVersions: payload.audioVersions?.map(mapAudioVersion),
     defaultAudioLang: payload.defaultAudioLang,

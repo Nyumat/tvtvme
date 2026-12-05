@@ -1,7 +1,9 @@
+import { withAnimePageHref } from "@/lib/anilist-page-hrefs";
 import {
   AnilistFranchiseFetchError,
   areAnimeFranchiseTitlesCompatible,
   buildFranchiseFromSeasonIds,
+  canonicalEntryFromRelationMap,
   collectForwardSequelChain,
   isAnilistFranchiseFetchError,
   isSeasonChainRelationNode,
@@ -180,6 +182,27 @@ describe("collectFribbTmdbFranchiseSeasonIds", () => {
     const ids = collectFribbTmdbFranchiseSeasonIds(aotRows, 16498);
     expect(ids).not.toContain(20811);
   });
+
+  it("keeps a single TV entry when movies share the TMDB show on season 0", () => {
+    const hxhRows: FribbAnimeRow[] = [
+      { anilist_id: 11061, type: "TV", themoviedb_id: { tv: 46298 } },
+      {
+        anilist_id: 13271,
+        type: "MOVIE",
+        themoviedb_id: { tv: 46298 },
+        season: { tmdb: 0 },
+      },
+      {
+        anilist_id: 19951,
+        type: "MOVIE",
+        themoviedb_id: { tv: 46298 },
+        season: { tmdb: 0 },
+        episode_offset: { tmdb: 1 },
+      },
+    ];
+
+    expect(collectFribbTmdbFranchiseSeasonIds(hxhRows, 11061)).toEqual([11061]);
+  });
 });
 
 describe("malAnimeToRelationMedia", () => {
@@ -269,5 +292,122 @@ describe("pickCachedFranchiseFallback", () => {
         buildFranchiseFromSeasonIds(20958, [20958]),
       ),
     ).toBeNull();
+  });
+});
+
+const relationMedia = (
+  id: number,
+  english: string,
+  prequel?: { id: number; english: string },
+) => ({
+  id,
+  format: "TV",
+  title: { english, romaji: english },
+  relations: {
+    edges: prequel
+      ? [
+          {
+            relationType: "PREQUEL",
+            node: {
+              id: prequel.id,
+              type: "ANIME",
+              format: "TV",
+              title: { english: prequel.english, romaji: prequel.english },
+              seasonYear: 2017,
+            },
+          },
+        ]
+      : [],
+  },
+});
+
+describe("canonicalEntryFromRelationMap", () => {
+  it("maps Black Clover season 2 onto the 2017 root as season 2", () => {
+    const mediaById = new Map([
+      [97940, relationMedia(97940, "Black Clover")],
+      [
+        195604,
+        relationMedia(195604, "Black Clover Season 2", {
+          id: 97940,
+          english: "Black Clover",
+        }),
+      ],
+    ]);
+
+    expect(canonicalEntryFromRelationMap(195604, mediaById)).toEqual({
+      rootAnilistId: 97940,
+      entrySeasonNumber: 2,
+      complete: true,
+    });
+    expect(canonicalEntryFromRelationMap(97940, mediaById)).toEqual({
+      rootAnilistId: 97940,
+      entrySeasonNumber: 1,
+      complete: true,
+    });
+  });
+
+  it("does not canonicalize when the prequel hop was not loaded", () => {
+    const mediaById = new Map([
+      [
+        195604,
+        relationMedia(195604, "Black Clover Season 2", {
+          id: 97940,
+          english: "Black Clover",
+        }),
+      ],
+    ]);
+
+    expect(canonicalEntryFromRelationMap(195604, mediaById)).toEqual({
+      rootAnilistId: 195604,
+      entrySeasonNumber: 1,
+      complete: false,
+    });
+  });
+
+  it("ignores a prequel whose title is a different show", () => {
+    const mediaById = new Map([
+      [20, relationMedia(20, "Other Show")],
+      [
+        21,
+        relationMedia(21, "Black Clover Season 2", {
+          id: 20,
+          english: "Other Show",
+        }),
+      ],
+    ]);
+
+    expect(canonicalEntryFromRelationMap(21, mediaById)).toEqual({
+      rootAnilistId: 21,
+      entrySeasonNumber: 1,
+      complete: true,
+    });
+  });
+});
+
+describe("withAnimePageHref franchise seasons", () => {
+  it("links a sequel card straight at the root season", () => {
+    expect(
+      withAnimePageHref({
+        id: 195604,
+        media_type: "tv",
+        isAniListFallback: true,
+        sourceAnilistId: 195604,
+        franchiseRootAnilistId: 97940,
+        franchiseSeasonNumber: 2,
+      }).href,
+    ).toBe("/anime/97940?season=2");
+  });
+
+  it("leaves the franchise root on its own url", () => {
+    expect(
+      withAnimePageHref({
+        id: 97940,
+        media_type: "tv",
+        isAniListFallback: true,
+        sourceAnilistId: 97940,
+        franchiseRootAnilistId: 97940,
+        franchiseSeasonNumber: 1,
+      }).href,
+    ).toBe("/anime/97940");
   });
 });

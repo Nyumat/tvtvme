@@ -1,3 +1,6 @@
+import { IndexPage } from "@/components/catalog/index-page";
+import { IndexFeatureHeroFallback } from "@/components/catalog/index-feature-hero-fallback";
+import { TvHubFeatureHero } from "@/components/tv/tv-hub-feature-hero";
 import { prepareCatalogRowItemsForRsc } from "@/lib/server/prepare-catalog-row-items";
 import { CatalogCategoryShowcaseServer } from "@/components/catalog/catalog-category-showcase-server";
 import { CatalogResultsLayout } from "@/components/catalog/catalog-results-layout";
@@ -17,14 +20,15 @@ import { buildCatalogDiscoverUrlMerge } from "@/lib/discover-merge";
 import {
   clampDiscoverTvLte,
   filterReleasedTvShows,
-  getTodayIsoDateUtc,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import { TMDB_WATCH_REGION } from "@/lib/constants";
 import { filterDiscoverParams, getUserTimezone } from "@/lib/utils";
 import {
   getTvHubFeature as loadTvHubFeature,
   type CatalogHubFeature,
 } from "@/lib/server/catalog-hub-feature";
+import { resolveHubIndexPageBackdrops } from "@/lib/server/hub-index-page";
 import { tmdb, type SortByTypeTv } from "@/tmdb/api";
 import type { MediaItem } from "@/lib/domain/typings";
 import { cache } from "react";
@@ -39,8 +43,9 @@ const getDiscoverMergedParams = (sp: SearchParams) => {
 };
 
 const getCachedTrendingTvDay = cache(async () => {
+  const today = await getCachedTodayIsoDateUtc();
   const { results } = await tmdb.trending.tv({ time: "day", page: "1" });
-  return filterReleasedTvShows(results ?? []);
+  return filterReleasedTvShows(results ?? [], today);
 });
 
 export async function getTvHubFeature(): Promise<CatalogHubFeature | null> {
@@ -48,7 +53,7 @@ export async function getTvHubFeature(): Promise<CatalogHubFeature | null> {
 }
 
 const getCachedPopularTvByVote = cache(async (sp: SearchParams) => {
-  const today = getTodayIsoDateUtc();
+  const today = await getCachedTodayIsoDateUtc();
   const mergedDiscover = getDiscoverMergedParams(sp);
   const response = await tmdb.discover.tv({
     watch_region: TMDB_WATCH_REGION,
@@ -60,10 +65,11 @@ const getCachedPopularTvByVote = cache(async (sp: SearchParams) => {
       today,
     ),
   });
-  return filterReleasedTvShows(response.results ?? []);
+  return filterReleasedTvShows(response.results ?? [], today);
 });
 
 const getCachedTopRatedTvHub = cache(async () => {
+  const today = await getCachedTodayIsoDateUtc();
   const timezone = getUserTimezone();
   const { results } = await tmdb.tv.list({
     list: "top_rated",
@@ -71,11 +77,11 @@ const getCachedTopRatedTvHub = cache(async () => {
     region: TMDB_WATCH_REGION,
     timezone,
   });
-  return filterReleasedTvShows(results);
+  return filterReleasedTvShows(results, today);
 });
 
 const getCachedDiscoverCatalog = cache(async (sp: SearchParams) => {
-  const today = getTodayIsoDateUtc();
+  const today = await getCachedTodayIsoDateUtc();
   const mergedDiscover = getDiscoverMergedParams(sp);
   return tmdb.discover.tv({
     watch_region: TMDB_WATCH_REGION,
@@ -114,7 +120,8 @@ export async function TvDiscoverResultsSection({
     tmdb.watchProviders.tv({ region: TMDB_WATCH_REGION }),
   ]);
 
-  const shows = filterReleasedTvShows(catalogResponse.results ?? []);
+  const today = await getCachedTodayIsoDateUtc();
+  const shows = filterReleasedTvShows(catalogResponse.results ?? [], today);
 
   return (
     <CatalogResultsLayout
@@ -129,6 +136,7 @@ export async function TvDiscoverResultsSection({
             ...show,
             media_type: "tv" as const,
           })),
+          { keepListDetails: true },
         )
       }
       currentPage={catalogResponse.page}
@@ -247,6 +255,30 @@ async function TvDiscoverCategoryShowcase({
   );
 }
 
+export async function TvDiscoverHubPage({
+  searchParams: sp,
+}: {
+  searchParams: SearchParams;
+}) {
+  const hubFeature = await loadTvHubFeature();
+  const { backdrop, heroBackdrops } = resolveHubIndexPageBackdrops(
+    hubFeature,
+    "tv",
+  );
+
+  return (
+    <IndexPage
+      background="hub"
+      backdrop={backdrop}
+      heroBackdrops={heroBackdrops}
+    >
+      <TvHubFeatureHero hubFeature={hubFeature} />
+
+      <TvDiscoverHubSections searchParams={sp} />
+    </IndexPage>
+  );
+}
+
 export function TvDiscoverHubSections({
   searchParams: sp,
 }: {
@@ -323,6 +355,7 @@ export async function TvListCatalogSection({
 }) {
   const view = parseTvView(sp.view);
   const timezone = getUserTimezone();
+  const today = await getCachedTodayIsoDateUtc();
 
   const [catalogResponse, { genres }, providerResponse] = await Promise.all([
     view === "trending"
@@ -350,12 +383,13 @@ export async function TvListCatalogSection({
     total_pages: totalPages,
   } = catalogResponse;
 
-  const shows = filterReleasedTvShows(showsRaw);
+  const shows = filterReleasedTvShows(showsRaw, today);
   const tvItems: MediaItem[] = await prepareCatalogRowItemsForRsc(
     shows.map((show) => ({
       ...show,
       media_type: "tv" as const,
     })),
+    { keepListDetails: true },
   );
 
   return (

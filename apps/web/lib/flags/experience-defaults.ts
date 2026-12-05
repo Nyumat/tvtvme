@@ -32,14 +32,14 @@ export const DEFAULT_EXPERIENCE_DEFAULTS: ExperienceDefaultsConfig = {
   playerEngine: "vidstack",
   forcePlayerEngine: false,
   dashEngine: "vidstack",
-  catalogCardStyle: "backdrop",
+  catalogCardStyle: "poster",
   lockCatalogCardStyle: false,
   playbackAudio: "sub",
   playbackQuality: "1080p",
   englishSubtitles: true,
   hoverSound: false,
   heroTrailers: true,
-  ambientGlow: false,
+  ambientGlow: true,
   vidsrcApi: "1",
   vidnestContentType: "tv",
 };
@@ -149,19 +149,6 @@ export const experienceDefaultsEquals = (
   b: ExperienceDefaultsConfig,
 ): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-export type StoredExperiencePreferences = {
-  playerEngine?: PlayerEngine | null;
-  playbackAudio?: PlaybackAudioPreference | null;
-  playbackQuality?: PlaybackQualityPreference | null;
-  playbackEnglishSubtitles?: boolean | null;
-  disableHoverSound?: boolean | null;
-  disableHeroTrailers?: boolean | null;
-  ambientGlow?: boolean | null;
-  catalogCardStyle?: CatalogCardStyle | null;
-  vidsrcApi?: VidsrcApi | null;
-  vidnestContentType?: VidnestContentType | null;
-};
-
 export type ResolvedExperiencePreferences = {
   playerEngine: PlayerEngine;
   dashEngine: DashEngine;
@@ -183,88 +170,32 @@ export type ResolvedExperiencePreferences = {
   };
 };
 
-const resolveNullable = <T>(stored: T | null | undefined, fallback: T): T =>
-  stored !== null && stored !== undefined ? stored : fallback;
-
+/** Operator policy and code defaults are the only app-wide preference source. */
 export const resolveExperiencePreferences = (
   flags: SiteFlags,
-  stored: StoredExperiencePreferences = {},
 ): ResolvedExperiencePreferences => {
   const defaults = flags.experienceDefaults;
-  const browseLocked = flags.lockUserSettings;
-
-  const playerEngine = defaults.forcePlayerEngine
-    ? defaults.playerEngine
-    : resolveNullable(stored.playerEngine, defaults.playerEngine);
-
-  const catalogCardStyle = defaults.lockCatalogCardStyle
-    ? defaults.catalogCardStyle
-    : resolveNullable(stored.catalogCardStyle, defaults.catalogCardStyle);
-
-  const disableHeroTrailers =
-    flags.staticHeroBackdrops || browseLocked
-      ? true
-      : resolveNullable(stored.disableHeroTrailers, !defaults.heroTrailers);
-
-  const ambientGlow = !flags.ambientGlowEnabled
-    ? false
-    : resolveNullable(stored.ambientGlow, defaults.ambientGlow);
-
   return {
-    playerEngine,
+    playerEngine: defaults.playerEngine,
     dashEngine: defaults.dashEngine,
-    catalogCardStyle,
-    playbackAudio: resolveNullable(
-      stored.playbackAudio,
-      defaults.playbackAudio,
-    ),
-    playbackQuality: resolveNullable(
-      stored.playbackQuality,
-      defaults.playbackQuality,
-    ),
-    playbackEnglishSubtitles: resolveNullable(
-      stored.playbackEnglishSubtitles,
-      defaults.englishSubtitles,
-    ),
-    disableHoverSound: resolveNullable(
-      stored.disableHoverSound,
-      !defaults.hoverSound,
-    ),
-    disableHeroTrailers,
-    ambientGlow,
-    vidsrcApi: resolveNullable(stored.vidsrcApi, defaults.vidsrcApi),
-    vidnestContentType: resolveNullable(
-      stored.vidnestContentType,
-      defaults.vidnestContentType,
-    ),
+    catalogCardStyle: defaults.catalogCardStyle,
+    playbackAudio: defaults.playbackAudio,
+    playbackQuality: defaults.playbackQuality,
+    playbackEnglishSubtitles: defaults.englishSubtitles,
+    disableHoverSound: !defaults.hoverSound,
+    disableHeroTrailers:
+      flags.staticHeroBackdrops ||
+      flags.lockUserSettings ||
+      !defaults.heroTrailers,
+    ambientGlow: flags.ambientGlowEnabled && defaults.ambientGlow,
+    vidsrcApi: defaults.vidsrcApi,
+    vidnestContentType: defaults.vidnestContentType,
     locks: {
       playerEngine: defaults.forcePlayerEngine,
       catalogCardStyle: defaults.lockCatalogCardStyle,
-      heroTrailers: flags.staticHeroBackdrops || browseLocked,
+      heroTrailers: flags.staticHeroBackdrops || flags.lockUserSettings,
       ambientGlow: !flags.ambientGlowEnabled,
-      browseSettings: browseLocked,
+      browseSettings: flags.lockUserSettings,
     },
   };
 };
-
-export const storedFromUserSettingsWire = (settings: {
-  playbackAudio: PlaybackAudioPreference | null;
-  playbackQuality: PlaybackQualityPreference | null;
-  playbackEnglishSubtitles: boolean | null;
-  disableHoverSound: boolean | null;
-  disableHeroTrailers: boolean | null;
-  ambientGlow: boolean | null;
-  catalogCardStyle: CatalogCardStyle | null;
-  vidsrcApi: VidsrcApi | null;
-  vidnestContentType: VidnestContentType | null;
-}): StoredExperiencePreferences => ({
-  playbackAudio: settings.playbackAudio,
-  playbackQuality: settings.playbackQuality,
-  playbackEnglishSubtitles: settings.playbackEnglishSubtitles,
-  disableHoverSound: settings.disableHoverSound,
-  disableHeroTrailers: settings.disableHeroTrailers,
-  ambientGlow: settings.ambientGlow,
-  catalogCardStyle: settings.catalogCardStyle,
-  vidsrcApi: settings.vidsrcApi,
-  vidnestContentType: settings.vidnestContentType,
-});

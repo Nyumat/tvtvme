@@ -24,6 +24,7 @@ export async function fetchAnimeNextPage(
   const results = await enrichAniListSearchCatalogItems(
     data.media,
     ANIME_RESULTS_MAX_LOOKUPS,
+    { skipIdsMoe: true },
   );
 
   return {

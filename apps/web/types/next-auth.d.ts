@@ -11,6 +11,7 @@ declare module "next-auth" {
 
 declare module "next-auth/jwt" {
   interface JWT {
+    developmentAccount?: boolean;
     uid?: string;
     emailPasskeyEnrollmentRequired?: boolean;
     profileHydrated?: boolean;

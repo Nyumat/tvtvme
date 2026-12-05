@@ -5,6 +5,8 @@ import { notFound } from "next/navigation";
 import { getSnapshotStaticTvIds } from "@/lib/server/hub-snapshots";
 import { Suspense } from "react";
 
+export const prefetch = "partial" as const;
+
 export function generateStaticParams() {
   return getSnapshotStaticTvIds().map((id) => ({
     id: String(id),
@@ -25,10 +27,8 @@ export default async function TVShowDetailLayout(props: Props) {
   }
 
   return (
-    <Suspense fallback={<DetailPageLoading mediaType="tv" />}>
-      <TvShowDetailLayoutContent params={params}>
-        {children}
-      </TvShowDetailLayoutContent>
-    </Suspense>
+    <TvShowDetailLayoutContent params={params}>
+      {children}
+    </TvShowDetailLayoutContent>
   );
 }

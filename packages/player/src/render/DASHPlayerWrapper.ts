@@ -199,7 +199,10 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
     }
 
     if (this.config.drm) {
-      Logger.info(TAG, "DRM mode enabled — using native video element (no canvas)");
+      Logger.info(
+        TAG,
+        "DRM mode enabled — using native video element (no canvas)",
+      );
       if (this.config.licenseUrl) {
         this.setupEME(this.config.licenseUrl, this.config.licenseHeaders);
       }
@@ -225,7 +228,10 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
       this.dash!.on(MediaPlayer.events.STREAM_INITIALIZED, () => {
         const count = this.updateTracks();
-        Logger.info(TAG, `DASH manifest parsed. Found ${count} representations`);
+        Logger.info(
+          TAG,
+          `DASH manifest parsed. Found ${count} representations`,
+        );
         this.setState("ready");
         this.emit("loadEnd", undefined);
         settled = true;
@@ -286,7 +292,9 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
     // Disambiguate same-resolution renditions with their bitrate.
     const heightCount = new Map<number, number>();
-    reps.forEach((r) => heightCount.set(r.height, (heightCount.get(r.height) || 0) + 1));
+    reps.forEach((r) =>
+      heightCount.set(r.height, (heightCount.get(r.height) || 0) + 1),
+    );
 
     reps.forEach((r, index) => {
       const hasDuplicates = (heightCount.get(r.height) || 0) > 1;
@@ -318,7 +326,8 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
         if (!this.canvasRenderer || w <= 0 || h <= 0) return;
         this.canvasRenderer.configure(w, h);
         const canvas = this.canvasRenderer.getCanvas();
-        const parent = canvas instanceof HTMLCanvasElement ? canvas.parentElement : null;
+        const parent =
+          canvas instanceof HTMLCanvasElement ? canvas.parentElement : null;
         const cw = parent?.clientWidth || w;
         const ch = parent?.clientHeight || h;
         if (cw > 0 && ch > 0) {
@@ -331,10 +340,19 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
       } else {
         const onMeta = () => {
           this.videoElement.removeEventListener("loadedmetadata", onMeta);
-          applyDims(this.videoElement.videoWidth, this.videoElement.videoHeight);
+          applyDims(
+            this.videoElement.videoWidth,
+            this.videoElement.videoHeight,
+          );
         };
-        if (this.videoElement.videoWidth > 0 && this.videoElement.videoHeight > 0) {
-          applyDims(this.videoElement.videoWidth, this.videoElement.videoHeight);
+        if (
+          this.videoElement.videoWidth > 0 &&
+          this.videoElement.videoHeight > 0
+        ) {
+          applyDims(
+            this.videoElement.videoWidth,
+            this.videoElement.videoHeight,
+          );
         } else {
           this.videoElement.addEventListener("loadedmetadata", onMeta);
         }
@@ -417,14 +435,23 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
     const video = this.videoElement;
 
     video.addEventListener("encrypted", async (event) => {
-      Logger.info(TAG, `EME: encrypted event — initDataType=${event.initDataType}`);
+      Logger.info(
+        TAG,
+        `EME: encrypted event — initDataType=${event.initDataType}`,
+      );
 
       try {
-        const config: MediaKeySystemConfiguration[] = [{
-          initDataTypes: [event.initDataType],
-          videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }],
-          audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }],
-        }];
+        const config: MediaKeySystemConfiguration[] = [
+          {
+            initDataTypes: [event.initDataType],
+            videoCapabilities: [
+              { contentType: 'video/mp4; codecs="avc1.42E01E"' },
+            ],
+            audioCapabilities: [
+              { contentType: 'audio/mp4; codecs="mp4a.40.2"' },
+            ],
+          },
+        ];
 
         // Try key systems in order: Widevine, PlayReady (Edge), FairPlay (Safari).
         const keySystems = [
@@ -444,7 +471,9 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
           }
         }
         if (!access) {
-          throw new Error("No supported DRM key system (Widevine/PlayReady/FairPlay)");
+          throw new Error(
+            "No supported DRM key system (Widevine/PlayReady/FairPlay)",
+          );
         }
 
         Logger.info(TAG, `EME: Using ${keySystem}`);
@@ -463,8 +492,14 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
           });
 
           if (!response.ok) {
-            Logger.error(TAG, `EME: License request failed (HTTP ${response.status})`);
-            this.emit("error", new Error(`DRM license request failed (HTTP ${response.status})`));
+            Logger.error(
+              TAG,
+              `EME: License request failed (HTTP ${response.status})`,
+            );
+            this.emit(
+              "error",
+              new Error(`DRM license request failed (HTTP ${response.status})`),
+            );
             return;
           }
 
@@ -476,7 +511,10 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
         await session.generateRequest(event.initDataType, event.initData!);
       } catch (err) {
         Logger.error(TAG, "EME: DRM setup failed", err);
-        this.emit("error", new Error(`DRM not supported or license server unreachable`));
+        this.emit(
+          "error",
+          new Error(`DRM not supported or license server unreachable`),
+        );
       }
     });
   }
@@ -538,7 +576,8 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
   getStats(): Record<string, string | number | boolean> {
     const stats: Record<string, string | number | boolean> = {};
 
-    const active = this.dash?.getCurrentRepresentationForType?.("video") ?? null;
+    const active =
+      this.dash?.getCurrentRepresentationForType?.("video") ?? null;
     const w = active?.width || this.videoElement.videoWidth || 0;
     const h = active?.height || this.videoElement.videoHeight || 0;
 
@@ -547,7 +586,22 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
       stats["Video Codec"] = active?.codecs ?? "N/A";
       stats["Resolution"] = `${w}x${h}`;
       const eff = Math.max(h, Math.round((w * 9) / 16));
-      stats["Quality"] = eff >= 8640 ? "16K" : eff >= 4320 ? "8K" : eff >= 2160 ? "4K" : eff >= 1440 ? "2K" : eff >= 1080 ? "1080p" : eff >= 720 ? "720p" : eff >= 480 ? "480p" : "SD";
+      stats["Quality"] =
+        eff >= 8640
+          ? "16K"
+          : eff >= 4320
+            ? "8K"
+            : eff >= 2160
+              ? "4K"
+              : eff >= 1440
+                ? "2K"
+                : eff >= 1080
+                  ? "1080p"
+                  : eff >= 720
+                    ? "720p"
+                    : eff >= 480
+                      ? "480p"
+                      : "SD";
       if (active?.frameRate) stats["Frame Rate"] = `${active.frameRate} fps`;
       stats["Video Bitrate"] = active?.bandwidth
         ? `${(active.bandwidth / 1000).toFixed(0)} kbps`
@@ -581,7 +635,9 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
 
     // --- Buffer ---
     if (this.videoElement.buffered.length > 0) {
-      const buffEnd = this.videoElement.buffered.end(this.videoElement.buffered.length - 1);
+      const buffEnd = this.videoElement.buffered.end(
+        this.videoElement.buffered.length - 1,
+      );
       const ahead = buffEnd - this.videoElement.currentTime;
       stats["Buffer Ahead"] = `${ahead.toFixed(1)}s`;
     }
@@ -591,10 +647,12 @@ export class DASHPlayerWrapper extends EventEmitter<PlayerEventMap> {
     if (reps.length > 1) {
       const activeLabel = active ? `${active.height}p` : "N/A";
       const autoOn =
-        this.dash?.getSettings?.()?.streaming?.abr?.autoSwitchBitrate?.video !== false;
+        this.dash?.getSettings?.()?.streaming?.abr?.autoSwitchBitrate?.video !==
+        false;
       stats["DASH Quality"] = autoOn ? `Auto (${activeLabel})` : activeLabel;
       const heights = reps.map((r) => r.height);
-      stats["Available Levels"] = `${reps.length} (${Math.min(...heights)}p–${Math.max(...heights)}p)`;
+      stats["Available Levels"] =
+        `${reps.length} (${Math.min(...heights)}p–${Math.max(...heights)}p)`;
     }
     const tp = this.dash?.getAverageThroughput?.("video");
     if (tp && tp > 0) {

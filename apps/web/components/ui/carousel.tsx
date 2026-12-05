@@ -28,6 +28,24 @@ const readCarouselEnginePanState = (api: NonNullable<CarouselApi>) => {
   );
 };
 
+const scrollCarouselToEdge = (
+  api: NonNullable<CarouselApi>,
+  edge: "start" | "end",
+) => {
+  const engine = api.internalEngine();
+  // The last snap can already be selected while its animation is in flight.
+  const target = carouselOffsetPanState(
+    engine.target.get(),
+    engine.limit.min,
+    engine.limit.max,
+  );
+  if (edge === "start" && target.canPanPrev) {
+    api.scrollTo(0);
+  } else if (edge === "end" && target.canPanNext) {
+    api.scrollTo(api.scrollSnapList().length - 1);
+  }
+};
+
 const restoreCarouselScrollProgress = (
   api: NonNullable<CarouselApi>,
   progress: number,
@@ -199,9 +217,7 @@ const Carousel = React.forwardRef<
         return;
       }
 
-      if (readCarouselEnginePanState(api).canPanPrev) {
-        restoreCarouselScrollProgress(api, 0);
-      }
+      scrollCarouselToEdge(api, "start");
     }, [api]);
 
     const scrollNext = React.useCallback(() => {
@@ -214,9 +230,7 @@ const Carousel = React.forwardRef<
         return;
       }
 
-      if (readCarouselEnginePanState(api).canPanNext) {
-        restoreCarouselScrollProgress(api, 1);
-      }
+      scrollCarouselToEdge(api, "end");
     }, [api]);
 
     const handleKeyDown = React.useCallback(
@@ -329,14 +343,17 @@ const CarouselContent = React.forwardRef<HTMLDivElement, CarouselContentProps>(
 
     React.useEffect(() => {
       const viewport = viewportRef.current;
-      if (!viewport) return;
+      const root = viewport?.closest<HTMLElement>("[data-carousel-root]");
+      if (!viewport || !root) return;
 
       const handleWheel = (event: WheelEvent) => {
         const currentApi = apiRef.current;
         if (
           orientationRef.current !== "horizontal" ||
           !currentApi ||
-          event.ctrlKey
+          event.ctrlKey ||
+          !(event.target instanceof Element) ||
+          event.target.closest("[data-carousel-root]") !== root
         ) {
           return;
         }
@@ -378,12 +395,13 @@ const CarouselContent = React.forwardRef<HTMLDivElement, CarouselContentProps>(
         engine.scrollTo.distance(signedDistance, false);
       };
 
-      viewport.addEventListener("wheel", handleWheel, {
+      // The rail buttons are siblings of the viewport and receive wheel input too.
+      root.addEventListener("wheel", handleWheel, {
         passive: false,
         capture: true,
       });
       return () => {
-        viewport.removeEventListener("wheel", handleWheel, { capture: true });
+        root.removeEventListener("wheel", handleWheel, { capture: true });
       };
     }, []);
 

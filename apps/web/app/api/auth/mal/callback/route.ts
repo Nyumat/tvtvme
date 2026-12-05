@@ -48,8 +48,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const session = await auth();
-    const tokens = await exchangeMalAuthCode(code, storedVerifier, baseUrl);
+    const [session, tokens] = await Promise.all([
+      auth(),
+      exchangeMalAuthCode(code, storedVerifier, baseUrl),
+    ]);
     const result = await handleMalAuthSuccess(tokens, session?.user?.id);
     if (result.status === "linked-elsewhere") {
       return NextResponse.redirect(

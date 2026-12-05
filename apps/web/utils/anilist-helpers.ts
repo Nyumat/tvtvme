@@ -1,5 +1,7 @@
 import { MediaItem } from "@/lib/domain/typings";
+import { fetchJsonEffect, runEffectOrNull } from "@/lib/effect";
 import { normalizeAnimeTitle } from "@/lib/scrape/anime/title-match";
+import { Effect } from "effect";
 
 export function getSearchTitle(media: MediaItem): string | null {
   if (!media) return null;
@@ -170,50 +172,53 @@ export function isAnime(
   return true;
 }
 
+const anilistEffect = <T>(query: string, variables: Record<string, unknown>) =>
+  fetchJsonEffect<T>({
+    service: "anilist",
+    input: "https://graphql.anilist.co",
+    init: {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ query, variables }),
+    },
+  });
+
+const postAnilist = <T>(query: string, variables: Record<string, unknown>) =>
+  runEffectOrNull(anilistEffect<T>(query, variables));
+
 export async function fetchAnilistId(
   searchTitle: string,
 ): Promise<number | null> {
   if (!searchTitle) return null;
 
-  try {
-    const query = `
+  const data = await runEffectOrNull(
+    anilistEffect<{
+      data?: { Media?: { id?: number } | null } | null;
+    }>(
+      `
       query ($search: String) {
         Media(search: $search, type: ANIME) {
           id
         }
       }
-    `;
+    `,
+      { search: searchTitle },
+    ).pipe(
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          console.error("Error fetching Anilist ID:", error);
+        }),
+      ),
+    ),
+  );
 
-    const variables = {
-      search: searchTitle,
-    };
-
-    const response = await fetch("https://graphql.anilist.co", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        query,
-        variables,
-      }),
-    });
-
-    if (!response.ok) {
-      return null;
-    }
-
-    const data = await response.json();
-
-    if (data?.data?.Media?.id) {
-      return data.data.Media.id;
-    }
-
-    return null;
-  } catch (error) {
-    console.error("Error fetching Anilist ID:", error);
-    return null;
+  if (data?.data?.Media?.id) {
+    return data.data.Media.id;
   }
+
+  return null;
 }
 
 type AniListSearchMedia = {
@@ -297,12 +302,10 @@ const fetchExactAnilistId = async (
   expectedYear: number | null,
   isAdult: boolean,
 ): Promise<number | null> => {
-  try {
-    const response = await fetch("https://graphql.anilist.co", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query: `
+  const payload = await postAnilist<{
+    data?: { Page?: { media?: AniListSearchMedia[] | null } | null };
+  }>(
+    `
           query ($search: String, $isAdult: Boolean) {
             Page(page: 1, perPage: 10) {
               media(search: $search, type: ANIME, isAdult: $isAdult) {
@@ -313,21 +316,12 @@ const fetchExactAnilistId = async (
             }
           }
         `,
-        variables: { search: searchTitle, isAdult },
-      }),
-    });
+    { search: searchTitle, isAdult },
+  );
+  if (!payload) return null;
 
-    if (!response.ok) return null;
-
-    const payload = (await response.json()) as {
-      data?: { Page?: { media?: AniListSearchMedia[] | null } | null };
-    };
-    const candidates = payload.data?.Page?.media ?? [];
-
-    return pickExactAnilistMatch(candidates, expectedTitles, expectedYear);
-  } catch {
-    return null;
-  }
+  const candidates = payload.data?.Page?.media ?? [];
+  return pickExactAnilistMatch(candidates, expectedTitles, expectedYear);
 };
 
 export async function getAnilistIdForMedia(

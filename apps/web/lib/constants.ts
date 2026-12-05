@@ -10,15 +10,18 @@ export const requiredEnvVars = [
   "AUTH_URL",
   "DATABASE_URL",
 ];
-export const LOGGER_TITLE = "[Nyumatflix]";
+export const LOGGER_TITLE = "[tvtvme]";
 
-export const SITE_URL = "https://nyumatflix.com";
-export const UMAMI_URL = "https://analytics.nyumatflix.com";
+export const SITE_URL = "https://tvtvme.com";
+// Build-time switch (Dockerfile ARG / scripts/deploy.sh --build-arg). Empty or unset keeps the
+// current analytics host; the tvtvme cutover sets it only after analytics.tvtvme.com is live.
+export const UMAMI_URL =
+  process.env.NEXT_PUBLIC_UMAMI_URL || "https://analytics.tvtvme.com";
 export const UMAMI_WEBSITE_ID = "eb985e75-d6fe-42d3-8e24-0de58c4bf22c";
 export const UMAMI_CLOUD_WEBSITE_ID = "679411bf-5cd3-4f57-983d-956d67f033cc";
-export const SITE_NAME = "NyumatFlix";
+export const SITE_NAME = "tvtvme";
 export const DEFAULT_DESCRIPTION =
-  "Nyumatflix is an open-source, no-cost, and ad-free movie and TV stream aggregator.";
+  "tvtvme is an open-source, no-cost, and ad-free movie and TV stream aggregator.";
 export const SITE_TAGLINE = "Watch Movies and TV Shows";
 export const SITE_HERO_BANNER_PATH = "/movie-banner.webp";
 export const SITE_HERO_BANNER_URL = cdnUrl(SITE_HERO_BANNER_PATH);
@@ -29,12 +32,16 @@ export const SITE_OG_HEADLINE = "Find where anything streams.";
  * only if dashjs proves unreliable for MPD again.
  */
 export const USE_SHAKA_DASH = false;
+/** Inbox From line once Resend has verified tvtvme.com. */
+export const MAGIC_LINK_RESEND_FROM_PRODUCTION = "tvtvme <hello@tvtvme.com>";
 export const MAGIC_LINK_RESEND_FROM =
   process.env.RESEND_FROM_EMAIL ||
   (process.env.NODE_ENV === "production"
-    ? "NyumatFlix <hello@nyumatflix.com>"
-    : "NyumatFlix <delivered@resend.dev>");
-export const MAGIC_LINK_RESEND_SUBJECT = "Sign in to NyumatFlix";
+    ? MAGIC_LINK_RESEND_FROM_PRODUCTION
+    : "tvtvme <delivered@resend.dev>");
+export const MAGIC_LINK_RESEND_SUBJECT = "Sign in to tvtvme";
+/** Inbox snippet. Keep this out of the subject and the body so clients do not show the same line twice. */
+export const MAGIC_LINK_PREHEADER = "Opens in your browser.";
 export const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 
 export const LARGE_SERIES_GRAPH_NODE_THRESHOLD = 75;

@@ -63,7 +63,7 @@ The `<movi-player>` custom element is a drop-in replacement for the native `<vid
 | `subtitledelay` | `number`          | -                                  | Subtitle offset in seconds (positive = later)     |
 | `subtitlesize` | `number`           | `1`                                | Subtitle size multiplier                          |
 | `subtitlecolor` | `string`          | `#FFFFFF`                          | Subtitle text color                               |
-| `subtitlebg`   | `number`           | `0.75`                             | Subtitle background opacity (0..1)                |
+| `subtitlebg`   | `number`           | `0`                                | Subtitle background opacity (0..1)                |
 | `subtitleedge` | `string`           | `none`, `shadow`, `outline`, `raised` | Subtitle edge style                            |
 | `postertime`  | `string`            | -                                  | Generate poster from timestamp (`5`, `1:30`, `10%`) |
 

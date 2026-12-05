@@ -2,6 +2,7 @@ import {
   DetailRouteSearchParamsBoundary,
   type DetailRouteSearchParams,
 } from "@/components/detail/detail-route-search-params-boundary";
+import { DetailPageLoading } from "@/components/layout/page-loading/detail-page-loading";
 import { TvShowDetailShell } from "@/components/tvshow/tvshow-detail-shell";
 import {
   buildAnilistTvDetailHref,
@@ -20,7 +21,8 @@ import {
 } from "@/lib/flags/hero-backdrop-overrides-server";
 import { fromMalAnimeRouteId, isMalAnimeRouteId } from "@/lib/mal/route-id";
 import type { TvShowDetails } from "@/lib/domain/typings";
-import { dehydrate, QueryClient } from "@tanstack/react-query";
+import { createServerQueryClient } from "@/lib/server/server-query-client";
+import { dehydrate } from "@tanstack/react-query";
 import { HydrationBoundary } from "@tanstack/react-query";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
@@ -55,6 +57,29 @@ const TvShowDetailSearchParamsLayer = async ({
   const queryAnilistId = search.anilistId;
   const requestedSeason = search.season;
 
+  const catalog: TvDetailCatalog =
+    routeNamespace === "anime" ? "anime" : "tvshows";
+  const initialSeasonNumber =
+    requestedSeason ??
+    details.seasons?.find((season) => season.season_number > 0)
+      ?.season_number ??
+    1;
+  const queryClient = await createServerQueryClient();
+  // Season hydration is independent of the cross-provider mapping. Observe
+  // errors immediately so a canonical redirect cannot leave a rejected task.
+  const seasonResultPromise = hydrateTvShowDetailQueries(
+    queryClient,
+    id,
+    details,
+    catalog,
+    // The initial season comes from `all-seasons`. Cast and recommendations
+    // load with the client queries so they do not hold the hero.
+    { initialSeasonNumber, fetchInitialSeason: false },
+  ).then(
+    (data) => ({ ok: true as const, data }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+
   const needsMapping = !isAnilistBackedRoute && queryAnilistId === null;
   const mappedAnilistId = isAnilistBackedRoute
     ? (parseAnimeAnilistRouteId(id) ?? details.id)
@@ -87,22 +112,9 @@ const TvShowDetailSearchParamsLayer = async ({
     redirect(mergedQuery ? `${path}?${mergedQuery}` : path);
   }
 
-  const catalog: TvDetailCatalog =
-    routeNamespace === "anime" ? "anime" : "tvshows";
-  const initialSeasonNumber =
-    requestedSeason ??
-    details.seasons?.find((season) => season.season_number > 0)
-      ?.season_number ??
-    1;
-
-  const queryClient = new QueryClient();
-  const initialSeasonDetails = await hydrateTvShowDetailQueries(
-    queryClient,
-    id,
-    details,
-    catalog,
-    { initialSeasonNumber },
-  );
+  const seasonResult = await seasonResultPromise;
+  if (!seasonResult.ok) throw seasonResult.error;
+  const initialSeasonDetails = seasonResult.data;
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
@@ -131,15 +143,17 @@ async function loadCachedTvShowDetailLayout(
   "use cache";
   applyCatalogHourCacheLife();
 
-  const details = (await getCachedTvShowDetail(id, {
-    animeCatalog: routeNamespace === "anime",
-  }).catch(() => null)) as TvShowDetails | null;
+  const [details, overrides] = await Promise.all([
+    getCachedTvShowDetail(id, {
+      animeCatalog: routeNamespace === "anime",
+    }).catch(() => null) as Promise<TvShowDetails | null>,
+    getHeroBackdropOverrides(),
+  ]);
 
   if (!details) {
     notFound();
   }
 
-  const overrides = await getHeroBackdropOverrides();
   const isAnilistBackedRoute =
     routeNamespace === "anime"
       ? isAnimeAnilistRouteId(id)
@@ -191,7 +205,9 @@ export async function TvShowDetailLayoutContent({
   const { id } = await params;
 
   return (
-    <DetailRouteSearchParamsBoundary>
+    <DetailRouteSearchParamsBoundary
+      fallback={<DetailPageLoading mediaType="tv" />}
+    >
       {(search) => (
         <TvShowDetailLayoutBody
           id={id}

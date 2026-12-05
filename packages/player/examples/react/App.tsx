@@ -1,14 +1,20 @@
 // Minimal React example for @movi-player/react.
 // Run inside any Vite/CRA/Next React app:  npm i movi-player @movi-player/react
 import { useRef, useState } from "react";
-import { MoviPlayer, type MoviElement, type QoEEvent } from "@movi-player/react";
+import {
+  MoviPlayer,
+  type MoviElement,
+  type QoEEvent,
+} from "@movi-player/react";
 
 export default function App() {
   const playerRef = useRef<MoviElement>(null);
   const [qoe, setQoe] = useState<QoEEvent[]>([]);
 
   return (
-    <div style={{ maxWidth: 900, margin: "2rem auto", fontFamily: "system-ui" }}>
+    <div
+      style={{ maxWidth: 900, margin: "2rem auto", fontFamily: "system-ui" }}
+    >
       <h1>movi-player · React</h1>
 
       <MoviPlayer
@@ -27,7 +33,9 @@ export default function App() {
       <div style={{ marginTop: 12, display: "flex", gap: 8 }}>
         <button onClick={() => playerRef.current?.play()}>Play</button>
         <button onClick={() => playerRef.current?.pause()}>Pause</button>
-        <button onClick={() => (playerRef.current!.volume = 2)}>Boost 200%</button>
+        <button onClick={() => (playerRef.current!.volume = 2)}>
+          Boost 200%
+        </button>
         <button onClick={() => console.log(playerRef.current?.getQoeSession())}>
           Log QoE session
         </button>

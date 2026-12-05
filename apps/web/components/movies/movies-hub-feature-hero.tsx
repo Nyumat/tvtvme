@@ -1,8 +1,13 @@
 import { IndexFeatureHero } from "@/components/catalog/index-feature-hero";
-import { getMoviesCatalogHubFeature } from "@/lib/server/catalog-hub-feature";
+import type { CatalogHubFeature } from "@/lib/server/catalog-hub-feature";
 
-export async function MoviesHubFeatureHero() {
-  const hubFeature = await getMoviesCatalogHubFeature();
+type MoviesHubFeatureHeroProps = {
+  hubFeature: CatalogHubFeature | null;
+};
+
+export function MoviesHubFeatureHero({
+  hubFeature,
+}: MoviesHubFeatureHeroProps) {
   if (!hubFeature?.item) {
     return null;
   }

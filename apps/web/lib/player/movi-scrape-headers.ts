@@ -2,7 +2,7 @@ import {
   NYUMAT_CLIENT_HEADER,
   NYUMAT_CLIENT_VALUE,
 } from "@/lib/api/request-guard";
-import { readAccessTokenFromUrl } from "@/lib/direct/transcode-hls-auth";
+import { readAccessTokenFromUrl } from "@/lib/scrape/direct-proxy";
 
 const INTERNAL_PLAYBACK_PREFIXES = [
   "/api/scrape/play/",

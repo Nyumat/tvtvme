@@ -2,8 +2,18 @@ import "@testing-library/jest-dom/vitest";
 
 process.env.AUTH_SECRET ??= "vitest-auth-secret";
 import { URLSearchParams } from "node:url";
+import type { ReactNode } from "react";
 import ResizeObserver from "resize-observer-polyfill";
 import { afterEach, Mock, vi } from "vitest";
+
+vi.mock("react", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("react")>();
+  const ViewTransition = ({ children }: { children?: ReactNode }) => children;
+  return {
+    ...mod,
+    ViewTransition,
+  };
+});
 
 type GlobalType = typeof globalThis & {
   fetch: typeof fetch;
@@ -32,6 +42,12 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("adblock-detect-react", () => ({
   useDetectAdBlock: vi.fn(() => false),
+}));
+
+vi.mock("next/cache", () => ({
+  cacheLife: vi.fn(),
+  cacheTag: vi.fn(),
+  unstable_cache: vi.fn((fn: (...args: unknown[]) => unknown) => fn),
 }));
 
 if (!global.fetch) {

@@ -8,7 +8,7 @@ import {
 import type { ScrapeItem } from "@/lib/scrape/types";
 
 const providers = [
-  { providerId: "vidking", name: "VidKing" },
+  { providerId: "bingr", name: "Bingr" },
   { providerId: "vidsrc", name: "VidSrc" },
   { providerId: "vidrock", name: "VidRock" },
   { providerId: "vixsrc", name: "VixSrc" },
@@ -18,8 +18,8 @@ describe("sortScrapeProvidersForMenu", () => {
   it("pins a successful provider first and pushes failures to the end", () => {
     const items: ScrapeItem[] = [
       {
-        providerId: "vidking",
-        name: "VidKing",
+        providerId: "bingr",
+        name: "Bingr",
         status: "success",
       },
       {
@@ -36,10 +36,10 @@ describe("sortScrapeProvidersForMenu", () => {
     ];
 
     expect(
-      sortScrapeProvidersForMenu([...providers], items, "vidking").map(
+      sortScrapeProvidersForMenu([...providers], items, "bingr").map(
         (provider) => provider.providerId,
       ),
-    ).toEqual(["vidking", "vidsrc", "vidrock", "vixsrc"]);
+    ).toEqual(["bingr", "vidsrc", "vidrock", "vixsrc"]);
   });
 });
 
@@ -48,7 +48,7 @@ describe("areScrapeProvidersExhausted", () => {
 
   it("returns false when any provider still has a success checkmark", () => {
     const items: ScrapeItem[] = [
-      { providerId: "vidking", name: "VidKing", status: "success" },
+      { providerId: "bingr", name: "Bingr", status: "success" },
       { providerId: "vidsrc", name: "VidSrc", status: "failure" },
       { providerId: "vidrock", name: "VidRock", status: "success" },
       { providerId: "vixsrc", name: "VixSrc", status: "failure" },
@@ -59,7 +59,7 @@ describe("areScrapeProvidersExhausted", () => {
 
   it("returns false when providers have not been tried yet", () => {
     const items: ScrapeItem[] = [
-      { providerId: "vidking", name: "VidKing", status: "failure" },
+      { providerId: "bingr", name: "Bingr", status: "failure" },
       { providerId: "vidsrc", name: "VidSrc", status: "waiting" },
     ];
 
@@ -68,7 +68,7 @@ describe("areScrapeProvidersExhausted", () => {
 
   it("returns false when a menu provider is still idle", () => {
     const items: ScrapeItem[] = [
-      { providerId: "vidking", name: "VidKing", status: "failure" },
+      { providerId: "bingr", name: "Bingr", status: "failure" },
     ];
 
     expect(areScrapeProvidersExhausted(items, order)).toBe(false);
@@ -76,7 +76,7 @@ describe("areScrapeProvidersExhausted", () => {
 
   it("returns true only when every provider is failure, unavailable, or skipped", () => {
     const partial: ScrapeItem[] = [
-      { providerId: "vidking", name: "VidKing", status: "failure" },
+      { providerId: "bingr", name: "Bingr", status: "failure" },
       { providerId: "vidsrc", name: "VidSrc", status: "unavailable" },
     ];
 
@@ -107,7 +107,7 @@ describe("mergeScrapeProviderMenu", () => {
     ];
 
     expect(mergeScrapeProviderMenu([...providers], items)).toEqual([
-      { providerId: "vidking", name: "VidKing", status: "idle" },
+      { providerId: "bingr", name: "Bingr", status: "idle" },
       { providerId: "vidsrc", name: "VidSrc", status: "idle" },
       { providerId: "vixsrc", name: "VixSrc", status: "idle" },
       {

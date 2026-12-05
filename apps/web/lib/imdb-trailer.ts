@@ -1,4 +1,5 @@
-import type { VideasyStream } from "@/lib/videasy-trailer";
+import { fetchEffect, readJson, runEffect } from "@/lib/effect";
+import type { ImdbPlaybackStream } from "@/lib/imdb-playback-stream";
 
 const IMDB_GRAPHQL_URL = "https://graphql.prod.api.imdb.a2z.com/";
 const TRAILER_CONTENT_TYPE = "amzn1.imdb.video.contenttype.trailer";
@@ -108,23 +109,31 @@ const imdbGraphql = async <T>(
   variables: Record<string, unknown>,
   cache: ImdbGraphqlCache = "catalog",
 ): Promise<T> => {
-  const response = await fetch(IMDB_GRAPHQL_URL, {
-    method: "POST",
-    headers: IMDB_HEADERS,
-    body: JSON.stringify({ operationName, query, variables }),
-    ...(cache === "no-store"
-      ? { cache: "no-store" as const }
-      : { next: { revalidate: 3600 } }),
-  });
+  const response = await runEffect(
+    fetchEffect({
+      service: "imdb",
+      input: IMDB_GRAPHQL_URL,
+      init: {
+        method: "POST",
+        headers: IMDB_HEADERS,
+        body: JSON.stringify({ operationName, query, variables }),
+        ...(cache === "no-store"
+          ? { cache: "no-store" as const }
+          : { next: { revalidate: 3600 } }),
+      },
+    }),
+  );
 
   if (!response.ok) {
     throw new Error(`imdb_graphql_${response.status}`);
   }
 
-  const payload = (await response.json()) as {
-    data?: T;
-    errors?: unknown[];
-  };
+  const payload = await runEffect(
+    readJson<{
+      data?: T;
+      errors?: unknown[];
+    }>("imdb", response),
+  );
 
   if (payload.errors?.length) {
     throw new Error("imdb_graphql_error");
@@ -280,7 +289,7 @@ const definitionToQuality = (definition: string): string => {
 
 const fetchImdbPlaybackStreams = async (
   videoId: string,
-): Promise<VideasyStream[]> => {
+): Promise<ImdbPlaybackStream[]> => {
   const data = await imdbGraphql<{
     video?: {
       playbackURLs?: {
@@ -303,7 +312,7 @@ const fetchImdbPlaybackStreams = async (
 
 export const fetchImdbTrailerStreams = async (
   imdbId: string,
-): Promise<VideasyStream[]> => {
+): Promise<ImdbPlaybackStream[]> => {
   const videos = await listImdbTrailers(imdbId);
   const videoId = selectBestImdbTrailerId(videos);
   if (!videoId) {

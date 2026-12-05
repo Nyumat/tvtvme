@@ -2,10 +2,13 @@ import "server-only";
 
 import {
   ANILIST_ENDPOINT,
-  requiresAdultAniListContent,
   type AniListPage,
   type AniListSearchParams,
 } from "@/lib/anilist-shared";
+import {
+  isHiddenAniListListing,
+  isHentaiGenreName,
+} from "@/lib/catalog/hidden-catalog-listing";
 import { resolveAnimeCatalogFallbackEffect } from "@/lib/server/anime-catalog-flow";
 import {
   fetchResponseEffect,
@@ -144,7 +147,30 @@ const compact = <T extends Record<string, unknown>>(input: T) =>
 
 const ANILIST_REVALIDATE_SECONDS = 3600;
 
-const fetchAniListPageEffect = ({
+const emptyAniListPage = (page: number, perPage: number): AniListPage => ({
+  pageInfo: {
+    currentPage: page,
+    lastPage: page,
+    hasNextPage: false,
+    total: 0,
+    perPage,
+  },
+  media: [],
+});
+
+const omitHiddenAniListPage = (page: AniListPage): AniListPage => ({
+  ...page,
+  media: page.media.filter((item) => !isHiddenAniListListing(item)),
+});
+
+const fetchAniListPageEffect = (options: {
+  page?: number;
+  perPage?: number;
+  params: AniListSearchParams;
+}): Effect.Effect<AniListPage, CatalogProviderError> =>
+  Effect.map(fetchAniListPageEffectInner(options), omitHiddenAniListPage);
+
+const fetchAniListPageEffectInner = ({
   page = 1,
   perPage = 24,
   params,
@@ -154,18 +180,25 @@ const fetchAniListPageEffect = ({
   params: AniListSearchParams;
 }): Effect.Effect<AniListPage, CatalogProviderError> =>
   Effect.gen(function* () {
+    const catalogGenres = params.genres.filter(
+      (genre) => !isHentaiGenreName(genre),
+    );
+    if (params.genres.length > 0 && catalogGenres.length === 0) {
+      return emptyAniListPage(page, perPage);
+    }
+    const catalogParams = { ...params, genres: catalogGenres };
     const variables = compact({
       page,
       perPage,
       type: "ANIME",
-      sort: [params.sort],
-      genres: params.genres,
-      formats: params.format ? [params.format] : undefined,
-      status: params.status,
-      season: params.season,
-      seasonYear: params.year,
-      search: params.query,
-      isAdult: requiresAdultAniListContent(params.genres),
+      sort: [catalogParams.sort],
+      genres: catalogParams.genres,
+      formats: catalogParams.format ? [catalogParams.format] : undefined,
+      status: catalogParams.status,
+      season: catalogParams.season,
+      seasonYear: catalogParams.year,
+      search: catalogParams.query,
+      isAdult: false,
     });
 
     const responseResult = yield* Effect.either(
@@ -188,7 +221,7 @@ const fetchAniListPageEffect = ({
       return yield* resolveAnimeCatalogFallbackEffect({
         page,
         perPage,
-        params,
+        params: catalogParams,
         reason: responseResult.left.message,
       });
     }
@@ -198,7 +231,7 @@ const fetchAniListPageEffect = ({
       return yield* resolveAnimeCatalogFallbackEffect({
         page,
         perPage,
-        params,
+        params: catalogParams,
         reason: `status ${response.status}`,
       });
     }
@@ -210,7 +243,7 @@ const fetchAniListPageEffect = ({
       return yield* resolveAnimeCatalogFallbackEffect({
         page,
         perPage,
-        params,
+        params: catalogParams,
         reason: payloadResult.left.message,
       });
     }
@@ -219,7 +252,7 @@ const fetchAniListPageEffect = ({
       return yield* resolveAnimeCatalogFallbackEffect({
         page,
         perPage,
-        params,
+        params: catalogParams,
         reason: payload.errors.map((error) => error.message).join("; "),
       });
     }

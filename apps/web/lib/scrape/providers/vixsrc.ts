@@ -1,4 +1,12 @@
+import { match } from "ts-pattern";
+
 import { scrapeFetchText } from "../fetch";
+import {
+  flareSolverrAcquireSession,
+  flareSolverrGetResult,
+  flareSolverrInvalidateSession,
+} from "../flaresolverr";
+import type { ScrapeMediaInput, ScrapeResult } from "../types";
 import type { VixsrcPlaybackRefresh } from "../vixsrc-constants";
 import {
   buildVixsrcPlaylistUrl,
@@ -6,52 +14,32 @@ import {
   originOfVixsrcUrl,
   VIXSRC_ORIGIN,
 } from "../vixsrc-shared";
-import type { ScrapeMediaInput, ScrapeResult } from "../types";
 
-const DEFAULT_FLARESOLVERR_URL = "http://localhost:8191/v1";
 const FLARESOLVERR_TIMEOUT_MS = 90_000;
 
 type VixsrcApiPayload = {
   src?: string;
 };
 
-type FlareSolverrSolution = {
-  status?: number;
-  response?: string;
-  url?: string;
-};
+export const buildVixsrcApiUrl = (input: ScrapeMediaInput): string =>
+  match(input.mediaType)
+    .with("movie", () => `${VIXSRC_ORIGIN}/api/movie/${input.tmdbId}`)
+    .with(
+      "tv",
+      () =>
+        `${VIXSRC_ORIGIN}/api/tv/${input.tmdbId}/${input.seasonNumber ?? 1}/${input.episodeNumber ?? 1}`,
+    )
+    .exhaustive();
 
-type FlareSolverrPayload = {
-  status?: string;
-  message?: string;
-  solution?: FlareSolverrSolution;
-};
-
-export const buildVixsrcApiUrl = (input: ScrapeMediaInput): string => {
-  switch (input.mediaType) {
-    case "movie":
-      return `${VIXSRC_ORIGIN}/api/movie/${input.tmdbId}`;
-    case "tv":
-      return `${VIXSRC_ORIGIN}/api/tv/${input.tmdbId}/${input.seasonNumber ?? 1}/${input.episodeNumber ?? 1}`;
-    default: {
-      const exhaustive: never = input.mediaType;
-      throw new Error(`Unsupported VixSrc media type: ${exhaustive}`);
-    }
-  }
-};
-
-export const buildVixsrcPageUrl = (input: ScrapeMediaInput): string => {
-  switch (input.mediaType) {
-    case "movie":
-      return `${VIXSRC_ORIGIN}/movie/${input.tmdbId}`;
-    case "tv":
-      return `${VIXSRC_ORIGIN}/tv/${input.tmdbId}/${input.seasonNumber ?? 1}/${input.episodeNumber ?? 1}`;
-    default: {
-      const exhaustive: never = input.mediaType;
-      throw new Error(`Unsupported VixSrc media type: ${exhaustive}`);
-    }
-  }
-};
+export const buildVixsrcPageUrl = (input: ScrapeMediaInput): string =>
+  match(input.mediaType)
+    .with("movie", () => `${VIXSRC_ORIGIN}/movie/${input.tmdbId}`)
+    .with(
+      "tv",
+      () =>
+        `${VIXSRC_ORIGIN}/tv/${input.tmdbId}/${input.seasonNumber ?? 1}/${input.episodeNumber ?? 1}`,
+    )
+    .exhaustive();
 
 const absoluteEmbedUrl = (src: string): string => {
   if (src.startsWith("http://") || src.startsWith("https://")) {
@@ -151,80 +139,36 @@ export const rewriteVixsrcFlareSolverrProxyUrl = (
   }
 };
 
-const flareSolverrProxyCandidates = (
-  proxyRaw: string | undefined,
-): string[] => {
-  const candidates: string[] = [];
-  const push = (value: string | null) => {
-    if (value && !candidates.includes(value)) {
-      candidates.push(value);
-    }
-  };
-  if (proxyRaw) {
-    push(rewriteVixsrcFlareSolverrProxyUrl(proxyRaw, { dockerHost: true }));
-    push(rewriteVixsrcFlareSolverrProxyUrl(proxyRaw, { dockerHost: false }));
-  }
-  return candidates;
-};
+const isUsableVixsrcFlareBody = (status: number, html: string): boolean =>
+  status === 200 &&
+  html.length > 0 &&
+  !isChromeErrorPage(html) &&
+  !isCloudflareChallenge(html) &&
+  !isCloudflareIpBan(html);
 
 const flareSolverrGetVixsrc = async (
   url: string,
 ): Promise<{ status: number; text: string } | null> => {
-  const endpoint = process.env.FLARESOLVERR_URL ?? DEFAULT_FLARESOLVERR_URL;
-  const proxyUrls = flareSolverrProxyCandidates(
-    process.env.SCRAPE_PROXY_URL?.trim(),
+  const session = await flareSolverrAcquireSession();
+  const flared = await flareSolverrGetResult(
+    url,
+    FLARESOLVERR_TIMEOUT_MS,
+    session ?? undefined,
   );
 
-  const bodies: Array<Record<string, unknown>> = [];
-  for (const proxy of proxyUrls) {
-    bodies.push({
-      cmd: "request.get",
-      url,
-      maxTimeout: FLARESOLVERR_TIMEOUT_MS,
-      proxy: { url: proxy },
-    });
-  }
-  bodies.push({
-    cmd: "request.get",
-    url,
-    maxTimeout: FLARESOLVERR_TIMEOUT_MS,
-  });
-
-  for (const body of bodies) {
-    try {
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        cache: "no-store",
-        signal: AbortSignal.timeout(FLARESOLVERR_TIMEOUT_MS + 5_000),
-      });
-      const payload = (await response.json()) as FlareSolverrPayload;
-      const html = payload.solution?.response ?? "";
-      const status = payload.solution?.status ?? 0;
-      if (
-        payload.status === "ok" &&
-        status === 200 &&
-        html.length > 0 &&
-        !isChromeErrorPage(html) &&
-        !isCloudflareChallenge(html) &&
-        !isCloudflareIpBan(html)
-      ) {
-        return { status, text: html };
-      }
-      if (isChromeErrorPage(html)) {
-        continue;
-      }
-      if (
-        payload.message?.includes("IP is banned") ||
-        isCloudflareIpBan(html) ||
-        isCloudflareChallenge(html)
-      ) {
-        return null;
-      }
-    } catch {
-      continue;
+  if (!flared.ok) {
+    if (flared.reason === "challenge_failed") {
+      await flareSolverrInvalidateSession();
     }
+    return null;
+  }
+
+  if (isUsableVixsrcFlareBody(flared.status, flared.body)) {
+    return { status: flared.status, text: flared.body };
+  }
+
+  if (isCloudflareChallenge(flared.body)) {
+    await flareSolverrInvalidateSession();
   }
 
   return null;

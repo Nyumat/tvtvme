@@ -1,4 +1,3 @@
-import { isAnimeSearchCard } from "@/lib/cards/selectors";
 import { mapMediaListToCanonicalCardsValue } from "@/lib/cards/mappers";
 import type { CanonicalMediaCard } from "@/lib/domain/typings";
 import type { MediaItem } from "@/lib/domain/typings";
@@ -22,7 +21,8 @@ const isAnilistOnlyHref = (href: string): boolean =>
 const normalizeSearchTitle = (value: string): string =>
   value
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
 const getSearchCardTitle = (card: CanonicalMediaCard): string =>
@@ -33,41 +33,31 @@ export const rankSearchMediaResults = (
   query: string,
 ): CanonicalMediaCard[] => {
   const normalizedQuery = normalizeSearchTitle(query.trim());
-  if (!normalizedQuery || results.length <= 1) {
-    return results;
-  }
+  if (!normalizedQuery || results.length <= 1) return results;
 
+  // All search sources now supply TMDB popularity, or zero when unavailable.
+  const popularity = (card: CanonicalMediaCard): number =>
+    Number.isFinite(card.popularity) ? Math.max(0, card.popularity ?? 0) : 0;
   const scored = results.map((card, index) => {
     const title = normalizeSearchTitle(getSearchCardTitle(card));
-    let score = card.popularity ?? 0;
-
-    if (title === normalizedQuery) {
-      score += 500;
-    } else if (title.startsWith(normalizedQuery)) {
-      score += 200;
-    } else if (title.includes(normalizedQuery)) {
-      score += 80;
-    }
-
-    if (
-      normalizedQuery.includes("final chapter") &&
-      title.includes("final chapter")
-    ) {
-      score += 160;
-    }
-
-    score += (card.vote_average ?? 0) * 12;
-    score += Math.min(card.vote_count ?? 0, 5000) / 250;
-
-    if (isAnimeSearchCard(card)) {
-      score -= 120;
-    }
-
-    return { card, index, score };
+    const relevance =
+      title === normalizedQuery
+        ? 3
+        : title.startsWith(normalizedQuery + " ")
+          ? 2
+          : title.includes(normalizedQuery)
+            ? 1
+            : 0;
+    return { card, index, relevance, popularity: popularity(card) };
   });
 
   return scored
-    .sort((left, right) => right.score - left.score || left.index - right.index)
+    .sort(
+      (left, right) =>
+        right.popularity - left.popularity ||
+        right.relevance - left.relevance ||
+        left.index - right.index,
+    )
     .map((entry) => entry.card);
 };
 

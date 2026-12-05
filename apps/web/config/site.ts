@@ -4,17 +4,17 @@ export { availableParams, pageLimit } from "@/config/catalog";
 export type SiteConfig = typeof siteConfig;
 
 export const siteConfig = {
-  name: "NyumatFlix",
+  name: "tvtvme",
   description:
-    "Nyumatflix is an open-source, no-cost, and ad-free movie and TV stream aggregator.",
+    "tvtvme is an open-source, no-cost, and ad-free movie and TV stream aggregator.",
   mainNav: [],
   links: {
-    github: "https://github.com/Nyumat/NyumatFlix",
+    github: "https://github.com/Nyumat/tvtvme",
     tmdb: "https://www.themoviedb.org",
   },
   author: {
-    name: "NyumatFlix",
-    web: "https://nyumatflix.com",
+    name: "tvtvme",
+    web: "https://tvtvme.com",
   },
 } as const;
 

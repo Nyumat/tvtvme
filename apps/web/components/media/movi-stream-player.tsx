@@ -16,12 +16,19 @@ import {
 } from "@/lib/player/player-element";
 import {
   getMoviVideoElement,
-  isMoviPlayerMakingProgress,
-  isMoviVideoPlaybackReady,
+  hasMoviPaintedFrame,
   resetMoviProgressObservation,
+  startMoviPlaybackWatch,
 } from "@/lib/player/player-playback-ready";
-import { pickMoviTrackPrefs } from "@nyumatflix/playback";
 import { createMediaReadyHandler } from "@/lib/playback/media-ready";
+import {
+  applyPreferredMoviTracks,
+  directEnglishCatalogBody,
+  englishCatalogPlayerSubtitles,
+  muxedSubtitlesIncludeEnglish,
+} from "@/lib/playback/direct-movi-tracks";
+import { requestDeferredSubtitlesViaApi } from "@/lib/playback/provider-lookup";
+import { useResumePlayback } from "@/lib/playback/use-resume-playback";
 import {
   progressStorageKey,
   type PlaybackProgressKey,
@@ -52,24 +59,7 @@ type MoviStreamPlayerProps = {
 };
 
 const MOVI_STALL_TIMEOUT_MS = 180_000;
-const MOVI_STALL_POLL_MS = 5_000;
 const MOVI_TRACK_PREF_DELAY_MS = 1_500;
-
-const applyPreferredMoviTracks = (
-  player: MoviPlayerElement,
-  preferredAudioLang?: string,
-): boolean => {
-  const prefs = pickMoviTrackPrefs(
-    player.getAudioLangs?.() ?? [],
-    player.getSubtitleLangs?.() ?? [],
-    preferredAudioLang,
-  );
-  let applied = false;
-  if (prefs.audioLang) {
-    applied = player.selectAudioLang?.(prefs.audioLang) ?? false;
-  }
-  return applied;
-};
 
 function MoviStreamPlayerInstance({
   src,
@@ -96,10 +86,8 @@ function MoviStreamPlayerInstance({
   const onBufferingChangeRef = useRef(onBufferingChange);
   const onEndedRef = useRef(onEnded);
   const errorReportedRef = useRef(false);
-  const resumedRef = useRef(false);
   const readyRef = useRef(false);
   const tracksPreferredRef = useRef(false);
-  const lastProgressRef = useRef(Date.now());
   const { resumeTime, persist, persistImmediate } =
     usePlaybackProgress(progressKey);
   const playbackEnglishSubtitles = useAppSettingsStore(
@@ -108,11 +96,11 @@ function MoviStreamPlayerInstance({
   const playheadKey = progressStorageKey(progressKey);
   const playheadKeyRef = useRef(playheadKey);
   playheadKeyRef.current = playheadKey;
-  const resumeTimeRef = useRef(resumeTime);
   const persistRef = useRef(persist);
   const persistImmediateRef = useRef(persistImmediate);
+  const progressKeyRef = useRef(progressKey);
 
-  resumeTimeRef.current = resumeTime;
+  progressKeyRef.current = progressKey;
   persistRef.current = persist;
   persistImmediateRef.current = persistImmediate;
   onErrorRef.current = onError;
@@ -120,20 +108,53 @@ function MoviStreamPlayerInstance({
   onBufferingChangeRef.current = onBufferingChange;
   onEndedRef.current = onEnded;
 
-  const markMediaReady = useCallback(() => {
+  const syncResumeRef = useRef<
+    (currentTime?: number) => { hold: boolean; persist: boolean }
+  >(() => ({ hold: false, persist: true }));
+  const publishMediaReady = useCallback(() => {
     const handler = createMediaReadyHandler(() => {
       onBufferingChangeRef.current?.(false);
       onMediaReadyRef.current?.();
     }, readyRef);
     handler();
   }, []);
+  const markMediaReady = useCallback(
+    (currentTime?: number) => {
+      if (syncResumeRef.current(currentTime).hold) {
+        return;
+      }
+      publishMediaReady();
+    },
+    [publishMediaReady],
+  );
+  const resumeTargetSeconds = sourceSwitchStartPosition(
+    resumeTime,
+    readLivePlayhead(playheadKey),
+  );
+  const { sync: syncResume } = useResumePlayback({
+    targetSeconds: resumeTargetSeconds,
+    resetKey: src,
+    getMedia: () => {
+      const host = playerRef.current;
+      return host ? getMoviVideoElement(host) : null;
+    },
+    seekTo: (seconds) => {
+      const host = playerRef.current;
+      if (host) {
+        host.currentTime = seconds;
+      }
+    },
+    onHoldReleased: publishMediaReady,
+  });
+  syncResumeRef.current = syncResume;
 
   const maybePreferEnglishTracks = useCallback(
     (player: MoviPlayerElement) => {
       if (tracksPreferredRef.current) {
         return;
       }
-      if (applyPreferredMoviTracks(player, preferredAudioLang)) {
+      const result = applyPreferredMoviTracks(player, preferredAudioLang);
+      if (result !== "waiting") {
         tracksPreferredRef.current = true;
       }
     },
@@ -147,10 +168,8 @@ function MoviStreamPlayerInstance({
 
   useEffect(() => {
     errorReportedRef.current = false;
-    resumedRef.current = false;
     readyRef.current = false;
     tracksPreferredRef.current = false;
-    lastProgressRef.current = Date.now();
     onBufferingChangeRef.current?.(true);
   }, [src, progressKey]);
 
@@ -163,20 +182,18 @@ function MoviStreamPlayerInstance({
       onErrorRef.current({ kind });
     };
 
-    const interval = window.setInterval(() => {
-      if (readyRef.current) {
-        return;
-      }
-      const el = playerRef.current;
-      if (el && isMoviPlayerMakingProgress(el)) {
-        lastProgressRef.current = Date.now();
-        return;
-      }
-      if (Date.now() - lastProgressRef.current < MOVI_STALL_TIMEOUT_MS) {
-        return;
-      }
-      reportError("timeout");
-    }, MOVI_STALL_POLL_MS);
+    const stopWatch = startMoviPlaybackWatch(() => playerRef.current, {
+      stallTimeoutMs: MOVI_STALL_TIMEOUT_MS,
+      onUnsupported: () => reportError(),
+      onGiveUp: () => reportError("timeout"),
+      onProgress: () => {
+        if (!readyRef.current && playerRef.current) {
+          if (hasMoviPaintedFrame(playerRef.current)) {
+            markMediaReady();
+          }
+        }
+      },
+    });
 
     const onWindowError = (event: ErrorEvent) => {
       const message = event.message ?? "";
@@ -206,11 +223,11 @@ function MoviStreamPlayerInstance({
     window.addEventListener("unhandledrejection", onUnhandledRejection);
 
     return () => {
-      window.clearInterval(interval);
+      stopWatch();
       window.removeEventListener("error", onWindowError);
       window.removeEventListener("unhandledrejection", onUnhandledRejection);
     };
-  }, [src, progressKey]);
+  }, [markMediaReady, src, progressKey]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -218,8 +235,44 @@ function MoviStreamPlayerInstance({
       return;
     }
 
+    tracksPreferredRef.current = false;
     let cancelled = false;
     let trackTimer: number | undefined;
+    let decodersReady = false;
+    let catalogStarted = false;
+    const catalogAbort = new AbortController();
+
+    const attachEnglishCatalog = (el: MoviPlayerElement) => {
+      if (catalogStarted || catalogAbort.signal.aborted) {
+        return;
+      }
+      const muxed = el.getSubtitleTracks?.() ?? [];
+      if (muxedSubtitlesIncludeEnglish(muxed)) {
+        catalogStarted = true;
+        return;
+      }
+      const body = directEnglishCatalogBody(progressKeyRef.current);
+      if (!body) {
+        catalogStarted = true;
+        return;
+      }
+      catalogStarted = true;
+      void requestDeferredSubtitlesViaApi(body, catalogAbort.signal)
+        .then((subtitles) => {
+          if (catalogAbort.signal.aborted || playerRef.current !== el) {
+            return;
+          }
+          if (muxedSubtitlesIncludeEnglish(el.getSubtitleTracks?.() ?? [])) {
+            return;
+          }
+          const english = englishCatalogPlayerSubtitles(subtitles);
+          if (english.length === 0) {
+            return;
+          }
+          el.setExternalSubtitles?.(english);
+        })
+        .catch(() => undefined);
+    };
 
     const reportError = () => {
       if (errorReportedRef.current || cancelled) {
@@ -240,12 +293,18 @@ function MoviStreamPlayerInstance({
         setPlayer(el);
 
         el.addEventListener("error", reportError);
+        el.addEventListener("trackschange", () => {
+          if (decodersReady) {
+            maybePreferEnglishTracks(el);
+          }
+          attachEnglishCatalog(el);
+        });
         el.addEventListener("playing", () => {
-          lastProgressRef.current = Date.now();
-          markMediaReady();
+          if (hasMoviPaintedFrame(el)) {
+            markMediaReady();
+          }
         });
         el.addEventListener("timeupdate", (event: Event) => {
-          lastProgressRef.current = Date.now();
           const detail = (event as CustomEvent<number>).detail;
           const currentTime =
             typeof detail === "number" && Number.isFinite(detail)
@@ -254,43 +313,41 @@ function MoviStreamPlayerInstance({
           if (!Number.isFinite(currentTime)) {
             return;
           }
-          if (currentTime > 0) {
-            markMediaReady();
-            rememberLivePlayhead(playheadKeyRef.current, currentTime);
+          const status = syncResumeRef.current(currentTime);
+          if (!status.hold && currentTime > 0 && hasMoviPaintedFrame(el)) {
+            markMediaReady(currentTime);
           }
-          persistRef.current(currentTime, el.duration);
+          if (status.persist && currentTime > 0) {
+            rememberLivePlayhead(playheadKeyRef.current, currentTime);
+            persistRef.current(currentTime, el.duration);
+          }
         });
         el.addEventListener("loadeddata", () => {
+          decodersReady = true;
+          maybePreferEnglishTracks(el);
           const video = getMoviVideoElement(el);
-          if (video && isMoviVideoPlaybackReady(video)) {
-            markMediaReady();
+          const currentTime = video?.currentTime ?? el.currentTime;
+          syncResumeRef.current(currentTime);
+          if (hasMoviPaintedFrame(el)) {
+            markMediaReady(currentTime);
           }
-          const resumeAt = sourceSwitchStartPosition(
-            resumeTimeRef.current,
-            readLivePlayhead(playheadKeyRef.current),
-          );
-          if (resumedRef.current || resumeAt <= 0) {
-            return;
-          }
-          const duration = el.duration;
-          if (!Number.isFinite(duration) || duration <= 0) {
-            return;
-          }
-          resumedRef.current = true;
-          el.currentTime = Math.min(resumeAt, duration);
         });
         el.addEventListener("statechange", (event: Event) => {
           const state = (event as CustomEvent<string>).detail;
           if (state === "buffering") {
             onBufferingChangeRef.current?.(true);
           } else if (state === "playing") {
-            onBufferingChangeRef.current?.(false);
+            if (!syncResumeRef.current().hold && hasMoviPaintedFrame(el)) {
+              onBufferingChangeRef.current?.(false);
+            }
           } else if (state === "error") {
             reportError();
           }
         });
         el.addEventListener("ended", () => {
-          persistImmediateRef.current(el.currentTime, el.duration);
+          if (syncResumeRef.current(el.currentTime).persist) {
+            persistImmediateRef.current(el.currentTime, el.duration);
+          }
           void onEndedRef.current?.();
         });
 
@@ -299,13 +356,16 @@ function MoviStreamPlayerInstance({
         applyMoviSource(el, src, poster, title, streamLabel);
 
         trackTimer = window.setTimeout(() => {
-          maybePreferEnglishTracks(el);
+          if (decodersReady) {
+            maybePreferEnglishTracks(el);
+          }
         }, MOVI_TRACK_PREF_DELAY_MS);
       })
       .catch(reportError);
 
     return () => {
       cancelled = true;
+      catalogAbort.abort();
       if (trackTimer !== undefined) {
         window.clearTimeout(trackTimer);
       }
@@ -329,6 +389,9 @@ function MoviStreamPlayerInstance({
     const flush = () => {
       const el = playerRef.current;
       if (!el) {
+        return;
+      }
+      if (!syncResumeRef.current(el.currentTime).persist) {
         return;
       }
       persistImmediateRef.current(el.currentTime, el.duration);

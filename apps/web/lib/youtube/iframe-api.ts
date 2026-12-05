@@ -61,6 +61,7 @@ export type YouTubeApi = {
 };
 
 let apiPromise: Promise<YouTubeApi | null> | null = null;
+const API_LOAD_TIMEOUT_MS = 15_000;
 
 export const loadYouTubeIframeApi = (): Promise<YouTubeApi | null> => {
   if (typeof window === "undefined") {
@@ -83,22 +84,49 @@ export const loadYouTubeIframeApi = (): Promise<YouTubeApi | null> => {
     };
     const previousReady = win.onYouTubeIframeAPIReady;
 
-    win.onYouTubeIframeAPIReady = () => {
-      previousReady?.();
-      resolve(win.YT ?? null);
-    };
-
-    const alreadyRequested = document.querySelector(
+    const alreadyRequested = document.querySelector<HTMLScriptElement>(
       'script[src*="youtube.com/iframe_api"]',
     );
-    if (alreadyRequested) {
-      return;
-    }
+    const tag = alreadyRequested ?? document.createElement("script");
+    let settled = false;
+    let poll = 0;
+    const finish = (api: YouTubeApi | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      window.clearInterval(poll);
+      tag.removeEventListener("error", onError);
+      if (win.onYouTubeIframeAPIReady === onReady) {
+        win.onYouTubeIframeAPIReady = previousReady;
+      }
+      if (!api) {
+        tag.remove();
+        apiPromise = null;
+      }
+      resolve(api);
+    };
+    const onError = () => finish(null);
+    const onReady = () => {
+      try {
+        previousReady?.();
+      } finally {
+        finish(win.YT?.Player ? win.YT : null);
+      }
+    };
+    const timeout = setTimeout(onError, API_LOAD_TIMEOUT_MS);
+    // The hero's Next script can fire `onYouTubeIframeAPIReady` before this
+    // waiter attaches. Poll so a ready API is not treated as a stalled script.
+    poll = window.setInterval(() => {
+      if (win.YT?.Player) finish(win.YT);
+    }, 200);
+    win.onYouTubeIframeAPIReady = onReady;
+    tag.addEventListener("error", onError, { once: true });
 
-    const tag = document.createElement("script");
-    tag.src = "https://www.youtube.com/iframe_api";
-    tag.async = true;
-    document.head.appendChild(tag);
+    if (!alreadyRequested) {
+      tag.src = "https://www.youtube.com/iframe_api";
+      tag.async = true;
+      document.head.appendChild(tag);
+    }
   });
 
   return apiPromise;

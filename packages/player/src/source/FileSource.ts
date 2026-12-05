@@ -36,7 +36,9 @@ export class FileSource implements SourceAdapter {
   // Notified when a file read times out — the underlying File handle has likely
   // been revoked by the browser (mobile background, memory pressure). Fired
   // once per source; subsequent reads continue to throw.
-  private onRevokedCallback: ((info: { offset: number; length: number; reason: string }) => void) | null = null;
+  private onRevokedCallback:
+    | ((info: { offset: number; length: number; reason: string }) => void)
+    | null = null;
   private revokedFired: boolean = false;
 
   // Fires once when the initial preload pass settles (success, error, or
@@ -57,7 +59,9 @@ export class FileSource implements SourceAdapter {
    * Register a callback fired the first time a file read times out (likely
    * revocation by mobile browser). Lets the host surface a re-pick UI.
    */
-  setOnRevoked(cb: (info: { offset: number; length: number; reason: string }) => void): void {
+  setOnRevoked(
+    cb: (info: { offset: number; length: number; reason: string }) => void,
+  ): void {
     this.onRevokedCallback = cb;
   }
 
@@ -175,14 +179,20 @@ export class FileSource implements SourceAdapter {
   /**
    * Get disk read stats for nerd stats overlay
    */
-  getDiskStats(): { totalBytes: number; currentSpeed: number; elapsed: number } {
+  getDiskStats(): {
+    totalBytes: number;
+    currentSpeed: number;
+    elapsed: number;
+  } {
     // If no read in last 1s, speed is 0 (paused/idle)
-    const timeSinceLastRead = this.lastSpeedTime > 0 ? (Date.now() - this.lastSpeedTime) / 1000 : 0;
+    const timeSinceLastRead =
+      this.lastSpeedTime > 0 ? (Date.now() - this.lastSpeedTime) / 1000 : 0;
     const speed = timeSinceLastRead > 1 ? 0 : this.currentReadSpeed;
     return {
       totalBytes: this.totalBytesRead,
       currentSpeed: speed,
-      elapsed: this.readStartTime > 0 ? (Date.now() - this.readStartTime) / 1000 : 0,
+      elapsed:
+        this.readStartTime > 0 ? (Date.now() - this.readStartTime) / 1000 : 0,
     };
   }
 
@@ -241,7 +251,8 @@ export class FileSource implements SourceAdapter {
       // during playback (which causes stutter on 4K content with heavy processLoop).
       const totalChunks = Math.ceil(this.size / CHUNK_SIZE);
       const cacheMaxBytes = this.cache.getMaxSize();
-      const fileFitsInCache = cacheMaxBytes > 0 && this.size < cacheMaxBytes * 0.8;
+      const fileFitsInCache =
+        cacheMaxBytes > 0 && this.size < cacheMaxBytes * 0.8;
       const PRELOAD_AHEAD_CHUNKS = fileFitsInCache ? totalChunks : 20;
       const PRELOAD_BEHIND_CHUNKS = fileFitsInCache ? 0 : 5;
 
@@ -257,7 +268,7 @@ export class FileSource implements SourceAdapter {
 
       // Preload ahead chunks first (for playback)
       for (let chunkIdx = aheadStart; chunkIdx < aheadEnd; chunkIdx++) {
-        if (this.preloadAbort || await this.shouldStopPreload()) break;
+        if (this.preloadAbort || (await this.shouldStopPreload())) break;
 
         const offset = chunkIdx * CHUNK_SIZE;
         const chunkLength = Math.min(CHUNK_SIZE, this.size - offset);
@@ -275,7 +286,7 @@ export class FileSource implements SourceAdapter {
 
       // Preload behind chunks (for seeking backward)
       for (let chunkIdx = behindEnd - 1; chunkIdx >= behindStart; chunkIdx--) {
-        if (this.preloadAbort || await this.shouldStopPreload()) break;
+        if (this.preloadAbort || (await this.shouldStopPreload())) break;
 
         const offset = chunkIdx * CHUNK_SIZE;
         const chunkLength = Math.min(CHUNK_SIZE, this.size - offset);
@@ -373,7 +384,8 @@ export class FileSource implements SourceAdapter {
     const now = Date.now();
     const elapsed = (now - this.lastSpeedTime) / 1000;
     if (elapsed >= 0.5) {
-      this.currentReadSpeed = (this.totalBytesRead - this.lastSpeedBytes) / elapsed;
+      this.currentReadSpeed =
+        (this.totalBytesRead - this.lastSpeedBytes) / elapsed;
       this.lastSpeedBytes = this.totalBytesRead;
       this.lastSpeedTime = now;
     }

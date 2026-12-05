@@ -63,12 +63,12 @@ describe("isVixsrcStubPlaylistBody", () => {
 });
 
 describe("shouldFinalizeBatchWinner", () => {
-  const order = ["bingr", "videasy", "vidking"] as const;
+  const order = ["bingr", "vidsrc", "vidrock"] as const;
 
   it("waits for earlier pending providers", () => {
     const winner = shouldFinalizeBatchWinner(
       order,
-      [{ providerId: "videasy", attempt: { outcome: "success", payload: {} } }],
+      [{ providerId: "vidsrc", attempt: { outcome: "success", payload: {} } }],
       new Set(["bingr"]),
     );
     expect(winner).toBeUndefined();
@@ -95,13 +95,13 @@ describe("shouldFinalizeBatchWinner", () => {
       order,
       [
         {
-          providerId: "videasy",
+          providerId: "vidsrc",
           attempt: { outcome: "success", payload: { id: 1 } },
         },
       ],
       new Set(),
     );
-    expect(winner?.providerId).toBe("videasy");
+    expect(winner?.providerId).toBe("vidsrc");
   });
 
   it("picks the highest-scoring provider when scorePayload is set", () => {
@@ -174,7 +174,7 @@ describe("shouldFinalizeFirstPreferenceMatchWithStartup", () => {
     const winner = shouldFinalizeFirstPreferenceMatchWithStartup(
       [
         {
-          providerId: "vidking",
+          providerId: "bingr",
           attempt: {
             outcome: "success",
             payload: { dub: false, startupProbeOk: true, startupProbeMs: 200 },
@@ -203,7 +203,7 @@ describe("shouldFinalizeRaceWinner", () => {
         attempt: { outcome: "success", payload: { id: 1 } },
       },
       {
-        providerId: "videasy",
+        providerId: "vidsrc",
         attempt: { outcome: "success", payload: { id: 2 } },
       },
     ]);

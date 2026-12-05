@@ -1,5 +1,6 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { pages } from "@/config/pages";
+import { navigateReplaceWithTransition } from "@/lib/view-transitions/navigate";
 import {
   CalendarArrowDown,
   CalendarArrowUp,
@@ -64,7 +65,10 @@ export const useSort = (type: "movie" | "tv") => {
     const catalogBase =
       type === "movie" ? pages.movie.catalog.link : pages.tv.catalog.link;
 
-    router.replace(`${catalogBase}?${search.toString()}`);
+    navigateReplaceWithTransition(
+      router,
+      `${catalogBase}?${search.toString()}`,
+    );
   };
 
   return {

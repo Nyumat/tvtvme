@@ -20,33 +20,33 @@ type VerifyRequestPageProps = {
 };
 
 export const metadata: Metadata = {
-  title: "Verify Email | NyumatFlix",
-  description: "Check your email for the magic link to sign in to NyumatFlix",
-  keywords: ["NyumatFlix", "Verify Email", "Magic Link", "Authentication"],
+  title: "Verify Email | tvtvme",
+  description: "Check your email for the magic link to sign in to tvtvme",
+  keywords: ["tvtvme", "Verify Email", "Magic Link", "Authentication"],
   openGraph: {
     type: "website",
     url: `${SITE_URL}/login/verify`,
-    title: "Verify Email | NyumatFlix",
-    description: "Check your email for the magic link to sign in to NyumatFlix",
+    title: "Verify Email | tvtvme",
+    description: "Check your email for the magic link to sign in to tvtvme",
     images: [
       {
         url: DEFAULT_OG_IMAGE,
         width: OG_IMAGE_SIZE.width,
         height: OG_IMAGE_SIZE.height,
         type: DEFAULT_OG_IMAGE_TYPE,
-        alt: "Verify Email | NyumatFlix",
+        alt: "Verify Email | tvtvme",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
     site: `${SITE_URL}/login/verify`,
-    title: "Verify Email | NyumatFlix",
-    description: "Check your email for the magic link to sign in to NyumatFlix",
+    title: "Verify Email | tvtvme",
+    description: "Check your email for the magic link to sign in to tvtvme",
     images: [
       {
         url: DEFAULT_OG_IMAGE,
-        alt: "Verify Email | NyumatFlix",
+        alt: "Verify Email | tvtvme",
       },
     ],
   },
@@ -65,8 +65,7 @@ export default async function VerifyRequestPage(props: VerifyRequestPageProps) {
 
   return (
     <AuthShell
-      eyebrow="One last thing."
-      title="Check your email to finish signing in."
+      title="Check your email to finish signing in"
       description="The link takes you right back here."
     >
       <Card className="overflow-hidden rounded-2xl border-white/12 bg-zinc-950/72 text-white shadow-[0_24px_80px_rgba(0,0,0,0.55)] backdrop-blur-xl">
@@ -131,7 +130,7 @@ export default async function VerifyRequestPage(props: VerifyRequestPageProps) {
           <p className="text-xs leading-5 text-zinc-500">
             Having trouble?{" "}
             <Link
-              href="https://github.com/Nyumat/NyumatFlix"
+              href="https://github.com/Nyumat/tvtvme"
               target="_blank"
               rel="noopener noreferrer"
               className="font-medium text-zinc-300 underline-offset-4 hover:text-white hover:underline"

@@ -17,7 +17,9 @@ export const AnimeResultsGrid = async ({
     perPage: 30,
     params,
   });
-  const items = await enrichAniListSearchCatalogItems(data.media, 30);
+  const items = await enrichAniListSearchCatalogItems(data.media, 30, {
+    skipIdsMoe: true,
+  });
 
   return items.length > 0 ? (
     <AnimeInfiniteGrid

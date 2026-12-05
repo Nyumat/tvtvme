@@ -9,6 +9,7 @@ export type YouTubeIframePlayerVars = {
   loop?: number;
   playlist?: string;
   disablekb?: number;
+  mute?: number;
 };
 
 export const HERO_YOUTUBE_CHROMELESS_BASE: YouTubeIframePlayerVars = {
@@ -21,6 +22,15 @@ export const HERO_YOUTUBE_CHROMELESS_BASE: YouTubeIframePlayerVars = {
   playsinline: 1,
 };
 
+export type YouTubePlayer = {
+  destroy: () => void;
+  getPlayerState?: () => number;
+  loadVideoById?: (videoId: string) => void;
+  mute?: () => void;
+  unMute?: () => void;
+  playVideo?: () => void;
+} | null;
+
 declare global {
   interface Window {
     YT: {
@@ -31,12 +41,14 @@ declare global {
           playerVars?: YouTubeIframePlayerVars;
           events?: {
             onStateChange?: (event: { data: number }) => void;
-            onReady?: (event: { target: unknown }) => void;
+            onReady?: (event: { target: YouTubePlayer }) => void;
+            onError?: (event: { data: number }) => void;
           };
         },
       ) => {
         destroy: () => void;
         getPlayerState?: () => number;
+        loadVideoById?: (videoId: string) => void;
         mute?: () => void;
         unMute?: () => void;
         playVideo?: () => void;
@@ -45,11 +57,3 @@ declare global {
     onYouTubeIframeAPIReady: () => void;
   }
 }
-
-export type YouTubePlayer = {
-  destroy: () => void;
-  getPlayerState?: () => number;
-  mute?: () => void;
-  unMute?: () => void;
-  playVideo?: () => void;
-} | null;

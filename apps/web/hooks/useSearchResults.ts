@@ -5,13 +5,14 @@ import { queryStaleTime } from "@/lib/cache-policy";
 import { fetchCombinedGenres, fetchSearchResults } from "@/lib/api";
 import { queryKeys } from "@/lib/query-keys";
 import type { CanonicalMediaCard } from "@/lib/domain/typings";
-import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
 
 export interface UseSearchResultsState {
   items: CanonicalMediaCard[];
   currentPage: number;
   totalPages: number;
+  totalResults: number;
   isLoading: boolean;
   isFetching: boolean;
   error: string | null;
@@ -38,11 +39,27 @@ export interface UseSearchResultsReturn
     UseSearchResultsActions {}
 
 export const useSearchResults = (query: string): UseSearchResultsReturn => {
-  const [currentPage, setCurrentPage] = useState(1);
   const [selectedGenreIds, setSelectedGenreIds] = useState<string[]>([]);
   const trimmedQuery = query.trim();
   const debouncedQuery = useDebouncedValue(trimmedQuery, 300);
   const isDebouncing = trimmedQuery !== debouncedQuery;
+  const [pagination, setPagination] = useState({
+    query: debouncedQuery,
+    page: 1,
+  });
+  const currentPage = pagination.query === debouncedQuery ? pagination.page : 1;
+  const setCurrentPage = useCallback(
+    (page: number) => {
+      setPagination({
+        query: debouncedQuery,
+        page: Number.isFinite(page) ? Math.max(1, Math.trunc(page)) : 1,
+      });
+    },
+    [debouncedQuery],
+  );
+  if (pagination.query !== debouncedQuery) {
+    setPagination({ query: debouncedQuery, page: 1 });
+  }
 
   const genresQuery = useQuery({
     queryKey: queryKeys.combinedGenres(),
@@ -52,9 +69,12 @@ export const useSearchResults = (query: string): UseSearchResultsReturn => {
 
   const searchQuery = useQuery({
     queryKey: queryKeys.searchResults(debouncedQuery, currentPage),
-    queryFn: () => fetchSearchResults(debouncedQuery, currentPage),
+    queryFn: ({ signal }) =>
+      fetchSearchResults(debouncedQuery, currentPage, signal),
     enabled: !!debouncedQuery,
     staleTime: queryStaleTime(5 * 60 * 1000), // 5 minutes
+    gcTime: 5 * 60 * 1000,
+    placeholderData: keepPreviousData,
   });
 
   const items = useMemo(
@@ -86,14 +106,11 @@ export const useSearchResults = (query: string): UseSearchResultsReturn => {
     searchQuery.refetch();
   }, [searchQuery]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [debouncedQuery]);
-
   return {
     items,
     currentPage,
     totalPages: searchQuery.data?.totalPages ?? 1,
+    totalResults: searchQuery.data?.totalResults ?? 0,
     isLoading: isDebouncing || searchQuery.isLoading,
     isFetching: isDebouncing || searchQuery.isFetching,
     error: searchQuery.error?.message ?? null,

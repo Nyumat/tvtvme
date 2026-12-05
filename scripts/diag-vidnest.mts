@@ -63,7 +63,6 @@ const resolvers = [
   "klikxxi",
   "movies5f",
   "hollymoviehd",
-  "videasy",
   "moviesapi",
   "allmovies",
   "moviebox",

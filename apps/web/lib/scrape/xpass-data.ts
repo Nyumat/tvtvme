@@ -1,6 +1,63 @@
 const XPASS_DATA_RESPONSE_PREFIX = "spv3-data-response|";
-/** Matches `mplayermini.js` build stamp used for response key derivation. */
-export const XPASS_DATA_BUILD = "spv3-build-1787631086-e7f1a41248afb870";
+/**
+ * Build stamp from the current player (`/static/MwkxhpxZvl.js`).
+ * Key material is `spv3-data-response|<build>|<pathname>|<token>`.
+ * The hostname and v2 embed binding from the old player are gone.
+ */
+export const XPASS_DATA_BUILD = "spv3-build-1787821613-50e5fc97c9dce367";
+
+const XPASS_OBFUSCATOR_ALPHABET =
+  "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=";
+
+/** Decoder for the obfuscator.io string table used by mainmini.js and the player. */
+export const decodeXPassObfuscatedString = (input: string): string | null => {
+  let decoded = "";
+  let buffer = 0;
+  let index = 0;
+  for (let position = 0; position < input.length; position++) {
+    const value = XPASS_OBFUSCATOR_ALPHABET.indexOf(input.charAt(position));
+    if (value < 0) {
+      continue;
+    }
+    buffer = index % 4 ? buffer * 64 + value : value;
+    const emit = index++ % 4;
+    if (emit) {
+      decoded += String.fromCharCode(255 & (buffer >> ((-2 * index) & 6)));
+    }
+  }
+  try {
+    return decodeURIComponent(
+      [...decoded]
+        .map((char) => `%${char.charCodeAt(0).toString(16).padStart(2, "0")}`)
+        .join(""),
+    );
+  } catch {
+    return null;
+  }
+};
+
+const decodedXPassLiterals = (source: string): string[] => {
+  const decoded: string[] = [];
+  for (const match of source.matchAll(/'([^'\\]{8,})'/g)) {
+    const value = match[1] ? decodeXPassObfuscatedString(match[1]) : null;
+    if (value) {
+      decoded.push(value);
+    }
+  }
+  return decoded;
+};
+
+export const extractXPassDataBuild = (playerSource: string): string | null =>
+  decodedXPassLiterals(playerSource).find((value) =>
+    value.startsWith("spv3-build-"),
+  ) ?? null;
+
+export const extractXPassPlayerScriptPath = (
+  bootSource: string,
+): string | null =>
+  decodedXPassLiterals(bootSource).find((value) =>
+    /^\/static\/[A-Za-z0-9]+\.js(?:\?|$)/.test(value),
+  ) ?? null;
 
 const XPASS_ALLOWED_HOSTS = new Set(["play.xpass.top", "play2.xpass.top"]);
 
@@ -24,55 +81,54 @@ export const decodeXPassBase64Url = (input: string): Uint8Array => {
   );
 };
 
+/** Current player accepts any `payload.sig` whose sig is 64 hex and whose path is `/data/...`. */
 export const isValidXPassDataToken = (
   token: string,
   hostname: string,
   dataPathname: string,
-  embedContext: string,
+  _embedContext?: string,
 ): boolean => {
-  if (!dataPathname.includes("/data/")) {
-    return false;
-  }
-
-  const [payloadPart, signaturePart] = token.split(".");
-  if (!payloadPart || !/^[0-9a-f]{64}$/.test(signaturePart ?? "")) {
-    return false;
-  }
-
-  let parts: string[];
-  try {
-    parts = new TextDecoder()
-      .decode(decodeXPassBase64Url(payloadPart))
-      .split("|");
-  } catch {
-    return false;
-  }
-
   if (
-    parts.length !== 10 ||
-    parts[0] !== "v2" ||
-    parts[1] !== hostname ||
-    parts[2] !== embedContext ||
-    parts[3] !== dataPathname ||
-    !parts[9]
+    !XPASS_ALLOWED_HOSTS.has(hostname) ||
+    !dataPathname.startsWith("/data/")
   ) {
     return false;
   }
 
-  const expires = Number(parts[8]);
-  const now = Math.floor(Date.now() / 1000);
-  return Number.isFinite(expires) && expires > now && expires <= now + 0x12c;
+  const parts = token.split(".");
+  const payloadPart = parts[0];
+  const signaturePart = parts[1];
+  if (
+    parts.length !== 2 ||
+    !payloadPart ||
+    !signaturePart ||
+    !/^[0-9a-f]{64}$/.test(signaturePart)
+  ) {
+    return false;
+  }
+
+  try {
+    decodeXPassBase64Url(payloadPart);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
-export const deriveXPassDataKey = async (
-  hostname: string,
+export const xpassDataKeyMaterial = (
   dataPathname: string,
   token: string,
+  build: string = XPASS_DATA_BUILD,
+): string => `${XPASS_DATA_RESPONSE_PREFIX}${build}|${dataPathname}|${token}`;
+
+export const deriveXPassDataKey = async (
+  dataPathname: string,
+  token: string,
+  build: string = XPASS_DATA_BUILD,
 ): Promise<Uint8Array> => {
-  const material = `${XPASS_DATA_RESPONSE_PREFIX}${XPASS_DATA_BUILD}|${hostname}|${dataPathname}|${token}`;
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(material),
+    new TextEncoder().encode(xpassDataKeyMaterial(dataPathname, token, build)),
   );
   return new Uint8Array(digest);
 };
@@ -84,9 +140,10 @@ export const decryptXPassDataResponse = async (
     dataPathname: string;
     token: string;
     embedContext: string;
+    build?: string;
   },
 ): Promise<XPassBackupServer[]> => {
-  const { hostname, dataPathname, token, embedContext } = options;
+  const { hostname, dataPathname, token, embedContext, build } = options;
 
   if (!XPASS_ALLOWED_HOSTS.has(hostname)) {
     throw new Error("XPass data hostname is not allowed");
@@ -100,7 +157,7 @@ export const decryptXPassDataResponse = async (
     throw new Error("XPass data token is invalid or expired");
   }
 
-  const key = await deriveXPassDataKey(hostname, dataPathname, token);
+  const key = await deriveXPassDataKey(dataPathname, token, build);
   const cryptoKey = await crypto.subtle.importKey(
     "raw",
     new Uint8Array(key),

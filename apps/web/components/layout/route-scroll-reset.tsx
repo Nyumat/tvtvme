@@ -11,6 +11,9 @@ import {
   recordNavigationOrigin,
   type RouteSnapshot,
 } from "@/lib/navigation/route-restoration";
+import { isMediaDetailPath } from "@/lib/view-transitions/route-intent";
+import { navigateFromAnchor } from "@/lib/view-transitions/navigate";
+import { recordViewTransitionOriginFromEvent } from "@/lib/view-transitions/origin";
 import {
   captureAllCarouselScrollProgresses,
   captureCarouselScrollProgress,
@@ -34,9 +37,25 @@ type StabilizeScrollTopHandle = {
 
 let activeStabilize: StabilizeScrollTopHandle | null = null;
 
+/**
+ * Set while a route snapshot restore owns the scroll position. Detail pages
+ * mount `MediaDetailScrollReset`, which would otherwise queue scroll-to-top
+ * timers that fight the restore and flash the top of the page before the
+ * anchor lands.
+ */
+let restoreInProgress = false;
+
 export const stabilizeScrollTop = (
   delaysMs: number[] = [0, 50, 150, 400, 550, 700],
 ): StabilizeScrollTopHandle => {
+  if (restoreInProgress) {
+    return {
+      cancel: () => {
+        /* restore owns scroll */
+      },
+    };
+  }
+
   activeStabilize?.cancel();
 
   const timeouts: number[] = [];
@@ -74,9 +93,6 @@ const cancelActiveStabilize = () => {
   activeStabilize?.cancel();
 };
 
-const isMediaDetailPath = (pathname: string) =>
-  /^\/(?:movies|tvshows|collection|person)\/[^/?#]+$/.test(pathname);
-
 export const RouteScrollReset = () => {
   const pathname = usePathname();
   const router = useRouter();
@@ -109,10 +125,48 @@ export const RouteScrollReset = () => {
       const target = event.target;
       if (!(target instanceof Element)) return;
 
+      const transitionTarget = target.closest("[data-transition-href]");
+      if (transitionTarget instanceof HTMLElement) {
+        const transitionHref = transitionTarget.dataset.transitionHref;
+        if (transitionHref) {
+          const nextUrl = new URL(transitionHref, window.location.href);
+          if (
+            nextUrl.origin === window.location.origin &&
+            !shouldSkipRouteScrollManagement(
+              window.location.pathname,
+              window.location.host,
+            ) &&
+            !shouldSkipRouteScrollManagement(
+              nextUrl.pathname,
+              window.location.host,
+            ) &&
+            !(
+              nextUrl.pathname === window.location.pathname &&
+              nextUrl.search === window.location.search
+            )
+          ) {
+            event.preventDefault();
+            recordViewTransitionOriginFromEvent(event);
+            navigateFromAnchor(
+              routerRef.current,
+              transitionTarget,
+              `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`,
+              { scroll: !isMediaDetailPath(nextUrl.pathname) },
+            );
+            return;
+          }
+        }
+      }
+
       const anchor = target.closest("a[href]");
       if (!(anchor instanceof HTMLAnchorElement)) return;
       if (anchor.target && anchor.target !== "_self") return;
       if (anchor.hasAttribute("download")) return;
+      if (anchor.dataset.vtSkip === "true") return;
+      if (anchor.dataset.vtManual === "true") return;
+      // Radix menu/dialog close handlers require an unprevented click. Let
+      // their Links own navigation; the page boundary still supplies motion.
+      if (anchor.closest('[role="menuitem"], [role="dialog"]')) return;
 
       const nextUrl = new URL(anchor.href, window.location.href);
       if (nextUrl.origin !== window.location.origin) return;
@@ -138,16 +192,12 @@ export const RouteScrollReset = () => {
         pageCarouselScrolls: captureAllCarouselScrollProgresses(),
       });
 
-      if (isMediaDetailPath(nextUrl.pathname)) {
-        event.preventDefault();
-        // Keep the list page's scroll position intact for soft-back restore.
-        // Detail pages scroll themselves to top on mount.
-        const href = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
-        routerRef.current.push(href, { scroll: false });
-        return;
-      }
-
-      scrollToTop();
+      event.preventDefault();
+      recordViewTransitionOriginFromEvent(event);
+      const href = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+      navigateFromAnchor(routerRef.current, anchor, href, {
+        scroll: !isMediaDetailPath(nextUrl.pathname),
+      });
     };
 
     window.addEventListener("popstate", handlePopState);
@@ -179,13 +229,14 @@ export const RouteScrollReset = () => {
       return restoreRouteSnapshot(snapshot);
     }
 
+    // Layout effects run inside React's native transition update, before the
+    // destination snapshot. Waiting for its animation shows the old scroll
+    // position and then visibly jumps after the dissolve.
     scrollToTop();
 
     if (isMediaDetailPath(pathname)) {
       const stabilize = stabilizeScrollTop([0, 50, 150, 400]);
-      return () => {
-        stabilize.cancel();
-      };
+      return () => stabilize.cancel();
     }
   }, [pathname]);
 
@@ -197,6 +248,12 @@ const RESTORE_ATTEMPT_MS = [
 ];
 
 const SCROLL_SETTLE_PX = 4;
+
+/** How long the document must stop resizing before a restore is considered done. */
+const RESIZE_QUIET_MS = 300;
+
+/** Upper bound on watching late layout changes before forcing the restore. */
+const MAX_RESTORE_WATCH_MS = 6000;
 
 const isRestorePositionSettled = (
   snapshot: RouteSnapshot,
@@ -213,6 +270,11 @@ const isRestorePositionSettled = (
   if (snapshot.anchorHref) {
     if (!options.anchor) return false;
     const bounds = options.anchor.getBoundingClientRect();
+    if (typeof snapshot.anchorViewportTop === "number") {
+      return (
+        Math.abs(bounds.top - snapshot.anchorViewportTop) <= SCROLL_SETTLE_PX
+      );
+    }
     return bounds.bottom > 0 && bounds.top < window.innerHeight;
   }
 
@@ -236,6 +298,42 @@ const restoreRouteSnapshot = (
   let rafId = 0;
   let settleRafId = 0;
   let revealed = false;
+  let settledStreak = 0;
+  let lastLayoutChangeAt = performance.now();
+
+  // This restore owns the scroll position for the incoming route. Cancel any
+  // scroll-to-top stabilization the detail page already queued and block new
+  // ones until the anchor has landed.
+  activeStabilize?.cancel();
+  activeStabilize = null;
+  restoreInProgress = true;
+
+  // Apply the vertical position synchronously, inside React's native
+  // transition update. Waiting for the first animation frame lets the browser
+  // capture the destination at the top of the page, so the catalog is snapshotted
+  // mis-scrolled and then visibly jumps back to the origin row after the
+  // dissolve. The scheduled attempts below still refine carousel/anchor alignment.
+  const html = document.documentElement;
+  const previousScrollBehavior = html.style.scrollBehavior;
+  html.style.scrollBehavior = "auto";
+  window.scrollTo({
+    top: snapshot.scrollY,
+    left: snapshot.scrollX,
+    behavior: "auto",
+  });
+  html.style.scrollBehavior = previousScrollBehavior;
+
+  // Late-arriving rows (e.g. client-fetched "Because you watched") can change
+  // the layout above the anchor long after the first restore attempt. Re-pin
+  // the card whenever the document resizes, and only land once the layout has
+  // been quiet for a moment.
+  const layoutObserver = new ResizeObserver(() => {
+    lastLayoutChangeAt = performance.now();
+    if (!cancelled && !landed) {
+      restore();
+    }
+  });
+  layoutObserver.observe(document.documentElement);
 
   const removeUserListeners = () => {
     window.removeEventListener("wheel", onUserScrollIntent);
@@ -245,6 +343,8 @@ const restoreRouteSnapshot = (
 
   const cancelDelayedRestore = () => {
     cancelled = true;
+    restoreInProgress = false;
+    layoutObserver.disconnect();
     if (rafId) window.cancelAnimationFrame(rafId);
     if (settleRafId) window.cancelAnimationFrame(settleRafId);
     for (const timeout of timeouts) window.clearTimeout(timeout);
@@ -265,11 +365,20 @@ const restoreRouteSnapshot = (
   const restore = (isFinalAttempt = false) => {
     if (cancelled || landed) return;
 
-    window.scrollTo({
-      top: snapshot.scrollY,
-      left: snapshot.scrollX,
-      behavior: "auto",
-    });
+    const anchor = findSnapshotAnchor(snapshot);
+    const useAnchorOffset =
+      anchor != null && typeof snapshot.anchorViewportTop === "number";
+
+    // Without an anchor we can only restore the absolute offset. With one we
+    // pin the card to its saved viewport position below, which tolerates rows
+    // above it changing height as lazy content settles.
+    if (!useAnchorOffset) {
+      window.scrollTo({
+        top: snapshot.scrollY,
+        left: snapshot.scrollX,
+        behavior: "auto",
+      });
+    }
 
     let carouselsReady = true;
     if (snapshot.pageCarouselScrolls?.length) {
@@ -283,7 +392,6 @@ const restoreRouteSnapshot = (
       }
     }
 
-    const anchor = findSnapshotAnchor(snapshot);
     let revealOk = !snapshot.anchorHref;
 
     if (anchor) {
@@ -298,25 +406,42 @@ const restoreRouteSnapshot = (
 
       anchor.focus({ preventScroll: true });
 
-      const bounds = anchor.getBoundingClientRect();
-      const offscreen = bounds.bottom <= 0 || bounds.top >= window.innerHeight;
-
-      if (offscreen && (isFinalAttempt || revealed)) {
-        anchor.scrollIntoView({ block: "center", inline: "nearest" });
+      if (useAnchorOffset) {
+        const delta =
+          anchor.getBoundingClientRect().top - snapshot.anchorViewportTop!;
+        if (Math.abs(delta) > SCROLL_SETTLE_PX) {
+          window.scrollBy({ top: delta, left: 0, behavior: "auto" });
+        }
+      } else {
+        const bounds = anchor.getBoundingClientRect();
+        const offscreen =
+          bounds.bottom <= 0 || bounds.top >= window.innerHeight;
+        if (offscreen && (isFinalAttempt || revealed)) {
+          anchor.scrollIntoView({ block: "center", inline: "nearest" });
+        }
       }
     } else if (snapshot.anchorHref) {
       revealOk = false;
     }
 
-    const settled =
-      isFinalAttempt ||
-      isRestorePositionSettled(snapshot, {
-        carouselsReady,
-        revealOk,
-        anchor,
-      });
+    const settled = isRestorePositionSettled(snapshot, {
+      carouselsReady,
+      revealOk,
+      anchor,
+    });
 
-    if (!settled) return;
+    if (!settled) {
+      settledStreak = 0;
+      return;
+    }
+
+    // Hold until the position settles across consecutive attempts AND the
+    // document has stopped resizing, so a late-loading row is corrected before
+    // we stop watching. A watchdog below guarantees we still land eventually.
+    settledStreak += 1;
+    const layoutQuiet =
+      performance.now() - lastLayoutChangeAt >= RESIZE_QUIET_MS;
+    if (settledStreak < 2 || !layoutQuiet) return;
 
     // Let the browser paint once at the final restored position before cleanup.
     settleRafId = window.requestAnimationFrame(() => {
@@ -337,6 +462,16 @@ const restoreRouteSnapshot = (
   for (let i = 0; i < RESTORE_ATTEMPT_MS.length; i++) {
     schedule(RESTORE_ATTEMPT_MS[i]!, i === RESTORE_ATTEMPT_MS.length - 1);
   }
+
+  // Watchdog: never keep the user waiting on a page that keeps resizing.
+  timeouts.push(
+    window.setTimeout(() => {
+      if (!cancelled && !landed) {
+        restore(true);
+        finishLanded();
+      }
+    }, MAX_RESTORE_WATCH_MS),
+  );
 
   window.addEventListener("wheel", onUserScrollIntent, { once: true });
   window.addEventListener("touchstart", onUserScrollIntent, { once: true });

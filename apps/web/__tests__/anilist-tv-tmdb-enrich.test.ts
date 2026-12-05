@@ -78,7 +78,7 @@ describe("mergeTmdbIntoAnilistTvDetails", () => {
     expect(merged.backdrop_path).toBe("/tmdb-backdrop.jpg");
   });
 
-  it("merges TMDB external_ids so hero Videasy trailers can resolve", () => {
+  it("merges TMDB external_ids for downstream metadata consumers", () => {
     const merged = mergeTmdbIntoAnilistTvDetails(anilistDetails, {
       ...tmdbDetails,
       external_ids: { imdb_id: "tt37614297" },
@@ -88,7 +88,7 @@ describe("mergeTmdbIntoAnilistTvDetails", () => {
     expect((merged as { imdb_id?: string }).imdb_id).toBe("tt37614297");
   });
 
-  it("prefers TMDB episode totals over inflated AniList placeholders", () => {
+  it("keeps AniList season and episode counts on the anime pipeline", () => {
     const merged = mergeTmdbIntoAnilistTvDetails(
       {
         ...anilistDetails,
@@ -122,8 +122,8 @@ describe("mergeTmdbIntoAnilistTvDetails", () => {
       } as TvShowDetails,
     );
 
-    expect(merged.number_of_episodes).toBe(6);
-    expect(merged.seasons[0]?.episode_count).toBe(6);
+    expect(merged.number_of_episodes).toBe(12);
+    expect(merged.seasons[0]?.episode_count).toBe(12);
   });
 });
 

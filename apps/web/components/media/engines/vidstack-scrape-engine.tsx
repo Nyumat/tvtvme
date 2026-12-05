@@ -28,8 +28,10 @@ import { AmbientGlowLayer } from "@/components/media/ambient-glow-layer";
 import { PlayerSurface } from "@/components/media/player-surface";
 import { VidstackIntroDbSegmentControl } from "@/components/media/controls/introdb-segment-control";
 import { shouldShowScrapeAudioVariantMenu } from "@/components/media/controls/scrape-audio-variant-menu";
+import type { VidstackHlsAudioMenu } from "@/components/media/controls/session-playback-settings-menu";
 import { useSubtitleOffsetKeyboardShortcuts } from "@/components/media/controls/scrape-subtitle-offset-controls";
 import { ScrapeVideoLayout } from "@/components/media/scrape-video-layout";
+import { useClosestEnglishSubtitle } from "@/hooks/use-closest-english-subtitle";
 import { useIntroDbSegments } from "@/hooks/use-introdb-segments";
 import { useDedupeVidstackTextTracks } from "@/hooks/use-dedupe-vidstack-text-tracks";
 import { usePlaybackProgress } from "@/hooks/use-playback-progress";
@@ -51,24 +53,26 @@ import {
 } from "@/lib/playback/source-switch-resume";
 import { trackMatchesLanguage } from "@/lib/playback/track-matching";
 import {
-  getTrackPreferences,
   trackPreferenceStorageKey,
   updateTrackPreferences,
 } from "@/lib/playback/track-preferences-storage";
 import { pickScrapeQualityIndexForPreference } from "@/lib/playback/playback-preferences";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
-import { resolveScrapeAudioVariantUrl } from "@/lib/scrape/audio-versions";
 import {
-  isDirectTranscodeHlsUrl,
-  mergeTranscodeHlsAuthConfig,
-} from "@/lib/direct/transcode-hls-auth";
+  initialScrapeAudioLang,
+  resolveScrapeAudioVariantUrl,
+} from "@/lib/scrape/audio-versions";
 import { mergeScrapeHlsClientAuthConfig } from "@/lib/api/scrape-hls-client-auth";
 import {
   configureScrapeHlsInstance,
+  preferBingrEnglishAudio,
+  scrapePlaybackPrefersEnglishAudio,
   isScrapeHlsMidstream,
   shouldFailoverScrapeHlsFatal,
 } from "@/lib/scrape/hls-quality";
+import { installScrapeDashRuntimeGuards } from "@/lib/scrape/dash-quality";
 import { configureVidstackDashProvider } from "@/lib/scrape/dash-vod-config";
+import { createInbandAudioLoaders } from "@/lib/scrape/hls-inband-loaders";
 import { buildScrapeVodHlsConfig } from "@/lib/scrape/hls-vod-config";
 import { resolveActiveSubtitles } from "@/lib/scrape/linked-config";
 import {
@@ -92,19 +96,31 @@ import type {
   ScrapeQuality,
   ScrapeSubtitle,
 } from "@/lib/scrape/types";
-import { VIDKING_PROACTIVE_REFRESH_AFTER_MS } from "@/lib/scrape/vidking-constants";
-import { createMediaReadyHandler } from "@/lib/playback/media-ready";
+import {
+  createMediaReadyHandler,
+  hasVideoPlaybackData,
+  requestVideoPlay,
+} from "@/lib/playback/media-ready";
+import { useVisibleStartupTimeout } from "@/lib/playback/use-visible-startup-timeout";
 import {
   decidePlaybackAutoStart,
+  restartPlaybackAfterHidden,
+  transcodeHlsPlayerConfig,
   vidstackScrapeStartTimeoutMs,
 } from "@/lib/playback/playbackStart";
+import {
+  useResumePlayback,
+  useVidstackResumeClock,
+  type ResumeSyncResult,
+} from "@/lib/playback/use-resume-playback";
+import { toStreamOriginUrl } from "@/lib/stream-origin";
 import { cn } from "@/lib/utils";
 
-import type { PlayableManifest } from "@nyumatflix/playback";
+import type { PlayableManifest } from "@tvtvme/playback";
 
 import "../scrape-hls-player.css";
 
-const VIDKING_KEEPALIVE_INTERVAL_MS = VIDKING_PROACTIVE_REFRESH_AFTER_MS;
+const SCRAPE_SESSION_KEEPALIVE_MS = 15_000;
 
 type VidstackScrapeEngineProps = {
   manifest: PlayableManifest;
@@ -118,6 +134,8 @@ type VidstackScrapeEngineProps = {
   onFatalError?: () => void;
   onMediaReady?: (ready: boolean) => void;
   onEnded?: () => Promise<boolean>;
+  onStillWaiting?: () => void;
+  resumeNonce?: number;
 };
 
 type ScrapePlayerStyle = CSSProperties & {
@@ -170,6 +188,8 @@ export function VidstackScrapeEngine({
   onFatalError,
   onMediaReady,
   onEnded,
+  onStillWaiting,
+  resumeNonce = 0,
 }: VidstackScrapeEngineProps) {
   const playUrl = manifest.url;
   const streamKind: ScrapeStreamKind =
@@ -192,7 +212,7 @@ export function VidstackScrapeEngine({
           source: track.source,
         })),
       })),
-    [manifest],
+    [manifest.qualities],
   );
   const referer = manifest.referer;
   const subtitles = useMemo(
@@ -204,7 +224,7 @@ export function VidstackScrapeEngine({
         referer: track.referer,
         source: track.source,
       })),
-    [manifest],
+    [manifest.subtitles],
   );
   const audioVersions = manifest.audioVersions as
     | ScrapeAudioVersion[]
@@ -217,20 +237,36 @@ export function VidstackScrapeEngine({
     () => readProviderVideo(playerRef.current),
     [],
   );
-  const resumedRef = useRef(false);
   const readyRef = useRef(false);
+  const syncResumeRef = useRef<(currentTime?: number) => ResumeSyncResult>(
+    () => ({ hold: false, persist: true, time: 0 }),
+  );
   const startedRef = useRef(false);
   const fatalReportedRef = useRef(false);
   const hlsHopLockRef = useRef(false);
+  const dashCleanupRef = useRef<(() => void) | null>(null);
+  const hlsAudioDetachRef = useRef<(() => void) | null>(null);
   const hopFromHlsFailureRef = useRef<() => void>(() => undefined);
   const onMediaReadyRef = useRef(onMediaReady);
   const onFatalErrorRef = useRef(onFatalError);
+  const onStillWaitingRef = useRef(onStillWaiting);
   onMediaReadyRef.current = onMediaReady;
   onFatalErrorRef.current = onFatalError;
+  onStillWaitingRef.current = onStillWaiting;
 
-  const markMediaReady = useCallback(() => {
+  const publishMediaReady = useCallback(() => {
+    if (!hasVideoPlaybackData(readProviderVideo(playerRef.current))) return;
     createMediaReadyHandler(() => onMediaReadyRef.current?.(true), readyRef)();
   }, []);
+  const markMediaReady = useCallback(
+    (currentTime?: number) => {
+      if (syncResumeRef.current(currentTime).hold) {
+        return;
+      }
+      publishMediaReady();
+    },
+    [publishMediaReady],
+  );
   const { resumeTime, persist, persistImmediate } =
     usePlaybackProgress(progressKey);
   const playheadKey = progressStorageKey(progressKey);
@@ -242,14 +278,17 @@ export function VidstackScrapeEngine({
   const playbackEnglishSubtitles = useAppSettingsStore(
     (state) => state.playbackEnglishSubtitles,
   );
-  const [audioLang, setAudioLang] = useState(
-    defaultAudioLang ?? audioVersions?.[0]?.lang ?? "",
+  const [hlsAudioMenu, setHlsAudioMenu] = useState<VidstackHlsAudioMenu | null>(
+    null,
+  );
+  const [audioLang, setAudioLang] = useState(() =>
+    initialScrapeAudioLang(audioVersions, defaultAudioLang),
   );
   const [hardSubLang, setHardSubLang] = useState(defaultHardSubLang ?? "off");
   const [duration, setDuration] = useState(0);
 
   useEffect(() => {
-    setAudioLang(defaultAudioLang ?? audioVersions?.[0]?.lang ?? "");
+    setAudioLang(initialScrapeAudioLang(audioVersions, defaultAudioLang));
     setHardSubLang(defaultHardSubLang ?? "off");
   }, [audioVersions, defaultAudioLang, defaultHardSubLang]);
 
@@ -345,13 +384,38 @@ export function VidstackScrapeEngine({
   );
   const activeOption = qualityOptions[qualityIndex] ?? qualityOptions[0];
   const activePlayUrl = activeOption?.playUrl ?? playUrl;
+  const { sync: syncResume } = useResumePlayback({
+    targetSeconds: resumeTarget(),
+    resetKey: activePlayUrl,
+    getMedia: () => readProviderVideo(playerRef.current),
+    seekTo: (seconds) => {
+      const player = playerRef.current;
+      if (!player) {
+        return;
+      }
+      // The raw video element can sit on the saved time while the clock and
+      // slider stay at 0. Vidstack only moves those when the player seeks.
+      player.currentTime = seconds;
+      player.remoteControl.seek(seconds);
+    },
+    onHoldReleased: publishMediaReady,
+  });
+  syncResumeRef.current = syncResume;
+  useVidstackResumeClock(
+    resumeTarget() > 1,
+    activePlayUrl,
+    () => playerRef.current,
+    () => readProviderVideo(playerRef.current),
+  );
   const activePlaybackUrl = useMemo(() => {
     if (!activePlayUrl.startsWith("/")) {
-      return activePlayUrl;
+      return toStreamOriginUrl(activePlayUrl);
     }
 
     try {
-      return new URL(activePlayUrl, window.location.href).toString();
+      return toStreamOriginUrl(
+        new URL(activePlayUrl, window.location.href).toString(),
+      );
     } catch {
       return activePlayUrl;
     }
@@ -372,37 +436,12 @@ export function VidstackScrapeEngine({
     return activeOption?.subtitles ?? subtitles ?? [];
   }, [activeOption?.subtitles, audioLang, audioVersions, subtitles]);
 
-  const textTracks = useMemo(() => {
-    const tracks = buildScrapeSubtitleTracks(activeSubtitles, referer);
-    const savedSubtitleLang = getTrackPreferences(
-      trackPreferenceStorageKey(progressKey),
-    )?.subtitleLang;
-    const preferredSubtitleLang =
-      savedSubtitleLang ?? (playbackEnglishSubtitles ? "English" : undefined);
-
-    if (!preferredSubtitleLang || preferredSubtitleLang === "off") {
-      return tracks;
-    }
-
-    let matched = false;
-    return tracks.map((track) => {
-      const isDefault =
-        !matched &&
-        trackMatchesLanguage(
-          { lang: track.lang, label: track.label },
-          preferredSubtitleLang,
-        );
-
-      if (isDefault) {
-        matched = true;
-      }
-
-      return {
-        ...track,
-        default: isDefault,
-      };
-    });
-  }, [activeSubtitles, playbackEnglishSubtitles, progressKey, referer]);
+  // Vidstack recreates a track when any of its props change. The preference
+  // hook controls the selected mode without changing the track's default prop.
+  const textTracks = useMemo(
+    () => buildScrapeSubtitleTracks(activeSubtitles, referer),
+    [activeSubtitles, referer],
+  );
 
   useDedupeVidstackTextTracks(playerRef, textTracks.length > 0);
 
@@ -425,6 +464,34 @@ export function VidstackScrapeEngine({
           "--nyumat-introdb-chapter-gradient": introDbChapterGradient,
         } as ScrapePlayerStyle)
       : undefined;
+
+  useClosestEnglishSubtitle({
+    tracks: textTracks,
+    duration,
+    scopeKey: trackPreferencesKey,
+    sourceKey: activePlayUrl,
+    preferEnglishSubtitles: playbackEnglishSubtitles,
+    preferredAudioLang,
+    hasMuxedEnglishTrack: () => {
+      const list = playerRef.current?.textTracks;
+      if (!list) {
+        return false;
+      }
+      const loaded =
+        typeof list.toArray === "function" ? list.toArray() : Array.from(list);
+      const sidecarIds = new Set(textTracks.map((track) => track.id));
+      return loaded.some((track) => {
+        if (!track) {
+          return false;
+        }
+        return (
+          (track.kind === "subtitles" || track.kind === "captions") &&
+          !sidecarIds.has(track.id) &&
+          trackMatchesLanguage(track, "english")
+        );
+      });
+    },
+  });
 
   usePlaybackTrackPreferences(
     playerRef,
@@ -494,49 +561,103 @@ export function VidstackScrapeEngine({
 
       if (isHLSProvider(provider)) {
         provider.library = Hls;
-        const hlsConfig = buildScrapeVodHlsConfig(resumeTarget());
-        provider.config = mergeScrapeHlsClientAuthConfig(
-          isDirectTranscodeHlsUrl(activePlaybackUrl)
-            ? mergeTranscodeHlsAuthConfig(activePlaybackUrl, hlsConfig)
-            : hlsConfig,
+        const hlsConfig =
+          manifest.providerId === "direct" &&
+          activePlaybackUrl.includes("/transcode/")
+            ? transcodeHlsPlayerConfig()
+            : buildScrapeVodHlsConfig();
+        const preferEnglish = scrapePlaybackPrefersEnglishAudio(
+          manifest.defaultAudioLang,
+          manifest.preferredAudioLang,
         );
+        const inband = createInbandAudioLoaders({
+          preferredAudioLang: preferEnglish
+            ? "en"
+            : manifest.preferredAudioLang || manifest.defaultAudioLang,
+        });
+        provider.config = mergeScrapeHlsClientAuthConfig({
+          ...hlsConfig,
+          ...(preferEnglish ? { audioPreference: { lang: "en" } } : {}),
+          fLoader: inband.fLoader,
+          pLoader: inband.pLoader,
+        });
         provider.onInstance((hls) => {
+          if (preferEnglish) {
+            preferBingrEnglishAudio(hls);
+          }
           configureScrapeHlsInstance(hls, {
             onRecoveryExhausted: () => {
               hopFromHlsFailureRef.current();
             },
           });
+          hlsAudioDetachRef.current?.();
+          const publishHlsAudio = () => {
+            const tracks = hls.audioTracks.map((track, index) => ({
+              index,
+              label: track.name || track.lang || "Audio",
+              lang: track.lang ?? "",
+            }));
+            if (tracks.length < 2) {
+              setHlsAudioMenu(null);
+              return;
+            }
+            setHlsAudioMenu({
+              tracks,
+              selectedIndex: hls.audioTrack,
+              onSelect: (index) => {
+                hls.audioTrack = index;
+                setHlsAudioMenu((current) =>
+                  current ? { ...current, selectedIndex: index } : current,
+                );
+              },
+            });
+          };
+          hls.on(Hls.Events.MANIFEST_PARSED, publishHlsAudio);
+          hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, publishHlsAudio);
+          hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, publishHlsAudio);
+          publishHlsAudio();
+          hlsAudioDetachRef.current = () => {
+            hls.off(Hls.Events.MANIFEST_PARSED, publishHlsAudio);
+            hls.off(Hls.Events.AUDIO_TRACKS_UPDATED, publishHlsAudio);
+            hls.off(Hls.Events.AUDIO_TRACK_SWITCHED, publishHlsAudio);
+          };
         });
         return;
       }
 
       if (isDASHProvider(provider)) {
-        configureVidstackDashProvider(provider);
+        dashCleanupRef.current?.();
+        dashCleanupRef.current =
+          configureVidstackDashProvider(provider, {
+            getVideo: () => readProviderVideo(playerRef.current),
+            onRecoveryExhausted: () => {
+              hopFromHlsFailureRef.current();
+            },
+          }) ?? null;
         return;
       }
     },
-    [activePlaybackUrl, autoPlay, resumeTarget, streamKind],
+    [
+      activePlaybackUrl,
+      autoPlay,
+      manifest.defaultAudioLang,
+      manifest.preferredAudioLang,
+      manifest.providerId,
+      streamKind,
+    ],
   );
 
-  const applyResumePosition = useCallback(() => {
-    const player = playerRef.current;
-    const target = resumeTarget();
-    if (!player || resumedRef.current || target <= 0) {
-      return;
-    }
-
-    const duration = player.duration;
-    if (!Number.isFinite(duration) || duration <= 0) {
-      return;
-    }
-
-    resumedRef.current = true;
-    player.currentTime = Math.min(target, duration);
-  }, [resumeTarget]);
+  useEffect(
+    () => () => {
+      hlsAudioDetachRef.current?.();
+      hlsAudioDetachRef.current = null;
+    },
+    [],
+  );
 
   const normalizeSpuriousStartupPosition = useCallback(() => {
     const player = playerRef.current;
-    if (!player || resumeTarget() > 0 || resumedRef.current) {
+    if (!player || resumeTarget() > 0) {
       return;
     }
 
@@ -567,16 +688,9 @@ export function VidstackScrapeEngine({
       return;
     }
 
-    const providerVideo =
-      player.provider && "video" in player.provider
-        ? player.provider.video
-        : null;
-    const video =
-      providerVideo ?? document.querySelector(".nyumat-scrape-player video");
-    const isCurrentlyPlaying =
-      video instanceof HTMLVideoElement
-        ? video.paused === false
-        : player.paused === false;
+    const video = readProviderVideo(player);
+    if (!video) return;
+    const isCurrentlyPlaying = !video.paused && hasVideoPlaybackData(video);
     const decision = decidePlaybackAutoStart({
       autoPlay,
       hasStarted: startedRef.current,
@@ -595,33 +709,14 @@ export function VidstackScrapeEngine({
 
     player.muted = false;
     player.volume = 1;
-    if (video instanceof HTMLVideoElement) {
-      video.muted = false;
-      video.volume = 1;
-      if (video.readyState < 2) {
-        return;
+    video.muted = false;
+    video.volume = 1;
+    void requestVideoPlay(video).then(() => {
+      if (!video.paused && hasVideoPlaybackData(video)) {
+        startedRef.current = true;
+        markMediaReady();
       }
-      void video
-        .play()
-        .then(() => {
-          if (!video.paused) {
-            startedRef.current = true;
-            markMediaReady();
-          }
-        })
-        .catch(() => undefined);
-      return;
-    }
-
-    void player
-      .play()
-      .then(() => {
-        if (!player.paused) {
-          startedRef.current = true;
-          markMediaReady();
-        }
-      })
-      .catch(() => undefined);
+    });
   }, [autoPlay, markMediaReady]);
 
   const handleCanPlay = useCallback(() => {
@@ -631,21 +726,17 @@ export function VidstackScrapeEngine({
     }
 
     updateDuration(player.duration);
-    applyResumePosition();
-    normalizeSpuriousStartupPosition();
+    syncResumeRef.current(player.currentTime);
     attemptPlaybackStart();
-  }, [
-    applyResumePosition,
-    attemptPlaybackStart,
-    normalizeSpuriousStartupPosition,
-    updateDuration,
-  ]);
+    normalizeSpuriousStartupPosition();
+  }, [attemptPlaybackStart, normalizeSpuriousStartupPosition, updateDuration]);
 
   const handleLoadedData = useCallback(() => {
     attemptPlaybackStart();
   }, [attemptPlaybackStart]);
 
   const handlePlaying = useCallback(() => {
+    if (!hasVideoPlaybackData(readProviderVideo(playerRef.current))) return;
     startedRef.current = true;
     markMediaReady();
   }, [markMediaReady]);
@@ -657,22 +748,17 @@ export function VidstackScrapeEngine({
         return;
       }
 
-      if (detail.currentTime > 0) {
-        markMediaReady();
+      const status = syncResumeRef.current(detail.currentTime);
+      if (!status.hold && status.time > 0) {
+        publishMediaReady();
       }
 
-      const target = resumeTarget();
-      if (
-        resumedRef.current ||
-        target <= 1 ||
-        detail.currentTime + 2 >= target
-      ) {
-        rememberLivePlayhead(playheadKey, detail.currentTime);
+      if (status.persist) {
+        rememberLivePlayhead(playheadKey, status.time);
+        persist(status.time, player.duration);
       }
-
-      persist(detail.currentTime, player.duration);
     },
-    [markMediaReady, persist, playheadKey, resumeTarget],
+    [persist, playheadKey, publishMediaReady],
   );
 
   const handleEnded = useCallback(() => {
@@ -732,53 +818,101 @@ export function VidstackScrapeEngine({
   }, [playbackQuality, qualityOptions]);
 
   useEffect(() => {
-    resumedRef.current = false;
     startedRef.current = false;
     readyRef.current = false;
     fatalReportedRef.current = false;
     hlsHopLockRef.current = false;
+    dashCleanupRef.current?.();
+    dashCleanupRef.current = null;
     setDuration(0);
   }, [activePlayUrl]);
+
+  useEffect(() => {
+    if (streamKind !== "dash") {
+      return undefined;
+    }
+
+    return installScrapeDashRuntimeGuards();
+  }, [activePlayUrl, streamKind]);
 
   useEffect(() => {
     if (!autoPlay) {
       return undefined;
     }
 
-    const pollMs = duration > 0 ? 2000 : 1500;
-    const pollForMs = duration > 0 ? 120_000 : 180_000;
-
     const tick = () => {
-      attemptPlaybackStart();
+      if (
+        document.visibilityState === "visible" &&
+        !readyRef.current &&
+        !fatalReportedRef.current
+      ) {
+        attemptPlaybackStart();
+      }
     };
-
     tick();
-    const interval = window.setInterval(tick, pollMs);
-    const timeout = window.setTimeout(() => {
-      window.clearInterval(interval);
-    }, pollForMs);
+    const interval = window.setInterval(tick, 1500);
+    return () => window.clearInterval(interval);
+  }, [activePlayUrl, attemptPlaybackStart, autoPlay]);
 
-    return () => {
-      window.clearInterval(interval);
-      window.clearTimeout(timeout);
-    };
-  }, [activePlayUrl, attemptPlaybackStart, autoPlay, duration]);
+  const settleStartupPlay = useCallback(
+    (visibilityState: string) => {
+      const player = playerRef.current;
+      const video =
+        readProviderVideo(player) ??
+        document.querySelector(".nyumat-scrape-player video");
+      restartPlaybackAfterHidden({
+        visibilityState,
+        hasStarted: startedRef.current,
+        isReady: readyRef.current,
+        pause: () => {
+          if (video instanceof HTMLVideoElement) {
+            video.pause();
+            return;
+          }
+          void player?.pause();
+        },
+        start: () => {
+          attemptPlaybackStart();
+        },
+      });
+    },
+    [attemptPlaybackStart],
+  );
+
+  useVisibleStartupTimeout({
+    resetKey: `${activePlayUrl}:${resumeNonce}`,
+    enabled: autoPlay,
+    timeoutMs: vidstackScrapeStartTimeoutMs(activePlayUrl),
+    isReady: () =>
+      fatalReportedRef.current || startedRef.current || readyRef.current,
+    onTimeout: () => {
+      onStillWaitingRef.current?.();
+    },
+  });
 
   useEffect(() => {
-    if (!autoPlay || duration > 0) {
+    if (!autoPlay || resumeNonce === 0) {
+      return;
+    }
+    settleStartupPlay("visible");
+  }, [autoPlay, resumeNonce, settleStartupPlay]);
+
+  useEffect(() => {
+    if (!autoPlay) {
       return undefined;
     }
 
-    const failTimeout = window.setTimeout(() => {
-      if (fatalReportedRef.current || startedRef.current || readyRef.current) {
-        return;
-      }
-      fatalReportedRef.current = true;
-      onFatalErrorRef.current?.();
-    }, vidstackScrapeStartTimeoutMs(activePlayUrl));
+    const onVisibilityChange = () => {
+      settleStartupPlay(document.visibilityState);
+    };
 
-    return () => window.clearTimeout(failTimeout);
-  }, [activePlayUrl, autoPlay, duration]);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onVisibilityChange);
+    };
+  }, [activePlayUrl, autoPlay, settleStartupPlay]);
 
   useEffect(() => {
     const refresh = extractScrapePlaybackRefreshFromPlayUrl(activePlayUrl);
@@ -794,10 +928,7 @@ export function VidstackScrapeEngine({
     };
 
     keepSessionWarm();
-    const interval = setInterval(
-      keepSessionWarm,
-      VIDKING_KEEPALIVE_INTERVAL_MS,
-    );
+    const interval = setInterval(keepSessionWarm, SCRAPE_SESSION_KEEPALIVE_MS);
     return () => clearInterval(interval);
   }, [activePlayUrl]);
 
@@ -859,6 +990,7 @@ export function VidstackScrapeEngine({
           <Poster className="vds-poster" alt="" />
           <ScrapeVideoLayout
             audioVariant={audioVariantMenu}
+            hlsAudio={hlsAudioMenu ?? undefined}
             subtitleOffset={{
               offsetSeconds: subtitleOffset.offsetSeconds,
               onOffsetChange: subtitleOffset.setOffsetSeconds,

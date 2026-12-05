@@ -1,3 +1,4 @@
+import { isHiddenCatalogRecord } from "@/lib/catalog/hidden-catalog-listing";
 import { rejectUnlessCapAllowed } from "@/lib/api/cap-route-guard";
 import { catalogCacheHeaders } from "@/lib/http-cache";
 import { NextRequest, NextResponse } from "next/server";
@@ -7,6 +8,11 @@ interface KnownForItem {
   title?: string;
   name?: string;
   poster_path?: string | null;
+  backdrop_path?: string | null;
+  popularity?: number;
+  vote_average?: number;
+  release_date?: string;
+  first_air_date?: string;
   media_type: string;
 }
 
@@ -110,13 +116,18 @@ export async function GET(request: NextRequest) {
         popularity: person.popularity || 0,
         known_for_department: person.known_for_department || null,
         known_for: (person.known_for || [])
-          .filter((item) => item.poster_path)
+          .filter((item) => item.poster_path && !isHiddenCatalogRecord(item))
           .slice(0, 10)
           .map((item) => ({
             id: item.id,
             title: item.title || item.name,
             name: item.name || item.title,
             poster_path: item.poster_path || null,
+            backdrop_path: item.backdrop_path || null,
+            popularity: item.popularity,
+            vote_average: item.vote_average,
+            release_date: item.release_date,
+            first_air_date: item.first_air_date,
             media_type: item.media_type,
           })),
       }));

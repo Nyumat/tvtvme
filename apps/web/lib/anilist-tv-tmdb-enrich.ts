@@ -25,8 +25,9 @@ import type {
   SeasonDetails,
   TvShowDetails,
 } from "@/lib/domain/typings";
-import { overlayKnownTmdbZeroSeasonSpecials } from "@/lib/anime/tmdb-zero-season-overlay";
-import { getKnownTmdbZeroSeasonSpecialRef } from "@/lib/anime/special-sequel-appendix";
+import { getAniBridgeMappings } from "@/lib/anime/anibridge-mappings";
+import { tmdbZeroSeasonCoordsForAnilist } from "@/lib/anime/special-seasons";
+import { overlayTmdbZeroSeasonSpecials } from "@/lib/anime/tmdb-zero-season-overlay";
 import { applyDataRevalidateCacheLife } from "@/lib/server/route-cache-life";
 import { tmdb } from "@/tmdb/api";
 import type { TvShowWithMediaType } from "@/tmdb/models";
@@ -140,14 +141,8 @@ export const mergeTmdbIntoAnilistTvDetails = (
       tmdbDetails.popularity > 0
         ? tmdbDetails.popularity
         : anilistDetails.popularity,
-    number_of_episodes:
-      tmdbDetails.number_of_episodes > 0
-        ? tmdbDetails.number_of_episodes
-        : anilistDetails.number_of_episodes,
-    number_of_seasons:
-      tmdbDetails.number_of_seasons > 0
-        ? tmdbDetails.number_of_seasons
-        : anilistDetails.number_of_seasons,
+    number_of_episodes: anilistDetails.number_of_episodes,
+    number_of_seasons: anilistDetails.number_of_seasons,
     episode_run_time: anilistDetails.episode_run_time?.length
       ? anilistDetails.episode_run_time
       : tmdbDetails.episode_run_time,
@@ -183,10 +178,7 @@ export const mergeTmdbIntoAnilistTvDetails = (
           : (tmdbSeason.overview ?? season.overview),
         poster_path: season.poster_path ?? tmdbSeason.poster_path ?? null,
         air_date: season.air_date ?? tmdbSeason.air_date ?? null,
-        episode_count:
-          tmdbSeason.episode_count > 0
-            ? tmdbSeason.episode_count
-            : season.episode_count,
+        episode_count: season.episode_count,
       };
     }),
   };
@@ -301,39 +293,45 @@ export const enrichAnilistSeasonDetailsWithTmdb = async (
     preserveSplitCourAppendix: options?.preserveSplitCourAppendix,
   });
 
-  const needsSpecialOverlay = merged.episodes.some((episode) => {
-    const sourceAnilistId = episode.sourceAnilistId;
-    return (
-      typeof sourceAnilistId === "number" &&
-      getKnownTmdbZeroSeasonSpecialRef(sourceAnilistId) !== null
-    );
-  });
+  const tmdbShowId = await resolveAnilistTmdbTvIdForEnrichment(
+    resolved.entry.id,
+  );
+  if (!tmdbShowId) return merged;
+
+  const mappings = await getAniBridgeMappings();
+  const needsSpecialOverlay = merged.episodes.some(
+    (episode) =>
+      typeof episode.sourceAnilistId === "number" &&
+      tmdbZeroSeasonCoordsForAnilist(
+        mappings,
+        tmdbShowId,
+        episode.sourceAnilistId,
+      ).length > 0,
+  );
   if (!needsSpecialOverlay) {
     return merged;
   }
 
   let tmdbZeroSeasonEpisodes = options?.tmdbContext?.tmdbSeasons[0]?.episodes;
   if (!tmdbZeroSeasonEpisodes) {
-    const tmdbId = await resolveAnilistTmdbTvIdForEnrichment(resolved.entry.id);
-    if (tmdbId) {
-      try {
-        const tmdbZeroSeason = await fetchSeasonDetailsServer(
-          String(tmdbId),
-          0,
-          { source: "tmdb" },
-        );
-        tmdbZeroSeasonEpisodes = tmdbZeroSeason?.episodes;
-      } catch {
-        return merged;
-      }
+    try {
+      const tmdbZeroSeason = await fetchSeasonDetailsServer(
+        String(tmdbShowId),
+        0,
+        { source: "tmdb" },
+      );
+      tmdbZeroSeasonEpisodes = tmdbZeroSeason?.episodes;
+    } catch {
+      return merged;
     }
   }
 
   return {
     ...merged,
-    episodes: overlayKnownTmdbZeroSeasonSpecials(
+    episodes: overlayTmdbZeroSeasonSpecials(
       merged.episodes,
       tmdbZeroSeasonEpisodes,
+      { mappings, tmdbShowId },
     ),
   };
 };

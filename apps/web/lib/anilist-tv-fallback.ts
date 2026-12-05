@@ -30,6 +30,7 @@ import {
   CACHE_SEASON_REVALIDATE_SECONDS,
 } from "@/lib/http-cache";
 import { tvDetailAppend } from "@/lib/performance/tmdb-append-sets";
+import { fetchJsonEffect, runEffectOrNull } from "@/lib/effect";
 import { tmdbFetchInit } from "@/lib/tmdb-cache-policy";
 import {
   getFribbAnimeList,
@@ -126,17 +127,18 @@ export const fetchTmdbTvShowShell = async (
   url.searchParams.set("language", "en-US");
   url.searchParams.set("append_to_response", append);
 
-  const response = await fetch(
-    url,
-    tmdbFetchInit({
-      endpoint: `/tv/${tmdbId}`,
-      params: { append_to_response: append },
-      revalidate: CACHE_REVALIDATE_SECONDS,
+  const data = await runEffectOrNull(
+    fetchJsonEffect<TvShowDetails>({
+      service: "tmdb",
+      input: url,
+      init: tmdbFetchInit({
+        endpoint: `/tv/${tmdbId}`,
+        params: { append_to_response: append },
+        revalidate: CACHE_REVALIDATE_SECONDS,
+      }),
     }),
-  ).catch(() => null);
-
-  if (!response?.ok) return null;
-  const data = (await response.json()) as TvShowDetails;
+  );
+  if (!data) return null;
   return { ...data, content_rating: null, logo: null };
 };
 
@@ -144,16 +146,18 @@ export const fetchTmdbSeasonShell = async (
   tmdbId: number,
   seasonNumber: number,
 ): Promise<SeasonDetails | null> => {
-  const response = await fetch(
-    `https://api.themoviedb.org/3/tv/${tmdbId}/season/${seasonNumber}?api_key=${process.env.TMDB_API_KEY}&language=en-US`,
-    tmdbFetchInit({
-      endpoint: `/tv/${tmdbId}/season/${seasonNumber}`,
-      revalidate: CACHE_SEASON_REVALIDATE_SECONDS,
+  const data = await runEffectOrNull(
+    fetchJsonEffect<RawSeasonDetails>({
+      service: "tmdb",
+      input: `https://api.themoviedb.org/3/tv/${tmdbId}/season/${seasonNumber}?api_key=${process.env.TMDB_API_KEY}&language=en-US`,
+      init: tmdbFetchInit({
+        endpoint: `/tv/${tmdbId}/season/${seasonNumber}`,
+        revalidate: CACHE_SEASON_REVALIDATE_SECONDS,
+      }),
     }),
-  ).catch(() => null);
-
-  if (!response?.ok) return null;
-  return toSlimSeasonDetails((await response.json()) as RawSeasonDetails);
+  );
+  if (!data) return null;
+  return toSlimSeasonDetails(data);
 };
 
 export const resolveTmdbShowIdForAnilist = async (

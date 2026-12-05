@@ -11,14 +11,23 @@ describe("video server health", () => {
 
   it("only allows configured HTTPS video server hosts", () => {
     expect(isAllowedVideoServerUrl("https://vidfast.pro/movie/123")).toBe(true);
-    expect(isAllowedVideoServerUrl("https://vixsrc.to/movie/550")).toBe(true);
+    expect(isAllowedVideoServerUrl("https://vixsrc.to/movie/550")).toBe(false);
     expect(isAllowedVideoServerUrl("https://vidlink.pro/movie/550")).toBe(true);
     expect(
       isAllowedVideoServerUrl("https://www.vidcore.org/embed/movie/550"),
     ).toBe(true);
     expect(isAllowedVideoServerUrl("https://1embed.cc/embed/movie/550")).toBe(
-      true,
+      false,
     );
+    expect(isAllowedVideoServerUrl("https://111movies.com/movie/550")).toBe(
+      false,
+    );
+    expect(
+      isAllowedVideoServerUrl("https://multiembed.mov/?video_id=550&tmdb=1"),
+    ).toBe(false);
+    expect(
+      isAllowedVideoServerUrl("https://anikino.net/embed/anime/21/1"),
+    ).toBe(true);
     expect(isAllowedVideoServerUrl("https://vidlux.xyz/embed/movie/550")).toBe(
       true,
     );
@@ -123,9 +132,11 @@ describe("video server health", () => {
       state: "available",
       evidence: "resolver",
     });
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://new.vidnest.fun/movies5f/movie/550",
+      expect.stringMatching(
+        /^https:\/\/promox\.vidnest\.fun\/ophim\/movie\/550\?_n=/,
+      ),
       expect.objectContaining({
         headers: expect.objectContaining({ Referer: "https://vidnest.fun/" }),
       }),
@@ -148,7 +159,9 @@ describe("video server health", () => {
     });
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledWith(
-      "https://new.vidnest.fun/hianime/anime/103275/2/sub",
+      expect.stringMatching(
+        /^https:\/\/promox\.vidnest\.fun\/hianime\/anime\/103275\/2\/sub\?_n=/,
+      ),
       expect.anything(),
     );
   });

@@ -406,7 +406,7 @@ export class ThumbnailRenderer {
     // Mapping Screen Top (Y=1) to UV 0 (Bottom of texture)
     // because top-down pixel data (ffmpeg) normally puts the top row at index 0,
     // which WebGL places at the bottom of the texture.
-    let vertices = [
+    const vertices = [
       -1.0,
       1.0,
       0.0,
@@ -474,7 +474,14 @@ export class ThumbnailRenderer {
 
     // Remember the args so we can transparently recreate the decoder if
     // WebCodecs later kills it (error callback / flush throw).
-    this.lastDecoderConfig = { codec, extradata, width, height, profile, level };
+    this.lastDecoderConfig = {
+      codec,
+      extradata,
+      width,
+      height,
+      profile,
+      level,
+    };
 
     // Reset existing decoder if any
     if (this.decoder) {
@@ -585,19 +592,27 @@ export class ThumbnailRenderer {
 
         let description: Uint8Array | undefined = extradata ?? undefined;
         if (isAnnexB && extradata) {
-          const isHevc = codecString.startsWith("hvc1") || codecString.startsWith("hev1");
-          const isAvc = codecString.startsWith("avc1") || codecString.startsWith("avc3");
+          const isHevc =
+            codecString.startsWith("hvc1") || codecString.startsWith("hev1");
+          const isAvc =
+            codecString.startsWith("avc1") || codecString.startsWith("avc3");
           if (isHevc) {
             description = MoviVideoDecoder.annexBToHvcC(extradata) ?? undefined;
             if (description) {
               this.isAnnexBSource = true;
-              Logger.debug(TAG, `Converted Annex B to hvcC for thumbnails (${description.length}B)`);
+              Logger.debug(
+                TAG,
+                `Converted Annex B to hvcC for thumbnails (${description.length}B)`,
+              );
             }
           } else if (isAvc) {
             description = MoviVideoDecoder.annexBToAvcC(extradata) ?? undefined;
             if (description) {
               this.isAnnexBSource = true;
-              Logger.debug(TAG, `Converted Annex B to avcC for thumbnails (${description.length}B)`);
+              Logger.debug(
+                TAG,
+                `Converted Annex B to avcC for thumbnails (${description.length}B)`,
+              );
             }
           } else {
             description = undefined;

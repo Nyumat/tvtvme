@@ -3,6 +3,7 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 
+import { HERO_MEDIA_OPACITY_TRANSITION_CLASS } from "@/components/hero/hero-overlay";
 import { cn } from "@/lib/utils";
 
 type ScrapePlayerShellProps = {
@@ -34,7 +35,8 @@ export function ScrapePlayerShell({
             priority
             sizes="(max-width: 1280px) 100vw, 1280px"
             className={cn(
-              "object-cover transition-opacity duration-500",
+              "object-cover",
+              HERO_MEDIA_OPACITY_TRANSITION_CLASS,
               hideBackdrop && "opacity-0",
               !hideBackdrop &&
                 blurBackdrop &&
@@ -45,7 +47,8 @@ export function ScrapePlayerShell({
 
         <div
           className={cn(
-            "pointer-events-none absolute inset-0 bg-black/50 transition-opacity duration-500",
+            "pointer-events-none absolute inset-0 bg-black/50",
+            HERO_MEDIA_OPACITY_TRANSITION_CLASS,
             hideBackdrop && "opacity-0",
             !hideBackdrop && blurBackdrop && "bg-black/60",
           )}

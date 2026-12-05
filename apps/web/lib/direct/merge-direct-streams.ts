@@ -1,4 +1,5 @@
 import {
+  isBonusDirectStream,
   isStereoscopicDirectStream,
   rankDirectMovieStreams,
 } from "@calluspirates/shared";
@@ -7,7 +8,7 @@ import {
   rewriteDirectStreamUrls,
   type DirectPlaybackTarget,
 } from "@/lib/direct/client-streams";
-import type { DirectStream } from "@nyumatflix/playback";
+import type { DirectStream } from "@tvtvme/playback";
 
 function streamKey(stream: DirectStream): string {
   const hash = stream.hash?.trim().toLowerCase();
@@ -24,7 +25,7 @@ export function mergeDirectStreams(
 ): DirectStream[] {
   const merged = new Map<string, DirectStream>();
   for (const stream of [...current, ...incoming]) {
-    if (isStereoscopicDirectStream(stream)) {
+    if (isStereoscopicDirectStream(stream) || isBonusDirectStream(stream)) {
       continue;
     }
     const next = target ? rewriteDirectStreamUrls(stream, target) : stream;

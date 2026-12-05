@@ -1,8 +1,16 @@
 import { HomeProviderGenreShowcase } from "@/components/home/home-provider-genre-showcase";
 import type { ProviderWatchBrand } from "@/components/provider/provider-watch-select";
-import { providerPopularCacheKey } from "@/lib/provider-popular-shared";
+import type { MediaItem } from "@/lib/domain/typings";
+import {
+  providerPopularCacheKey,
+  type ProviderPopularCacheKey,
+} from "@/lib/provider-popular-shared";
 import { getProviderCatalog } from "@/lib/server/provider-catalog-data";
-import { getWatchProviderBrands } from "@/lib/watch-providers";
+import { applyCatalogHourCacheLife } from "@/lib/server/route-cache-life";
+import {
+  getWatchProviderBrands,
+  type WatchProviderBrand,
+} from "@/lib/watch-providers";
 
 const toClientProvider = (
   provider: Awaited<ReturnType<typeof getWatchProviderBrands>>[number],
@@ -14,30 +22,45 @@ const toClientProvider = (
   surface: provider.surface,
 });
 
+const loadProviderItems = async (
+  provider: WatchProviderBrand,
+  mediaType: "movie" | "tv",
+): Promise<MediaItem[] | null> => {
+  try {
+    const catalog = await getProviderCatalog(provider, mediaType);
+    return catalog.items;
+  } catch (error) {
+    console.error(
+      `Error loading ${mediaType} titles for ${provider.name}:`,
+      error,
+    );
+    return null;
+  }
+};
+
 export async function HomeProviderGenreShowcaseSection() {
+  "use cache";
+  applyCatalogHourCacheLife();
+
   const providers = await getWatchProviderBrands();
   if (providers.length === 0) {
     return null;
   }
 
   const defaultProvider = providers[0];
-  const defaultProviderId = defaultProvider.id;
-
-  const [movieCatalog, tvCatalog] = await Promise.all([
-    getProviderCatalog(defaultProvider, "movie"),
-    getProviderCatalog(defaultProvider, "tv"),
-  ]);
-
-  const initialItemsByKey = {
-    [providerPopularCacheKey(String(defaultProviderId), "movie")]:
-      movieCatalog.items,
-    [providerPopularCacheKey(String(defaultProviderId), "tv")]: tvCatalog.items,
-  };
+  const providerId = String(defaultProvider.id);
+  const movies = await loadProviderItems(defaultProvider, "movie");
+  const initialItemsByKey: Partial<
+    Record<ProviderPopularCacheKey, MediaItem[]>
+  > = {};
+  if (movies) {
+    initialItemsByKey[providerPopularCacheKey(providerId, "movie")] = movies;
+  }
 
   return (
     <HomeProviderGenreShowcase
       providers={providers.map(toClientProvider)}
-      defaultProviderId={defaultProviderId}
+      defaultProviderId={defaultProvider.id}
       initialItemsByKey={initialItemsByKey}
     />
   );

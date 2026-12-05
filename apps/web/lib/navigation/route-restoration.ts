@@ -1,8 +1,15 @@
-const SNAPSHOT_PREFIX = "nyumatflix:route-snapshot:";
-const ORIGIN_PREFIX = "nyumatflix:route-origin:";
-const PENDING_NAVIGATION_KEY = "nyumatflix:pending-route-navigation";
-const PENDING_RESTORE_KEY = "nyumatflix:pending-route-restore";
-const HISTORY_ORIGIN_KEY = "__nyumatflixRouteOrigin";
+import {
+  legacyStorageKey,
+  readStorageItem,
+  removeStorageItem,
+  writeStorageItem,
+} from "@/lib/storage/legacy-key";
+
+const SNAPSHOT_PREFIX = "tvtvme:route-snapshot:";
+const ORIGIN_PREFIX = "tvtvme:route-origin:";
+const PENDING_NAVIGATION_KEY = "tvtvme:pending-route-navigation";
+const PENDING_RESTORE_KEY = "tvtvme:pending-route-restore";
+const HISTORY_ORIGIN_KEY = "__tvtvmeRouteOrigin";
 
 type PendingRestoreListener = (active: boolean) => void;
 const pendingRestoreListeners = new Set<PendingRestoreListener>();
@@ -27,6 +34,12 @@ export interface RouteSnapshot {
   url: string;
   scrollX: number;
   scrollY: number;
+  /**
+   * Viewport-relative top of the clicked card at navigation time. Restoring by
+   * viewport offset (rather than absolute scrollY) keeps the card where the user
+   * left it even when rows above it change height as lazy content settles.
+   */
+  anchorViewportTop?: number;
   anchorHref?: string;
   anchorOccurrence?: number;
   /** Exact Embla scroll progress for the clicked card's carousel (0–1). */
@@ -66,7 +79,7 @@ const readJson = <T>(key: string): T | null => {
   if (!storage) return null;
 
   try {
-    const value = storage.getItem(key);
+    const value = readStorageItem(storage, key);
     return value ? (JSON.parse(value) as T) : null;
   } catch {
     return null;
@@ -78,7 +91,7 @@ const writeJson = (key: string, value: unknown) => {
   if (!storage) return;
 
   try {
-    storage.setItem(key, JSON.stringify(value));
+    writeStorageItem(storage, key, JSON.stringify(value));
   } catch {
     void 0;
   }
@@ -114,6 +127,9 @@ export const recordNavigationOrigin = (
     url: sourceUrl,
     scrollX: window.scrollX,
     scrollY: window.scrollY,
+    ...(anchor
+      ? { anchorViewportTop: Math.round(anchor.getBoundingClientRect().top) }
+      : {}),
     ...(anchorHref && anchorOccurrence >= 0
       ? { anchorHref, anchorOccurrence }
       : {}),
@@ -145,29 +161,42 @@ export const commitNavigationEntry = (currentUrl: string) => {
   writeOriginForDestination(currentUrl, pending.sourceUrl);
 
   const currentState = window.history.state;
-  const state =
-    currentState && typeof currentState === "object" ? currentState : {};
-  window.history.replaceState(
-    { ...state, [HISTORY_ORIGIN_KEY]: pending.sourceUrl },
-    "",
-    window.location.href,
-  );
+  const state: Record<string, unknown> =
+    currentState && typeof currentState === "object" ? { ...currentState } : {};
+  const legacyHistoryKey = legacyStorageKey(HISTORY_ORIGIN_KEY);
+  if (legacyHistoryKey) delete state[legacyHistoryKey];
+  state[HISTORY_ORIGIN_KEY] = pending.sourceUrl;
+  window.history.replaceState(state, "", window.location.href);
 
+  const storage = getSessionStorage();
+  if (!storage) return;
   try {
-    getSessionStorage()?.removeItem(PENDING_NAVIGATION_KEY);
+    removeStorageItem(storage, PENDING_NAVIGATION_KEY);
   } catch {
     void 0;
   }
 };
 
-const resolveNavigationOrigin = (currentUrl = getRelativeUrl()) => {
-  const fromHistory = window.history.state?.[HISTORY_ORIGIN_KEY];
-  if (typeof fromHistory === "string") return fromHistory;
+const readHistoryOrigin = (): string | null => {
+  const state = window.history.state;
+  if (!state || typeof state !== "object") return null;
+  const record = state as Record<string, unknown>;
+  const current = record[HISTORY_ORIGIN_KEY];
+  if (typeof current === "string") return current;
+  const legacyKey = legacyStorageKey(HISTORY_ORIGIN_KEY);
+  const legacy = legacyKey ? record[legacyKey] : null;
+  return typeof legacy === "string" ? legacy : null;
+};
+
+/** Origin catalog URL for the current detail page, when recorded at navigation time. */
+export const getNavigationOrigin = (currentUrl = getRelativeUrl()) => {
+  const fromHistory = readHistoryOrigin();
+  if (fromHistory !== null) return fromHistory;
   return readOriginForDestination(currentUrl);
 };
 
 export const prepareNavigationBack = () => {
-  const sourceUrl = resolveNavigationOrigin();
+  const sourceUrl = getNavigationOrigin();
   if (typeof sourceUrl !== "string") return false;
 
   const snapshot = readRouteSnapshot(sourceUrl);
@@ -198,10 +227,13 @@ export const consumePendingRouteSnapshot = (
   const pending = readJson<{ sourceUrl?: unknown }>(PENDING_RESTORE_KEY);
   if (pending?.sourceUrl !== currentUrl) return null;
 
-  try {
-    getSessionStorage()?.removeItem(PENDING_RESTORE_KEY);
-  } catch {
-    void 0;
+  const storage = getSessionStorage();
+  if (storage) {
+    try {
+      removeStorageItem(storage, PENDING_RESTORE_KEY);
+    } catch {
+      void 0;
+    }
   }
 
   return readRouteSnapshot(currentUrl);

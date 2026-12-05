@@ -2,7 +2,7 @@
 
 import { useDetailRouteStore } from "@/lib/stores/detail-route-store";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 
 export const resolveDetailParentRoute = (
   mediaType: "movie" | "tv",
@@ -20,7 +20,7 @@ type MediaDetailRouteMetadataProps = {
   anilistId?: number | null | undefined;
 };
 
-export const MediaDetailRouteMetadata = ({
+const MediaDetailRouteMetadataInner = ({
   mediaType,
   anilistId,
 }: MediaDetailRouteMetadataProps) => {
@@ -41,3 +41,11 @@ export const MediaDetailRouteMetadata = ({
 
   return null;
 };
+
+export const MediaDetailRouteMetadata = (
+  props: MediaDetailRouteMetadataProps,
+) => (
+  <Suspense fallback={null}>
+    <MediaDetailRouteMetadataInner {...props} />
+  </Suspense>
+);

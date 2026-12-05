@@ -13,13 +13,10 @@ export type ScrapeProviderOption = {
 export type ScrapeProviderMenuEntry = ScrapeProviderOption & {
   status: ScrapeItemStatus | "idle";
   error?: string;
+  quality?: string;
 };
 
 const failedStatuses = new Set<ScrapeItemStatus>(["failure", "unavailable"]);
-
-export const isFailedScrapeStatus = (
-  status: ScrapeItemStatus | "idle",
-): boolean => status === "failure" || status === "unavailable";
 
 const viableStatuses = new Set<ScrapeItemStatus | "idle">([
   "success",
@@ -117,6 +114,7 @@ export function mergeScrapeProviderMenu(
       ...provider,
       status: item?.status ?? "idle",
       error: item?.error,
+      ...(item?.quality ? { quality: item.quality } : {}),
     };
   });
 }

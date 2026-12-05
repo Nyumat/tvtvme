@@ -1,34 +1,35 @@
+import { isHlsTilesPlaylistUrl } from "../hls-tiles";
 import { scrapeCatalogTitle } from "../catalog-title";
 import { cancelResponseBody, scrapeFetch } from "../fetch";
-import { resolveHlsPlaylistUrl } from "../hls-url";
-import { attachSubtitlesToQualities } from "../linked-config";
 import {
-  isHlsSourceUrl,
-  rankSourcesHlsFirst,
-  unwrapProxyUrl,
-} from "../source-resolve";
+  flareSolverrAcquireSession,
+  flareSolverrGetResult,
+  flareSolverrInvalidateSession,
+} from "../flaresolverr";
+import { resolveHlsPlaylistUrl } from "../hls-url";
+import { isHlsSourceUrl, unwrapProxyUrl } from "../source-resolve";
 import type {
   ScrapeMediaInput,
   ScrapeQuality,
   ScrapeResult,
   ScrapeSubtitle,
 } from "../types";
-import { resolveWingsTmdbLookup } from "../tmdb-lookup";
-import {
-  createMetadataCache,
-  SCRAPE_METADATA_MAX_ENTRIES,
-  SCRAPE_METADATA_TTL_MS,
-} from "../metadata-cache";
 import { raceFirstOk } from "../race-first";
 import { scrapeNow } from "../stage-timing";
+import {
+  hlsSpokenAudioLanguages,
+  pickSpokenAudioVersions,
+  spokenLanguageCode,
+} from "../spoken-audio";
 
 const BINGR_ORIGIN = "https://bingr.one";
-const BINGR_API = "https://api.bingr.one/api";
 
 /** Cap each Bingr `/stream` server so a dead scraper cannot eat the 120s budget. */
 export const BINGR_SERVER_TIMEOUT_MS = 12_000;
 /** Cap HLS master probes so a stalled CDN cannot block the next source/server. */
 export const BINGR_HLS_PROBE_TIMEOUT_MS = 8_000;
+const BINGR_FLARESOLVERR_TIMEOUT_MS = 20_000;
+const BINGR_MIN_RACE_HEIGHT = 720;
 
 /**
  * Active Bingr scrapers (order matters):
@@ -187,6 +188,11 @@ export const buildBingrStreamBody = (
   };
 };
 
+const bingrLabelHeight = (label: string): number => {
+  const heightMatch = label.match(/(\d{3,4})/);
+  return heightMatch?.[1] ? Number(heightMatch[1]) : 0;
+};
+
 export const parseBingrAbrQualities = (
   masterUrl: string,
   body: string,
@@ -211,21 +217,67 @@ export const parseBingrAbrQualities = (
     }
 
     const resolved = resolveHlsPlaylistUrl(uri, masterUrl);
-    if (!resolved) {
+    if (
+      !resolved ||
+      isHlsTilesPlaylistUrl(resolved) ||
+      isHlsTilesPlaylistUrl(uri)
+    ) {
       continue;
     }
 
     const heightMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+    const bandwidthMatch = line.match(/BANDWIDTH=(\d+)/i);
     const height = heightMatch?.[1];
+    const bandwidth = bandwidthMatch ? Number(bandwidthMatch[1]) : undefined;
     qualities.push({
       label: height ? `${height}p` : `Source ${qualities.length + 1}`,
       url: resolved,
       referer,
+      ...(bandwidth !== undefined && Number.isFinite(bandwidth)
+        ? { bandwidth }
+        : {}),
     });
   }
 
+  qualities.sort((left, right) => {
+    const heightDelta =
+      bingrLabelHeight(right.label) - bingrLabelHeight(left.label);
+    if (heightDelta !== 0) return heightDelta;
+    return (right.bandwidth ?? 0) - (left.bandwidth ?? 0);
+  });
+
   return qualities;
 };
+
+/** Tallest real rung, then bandwidth. Tiles playlists are not video. */
+export const pickBingrProbeQuality = (
+  qualities: readonly ScrapeQuality[],
+): ScrapeQuality | undefined => {
+  let best: ScrapeQuality | undefined;
+  let bestHeight = -1;
+  let bestBandwidth = -1;
+
+  for (const quality of qualities) {
+    if (isHlsTilesPlaylistUrl(quality.url)) continue;
+    const height = bingrLabelHeight(quality.label);
+    const bandwidth = quality.bandwidth ?? 0;
+    if (
+      !best ||
+      height > bestHeight ||
+      (height === bestHeight && bandwidth > bestBandwidth)
+    ) {
+      best = quality;
+      bestHeight = height;
+      bestBandwidth = bandwidth;
+    }
+  }
+
+  return best;
+};
+
+const bingrMasterUsesAudioGroup = (body: string): boolean =>
+  /#EXT-X-MEDIA:[^\n]*\bTYPE=AUDIO\b/i.test(body) ||
+  /#EXT-X-STREAM-INF:[^\n]*\bAUDIO=/i.test(body);
 
 const headersFromProxyQuery = (
   url: string,
@@ -260,17 +312,23 @@ const resolvePlayable = (
   }
 
   const proxyHeaders = headersFromProxyQuery(rawUrl);
-  const unwrapped = unwrapProxyUrl(rawUrl);
+  let hostIsWorker = false;
+  try {
+    hostIsWorker = /\.workers\.dev$/i.test(new URL(rawUrl).hostname);
+  } catch {
+    hostIsWorker = false;
+  }
+  // The signed bridge carries Policy and Signature. Unwrapping 403s the CDN.
+  const unwrapped = hostIsWorker ? rawUrl : unwrapProxyUrl(rawUrl);
   const hls =
-    isHlsSourceUrl(source, unwrapped) || isHlsSourceUrl(source, rawUrl);
+    isHlsSourceUrl(source, rawUrl) || isHlsSourceUrl(source, unwrapped);
 
-  // MP4 CDNs behind Bingr workers often 403 without the worker proxy.
-  if (!hls && /\.workers\.dev$/i.test(new URL(rawUrl).hostname)) {
+  if (hostIsWorker) {
     return {
       streamUrl: rawUrl,
       referer:
         source.headers?.Referer ?? proxyHeaders?.Referer ?? `${BINGR_ORIGIN}/`,
-      hls: false,
+      hls,
     };
   }
 
@@ -313,73 +371,6 @@ const mapSubtitles = (
     }));
 
   return mapped.length > 0 ? mapped : undefined;
-};
-
-const detailsPath = (input: ScrapeMediaInput): string => {
-  switch (input.mediaType) {
-    case "movie":
-      return `/details/movie/${input.tmdbId}`;
-    case "tv":
-      return `/details/tv/${input.tmdbId}`;
-    default: {
-      const _exhaustive: never = input.mediaType;
-      throw new Error(`Unhandled Bingr media type ${_exhaustive}`);
-    }
-  }
-};
-
-const bingrDetailsCache = createMetadataCache<BingrDetails>({
-  ttlMs: SCRAPE_METADATA_TTL_MS,
-  maxEntries: SCRAPE_METADATA_MAX_ENTRIES,
-});
-
-const fetchDetails = (input: ScrapeMediaInput): Promise<BingrDetails | null> =>
-  bingrDetailsCache.get(`${input.mediaType}:${input.tmdbId}`, async () => {
-    try {
-      const response = await scrapeFetch(`${BINGR_API}${detailsPath(input)}`, {
-        headers: { ...bingrHeaders },
-        timeoutMs: BINGR_SERVER_TIMEOUT_MS,
-        retryAttempts: 1,
-        signal: input.signal,
-      });
-      if (!response.ok) {
-        await cancelResponseBody(response);
-        return null;
-      }
-      return (await response.json()) as BingrDetails;
-    } catch {
-      return null;
-    }
-  });
-
-const postStream = async (
-  input: ScrapeMediaInput,
-  server: BingrServer,
-  details: BingrDetails | null,
-  signal?: AbortSignal,
-): Promise<BingrStreamResponse | null> => {
-  try {
-    const response = await scrapeFetch(`${BINGR_API}/stream`, {
-      method: "POST",
-      headers: {
-        ...bingrHeaders,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(buildBingrStreamBody(input, server, details)),
-      timeoutMs: BINGR_SERVER_TIMEOUT_MS,
-      retryAttempts: 1,
-      signal,
-    });
-
-    if (!response.ok) {
-      await cancelResponseBody(response);
-      return null;
-    }
-
-    return (await response.json()) as BingrStreamResponse;
-  } catch {
-    return null;
-  }
 };
 
 const probeHlsMaster = async (
@@ -437,30 +428,6 @@ const probeMp4 = async (
   }
 };
 
-const resolveBingrCatalogDetails = async (
-  input: ScrapeMediaInput,
-  details: BingrDetails | null,
-): Promise<BingrDetails | null> => {
-  if (
-    details?.title &&
-    details.year != null &&
-    String(details.year).length > 0
-  ) {
-    return details;
-  }
-
-  const lookup = await resolveWingsTmdbLookup(input);
-  if (!lookup) {
-    return details;
-  }
-
-  return {
-    title: details?.title || lookup.title,
-    year: details?.year ?? lookup.year,
-    imdb_id: details?.imdb_id || lookup.imdbId,
-  };
-};
-
 type BingrSuccess = Extract<ScrapeResult, { ok: true }>;
 
 /** servers raced together; any remaining servers are tried in order afterwards. */
@@ -490,8 +457,8 @@ const validateBingrSource = async (
     }
 
     // Full scrapeProvider validation hangs on some Bingr CDNs (30s × retries).
-    // Probe the first rendition with the same cap, then skip the outer gate.
-    const rendition = master.value.qualities[0];
+    // Probe the tallest rendition with the same cap, then skip the outer gate.
+    const rendition = pickBingrProbeQuality(master.value.qualities);
     if (rendition) {
       const child = await raceWithTimeout(
         (probeSignal) => probeHlsMaster(rendition.url, referer, probeSignal),
@@ -504,17 +471,18 @@ const validateBingrSource = async (
       }
     }
 
+    const separateAudio = bingrMasterUsesAudioGroup(master.value.body);
+    const height = rendition ? bingrLabelHeight(rendition.label) : 0;
+    const audioLanguages = hlsSpokenAudioLanguages(master.value.body);
     return {
       ok: true,
       providerId: "bingr",
       validated: true,
-      streamUrl,
+      streamUrl: separateAudio || !rendition ? streamUrl : rendition.url,
       referer,
       subtitles,
-      qualities: attachSubtitlesToQualities(
-        master.value.qualities.length > 1 ? master.value.qualities : undefined,
-        subtitles,
-      ),
+      ...(audioLanguages.length ? { audioLanguages } : {}),
+      ...(height > 0 ? { maxVideoHeight: height } : {}),
     };
   }
 
@@ -536,48 +504,6 @@ const validateBingrSource = async (
     referer,
     subtitles,
   };
-};
-
-const resolveBingrServer = async (
-  input: ScrapeMediaInput,
-  server: BingrServer,
-  details: BingrDetails | null,
-  signal: AbortSignal,
-): Promise<BingrSuccess | null> => {
-  const payloadResult = await raceWithTimeout(
-    (requestSignal) => postStream(input, server, details, requestSignal),
-    BINGR_SERVER_TIMEOUT_MS,
-    null,
-    { signal },
-  );
-  if (payloadResult.timedOut || !payloadResult.value || signal.aborted) {
-    return null;
-  }
-
-  const sources = payloadResult.value.sources?.filter((source) =>
-    Boolean(source.url),
-  );
-  if (!sources?.length) {
-    return null;
-  }
-
-  const subtitles = mapSubtitles(payloadResult.value.subtitles);
-  const validationStartedAt = scrapeNow();
-
-  try {
-    for (const source of rankSourcesHlsFirst(sources)) {
-      if (signal.aborted) {
-        return null;
-      }
-      const success = await validateBingrSource(source, subtitles, signal);
-      if (success) {
-        return success;
-      }
-    }
-    return null;
-  } finally {
-    input.timing?.since("validation", validationStartedAt);
-  }
 };
 
 export const resolveFirstBingrServer = async (
@@ -611,26 +537,330 @@ export const resolveFirstBingrServer = async (
   return null;
 };
 
+/** Key from the public watch player. The page embeds `v1.` + nonce || ciphertext. */
+const BINGR_SEALED_KEY = "vY7#qL2!mZ9@wK4$";
+
+export type BingrSealedStream = {
+  url?: string;
+  type?: string;
+  quality?: string;
+  language?: string;
+  label?: string;
+  subtitles?: BingrStreamResponse["subtitles"];
+};
+
+/** "Indonesian sub" encodes have the words painted into the picture. */
+const BINGR_BURNED_SUBTITLE = /\bsub(?:bed|titles?)?\b/i;
+
+export const bingrStreamHasBurnedSubtitles = (
+  stream: Pick<BingrSealedStream, "language" | "label">,
+): boolean =>
+  [stream.language, stream.label].some((value) =>
+    BINGR_BURNED_SUBTITLE.test(value ?? ""),
+  );
+
+export type BingrSealedSources = {
+  provider?: { id?: string; label?: string };
+  servers?: Array<{ id?: string; label?: string }>;
+  streams?: BingrSealedStream[];
+};
+
+export const buildBingrWatchUrl = (input: ScrapeMediaInput): string | null => {
+  if (input.mediaType === "movie") {
+    return `${BINGR_ORIGIN}/watch/movie/${input.tmdbId}`;
+  }
+  const season = input.seasonNumber;
+  const episode = input.episodeNumber;
+  if (season === undefined || episode === undefined) {
+    return null;
+  }
+  return `${BINGR_ORIGIN}/watch/tv/${input.tmdbId}/${season}/${episode}`;
+};
+
+export const extractBingrSealedPayload = (html: string): string | null =>
+  html.match(/v1\.[A-Za-z0-9_-]{20,}/)?.[0] ?? null;
+
+const decodeBingrBase64Url = (value: string): Uint8Array => {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padding = "=".repeat((4 - (normalized.length % 4)) % 4);
+  return Uint8Array.from(Buffer.from(`${normalized}${padding}`, "base64"));
+};
+
+/** Same XOR keystream the watch player uses before JSON.parse. */
+export const applyBingrSealedKeystream = (
+  body: Uint8Array,
+  nonce: Uint8Array,
+): void => {
+  const words: number[] = [];
+  for (let word = 0; word < 4; word++) {
+    let state = (0x811c9dc5 ^ Math.imul(0x9e3779b9, word)) >>> 0;
+    for (let index = 0; index < BINGR_SEALED_KEY.length; index++) {
+      state =
+        Math.imul(state ^ BINGR_SEALED_KEY.charCodeAt(index), 0x1000193) >>> 0;
+    }
+    for (let index = 0; index < nonce.length; index++) {
+      state = Math.imul(state ^ (nonce[index] ?? 0), 0x1000193) >>> 0;
+    }
+    words.push(state);
+  }
+
+  let n = words[0] ?? 0;
+  let l = words[1] ?? 0;
+  let a = words[2] ?? 0;
+  let s = words[3] ?? 0;
+  let keystream = 0;
+  for (let index = 0; index < body.length; index++) {
+    if ((index & 3) === 0) {
+      a >>>= 0;
+      s >>>= 0;
+      let mixed = ((n >>>= 0) + (l >>>= 0)) | 0;
+      n = (l ^ (l >>> 9)) | 0;
+      l = (a + (a << 3)) | 0;
+      s = (s + 1) | 0;
+      mixed = (mixed + s) | 0;
+      a = (((a << 21) | (a >>> 11)) + mixed) | 0;
+      keystream = mixed >>> 0;
+    }
+    body[index] =
+      (body[index] ?? 0) ^ ((keystream >>> ((index & 3) * 8)) & 255);
+  }
+};
+
+export const decryptBingrSealedPayload = (
+  payload: string,
+): BingrSealedSources | null => {
+  if (!payload.startsWith("v1.")) {
+    return null;
+  }
+  try {
+    const raw = decodeBingrBase64Url(payload.slice(3));
+    if (raw.length <= 12) {
+      return null;
+    }
+    const nonce = raw.slice(0, 12);
+    const body = raw.slice(12);
+    applyBingrSealedKeystream(body, nonce);
+    const parsed = JSON.parse(new TextDecoder().decode(body)) as unknown;
+    if (!parsed || typeof parsed !== "object") {
+      return null;
+    }
+    return parsed as BingrSealedSources;
+  } catch {
+    return null;
+  }
+};
+
+const bingrNumericHeight = (value: string | undefined): number | null => {
+  const heightMatch = `${value ?? ""}`.match(/(\d{3,4})/);
+  if (!heightMatch?.[1]) return null;
+  const height = Number(heightMatch[1]);
+  if (!Number.isSafeInteger(height) || height < 144 || height > 4320) {
+    return null;
+  }
+  return height;
+};
+
+const bingrAudioSource = (
+  stream: BingrSealedStream,
+  originalLang: string | null,
+) => {
+  const label = stream.language || stream.label || "";
+  const original = [stream.language, stream.label].some((value) =>
+    /^original(?:\s+audio)?$/i.test(value?.trim() ?? ""),
+  );
+  return {
+    original,
+    language: original
+      ? originalLang
+      : bingrStreamHasBurnedSubtitles(stream)
+        ? null
+        : spokenLanguageCode(label),
+    url: stream.url ?? "",
+    rank: bingrNumericHeight(stream.quality) ?? 0,
+  };
+};
+
+const fetchBingrWatchHtmlDirect = async (
+  watchUrl: string,
+  signal?: AbortSignal,
+): Promise<string | null> => {
+  try {
+    const response = await scrapeFetch(watchUrl, {
+      headers: {
+        ...bingrHeaders,
+        Accept: "text/html",
+      },
+      timeoutMs: BINGR_SERVER_TIMEOUT_MS,
+      retryAttempts: 1,
+      signal,
+    });
+    if (!response.ok) {
+      await cancelResponseBody(response);
+      return null;
+    }
+    return await response.text();
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+};
+
+/** Cloudflare challenges bingr.one from VPN egress; FlareSolverr clears it. */
+const fetchBingrSealedPayload = async (
+  watchUrl: string,
+  signal?: AbortSignal,
+): Promise<string | null> => {
+  const direct = await fetchBingrWatchHtmlDirect(watchUrl, signal);
+  const directSealed = direct ? extractBingrSealedPayload(direct) : null;
+  if (directSealed || signal?.aborted) {
+    return directSealed;
+  }
+
+  const session = await flareSolverrAcquireSession();
+  const flared = await flareSolverrGetResult(
+    watchUrl,
+    BINGR_FLARESOLVERR_TIMEOUT_MS,
+    session ?? undefined,
+  );
+  if (!flared.ok) {
+    if (flared.reason === "challenge_failed") {
+      await flareSolverrInvalidateSession();
+    }
+    return null;
+  }
+  return extractBingrSealedPayload(flared.body);
+};
+
+const resolveBingrWatchPage = async (
+  input: ScrapeMediaInput,
+): Promise<BingrSuccess | null> => {
+  const watchUrl = buildBingrWatchUrl(input);
+  if (!watchUrl) {
+    return null;
+  }
+
+  const sealed = await fetchBingrSealedPayload(watchUrl, input.signal);
+  const decoded = sealed ? decryptBingrSealedPayload(sealed) : null;
+  const originalLang = spokenLanguageCode(input.originalAudioLang);
+  const preferredLang =
+    spokenLanguageCode(input.preferredAudioLang) ?? originalLang;
+  const streams = (decoded?.streams ?? [])
+    .filter(
+      (stream) =>
+        typeof stream.url === "string" &&
+        stream.url.length > 0 &&
+        !bingrStreamHasBurnedSubtitles(stream),
+    )
+    .map((stream) => ({
+      stream,
+      audio: bingrAudioSource(stream, originalLang),
+    }));
+  if (streams.length === 0) {
+    return null;
+  }
+
+  const signal = input.signal ?? new AbortController().signal;
+  const best = await selectBingrStream(streams, preferredLang, signal);
+  if (!best) return null;
+
+  const { candidate, result, failed } = best;
+  const { audio } = candidate;
+  const language = result.audioLanguages?.includes("en")
+    ? "en"
+    : result.audioLanguages?.length === 1
+      ? result.audioLanguages[0]
+      : audio.language;
+  const selected = { ...audio, language, url: result.streamUrl };
+  const audioVersions = pickSpokenAudioVersions(
+    streams
+      .filter((entry) => !failed.has(entry))
+      .map((entry) => (entry === candidate ? selected : entry.audio)),
+    selected,
+  );
+  const defaultAudioLang =
+    language ?? (audio.original ? "original" : undefined);
+  return {
+    ...result,
+    ...(audioVersions.length > 0 ? { audioVersions } : {}),
+    ...(defaultAudioLang ? { defaultAudioLang } : {}),
+  };
+};
+
+type BingrCandidate = {
+  stream: BingrSealedStream;
+  audio: ReturnType<typeof bingrAudioSource>;
+};
+
+const selectBingrStream = async (
+  streams: BingrCandidate[],
+  preferredLang: string | null,
+  signal: AbortSignal,
+) => {
+  // Spoken English starts when that file exists. Hindi, original, and unlabeled stay later.
+  const priority = ({ audio }: BingrCandidate) => {
+    if (audio.language === "en") return 0;
+    if (preferredLang && audio.language === preferredLang) return 1;
+    if (audio.original) return 2;
+    return 3;
+  };
+  const score = (value: BingrSuccess) =>
+    Number(Boolean(value.audioLanguages?.includes("en"))) * 100_000 +
+    Number(
+      Boolean(preferredLang && value.audioLanguages?.includes(preferredLang)),
+    ) *
+      10_000 +
+    (value.maxVideoHeight ?? 0);
+  const failed = new Set<BingrCandidate>();
+  let shortFallback:
+    | { candidate: BingrCandidate; result: BingrSuccess }
+    | undefined;
+  for (const tier of [0, 1, 2, 3]) {
+    const candidates = streams.filter(
+      (candidate) => priority(candidate) === tier,
+    );
+    let best: { candidate: BingrCandidate; result: BingrSuccess } | undefined;
+    for (let offset = 0; offset < candidates.length; offset += 3) {
+      if (signal.aborted) return null;
+      const batch = await Promise.all(
+        candidates.slice(offset, offset + 3).map(async (candidate) => ({
+          candidate,
+          result: await validateBingrSource(
+            { ...candidate.stream, headers: { Referer: `${BINGR_ORIGIN}/` } },
+            mapSubtitles(candidate.stream.subtitles),
+            signal,
+          ),
+        })),
+      );
+      for (const { candidate, result } of batch) {
+        if (!result) {
+          failed.add(candidate);
+          continue;
+        }
+        if (!best || score(result) > score(best.result))
+          best = { candidate, result };
+      }
+    }
+    if (signal.aborted) return null;
+    if (!best) continue;
+    // the race drops anything under 720p, so a short English file only wins
+    // when no later tier has a 720p+ encode.
+    const height = best.result.maxVideoHeight ?? 0;
+    if (height === 0 || height >= BINGR_MIN_RACE_HEIGHT) {
+      return { ...best, failed };
+    }
+    shortFallback ??= best;
+  }
+  return shortFallback ? { ...shortFallback, failed } : null;
+};
+
 export async function scrapeBingr(
   input: ScrapeMediaInput,
 ): Promise<ScrapeResult> {
   const providerId = "bingr" as const;
 
   try {
-    const metadataStartedAt = scrapeNow();
-    const untimedInput = { ...input, timing: undefined };
-    const details = await resolveBingrCatalogDetails(
-      untimedInput,
-      await fetchDetails(untimedInput),
-    );
-    input.timing?.since("metadata", metadataStartedAt);
-
     const serversStartedAt = scrapeNow();
-    const success = await resolveFirstBingrServer(
-      BINGR_SERVERS,
-      (server, signal) => resolveBingrServer(input, server, details, signal),
-      input.signal,
-    );
+    const success = await resolveBingrWatchPage(input);
     input.timing?.since("servers", serversStartedAt);
 
     if (success) {

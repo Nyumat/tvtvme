@@ -1,11 +1,17 @@
 import { IndexFeatureHero } from "@/components/catalog/index-feature-hero";
-import { getTvHubFeature } from "@/lib/server/catalog-hub-feature";
+import type { CatalogHubFeature } from "@/lib/server/catalog-hub-feature";
+import { getTvPlayEligibleIds } from "@/lib/server/tv-play-eligibility";
 
-export async function TvHubFeatureHero() {
-  const hubFeature = await getTvHubFeature();
+type TvHubFeatureHeroProps = {
+  hubFeature: CatalogHubFeature | null;
+};
+
+export function TvHubFeatureHero({ hubFeature }: TvHubFeatureHeroProps) {
   if (!hubFeature?.item) {
     return null;
   }
+
+  const items = hubFeature.items?.length ? hubFeature.items : [hubFeature.item];
 
   return (
     <IndexFeatureHero
@@ -13,6 +19,7 @@ export async function TvHubFeatureHero() {
       items={hubFeature.items}
       mediaType="tv"
       priority
+      playEligibleIds={getTvPlayEligibleIds(items.map((item) => item.id))}
     />
   );
 }

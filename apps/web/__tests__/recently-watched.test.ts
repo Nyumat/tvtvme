@@ -5,6 +5,7 @@ import {
   buildRecentlyWatchedHref,
   collectRecentlyWatchedStubs,
   matchesRecentlyWatchedScope,
+  showsContinueWatchingProgress,
   toRecentlyWatchedItem,
 } from "@/lib/playback/recently-watched";
 import {
@@ -116,6 +117,8 @@ describe("collectRecentlyWatchedStubs", () => {
     expect(stubs[1]?.contentId).toBe(550);
     expect(stubs[1]?.title).toBe("Fight Club");
     expect(stubs[1]?.progressRatio).toBe(0.4);
+    expect(stubs[0]?.watchedSeconds).toBe(600);
+    expect(stubs[1]?.watchedSeconds).toBe(400);
     expect(stubs[1]?.backdropPath).toBe("/backdrop.jpg");
   });
 
@@ -153,7 +156,7 @@ describe("collectRecentlyWatchedStubs", () => {
       { title: "Game of Thrones", backdropPath: "/b.jpg", year: "2011" },
     );
 
-    expect(item.href).toBe("/tvshows/1399");
+    expect(item.href).toBe("/tvshows/1399?season=1&episode=2");
     expect(item.title).toBe("Game of Thrones");
     expect(item.year).toBe("2011");
     expect(item.isAnime).toBe(false);
@@ -172,7 +175,7 @@ describe("collectRecentlyWatchedStubs", () => {
       { title: "Sword Art Online", isAnime: true, anilistId: 11757 },
     );
 
-    expect(item.href).toBe("/anime/anilist-11757");
+    expect(item.href).toBe("/anime/11757?season=2&episode=1");
     expect(item.isAnime).toBe(true);
   });
 
@@ -332,6 +335,44 @@ describe("matchesRecentlyWatchedScope", () => {
         { mediaType: "movie", isAnime: true },
         "anime",
       ),
+    ).toBe(true);
+  });
+});
+
+describe("showsContinueWatchingProgress", () => {
+  it("hides a movie bar at 5 minutes and shows it after that", () => {
+    expect(
+      showsContinueWatchingProgress({
+        mediaType: "movie",
+        watchedSeconds: 300,
+      }),
+    ).toBe(false);
+    expect(
+      showsContinueWatchingProgress({
+        mediaType: "movie",
+        watchedSeconds: 301,
+      }),
+    ).toBe(true);
+  });
+
+  it("hides a tv bar at 60 seconds and shows it after that", () => {
+    expect(
+      showsContinueWatchingProgress({ mediaType: "tv", watchedSeconds: 60 }),
+    ).toBe(false);
+    expect(
+      showsContinueWatchingProgress({ mediaType: "tv", watchedSeconds: 61 }),
+    ).toBe(true);
+  });
+
+  it("still shows the bar when the clock is missing", () => {
+    expect(
+      showsContinueWatchingProgress({
+        mediaType: "movie",
+        watchedSeconds: null,
+      }),
+    ).toBe(true);
+    expect(
+      showsContinueWatchingProgress({ mediaType: "tv", watchedSeconds: null }),
     ).toBe(true);
   });
 });

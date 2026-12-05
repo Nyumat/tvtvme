@@ -1,135 +1,68 @@
 import { describe, expect, it } from "vitest";
+import type { CanonicalMediaCard } from "@/lib/domain/typings";
+import { rankSearchMediaResults } from "@/lib/search/merge-search-media";
 
-import type { CanonicalMediaCard, MediaItem } from "@/lib/domain/typings";
-import { buildAnilistTvDetailHref } from "@/lib/anilist-route-id";
-import {
-  mergeSearchMediaResults,
-  rankSearchMediaResults,
-} from "@/lib/search/merge-search-media";
-
-const tmdbCard = (
+const card = (
   id: number,
-  overrides: Partial<CanonicalMediaCard> = {},
-): CanonicalMediaCard =>
-  ({
-    id,
-    media_type: "tv",
-    title: `TMDB ${id}`,
-    name: `TMDB ${id}`,
-    href: `/tvshows/${id}`,
-    popularity: 10,
-    ...overrides,
-  }) as CanonicalMediaCard;
+  title: string,
+  popularity: number,
+): CanonicalMediaCard => ({
+  id,
+  title,
+  popularity,
+  media_type: "tv",
+  href: `/tvshows/${id}`,
+});
 
-const anilistMediaItem = (
-  id: number,
-  overrides: Partial<MediaItem> & { title?: string; href?: string } = {},
-): MediaItem =>
-  ({
-    id: overrides.id ?? 900000 + id,
-    media_type: "tv",
-    name: overrides.title ?? `Anime ${id}`,
-    original_name: overrides.title ?? `Anime ${id}`,
-    original_language: "ja",
-    overview: "",
-    popularity: 50,
-    vote_average: 0,
-    vote_count: 0,
-    genre_ids: [],
-    sourceAnilistId: id,
-    isAniListFallback: true,
-    href: overrides.href ?? buildAnilistTvDetailHref(id),
-    ...overrides,
-  }) as MediaItem;
-
-describe("mergeSearchMediaResults", () => {
-  it("includes AniList-only titles when TMDB has no match", () => {
-    const merged = mergeSearchMediaResults(
-      [],
-      [
-        anilistMediaItem(21222, {
-          name: "Mankitsu Happening",
-          title: "Mankitsu Happening",
-          popularity: 42,
-        }),
-      ],
-    );
-
-    expect(merged).toHaveLength(1);
-    expect(merged[0]?.href).toBe("/anime/anilist-21222");
-    expect(merged[0]?.title).toBe("Mankitsu Happening");
+describe("search ranking", () => {
+  it("ranks Friends ahead of anime without TMDB popularity", () => {
+    const friends = card(1, "Friends", 100);
+    const anime = card(2, "One Week Friends", 0);
+    expect(rankSearchMediaResults([anime, friends], "friends")).toEqual([
+      friends,
+      anime,
+    ]);
   });
-
-  it("dedupes AniList rows already represented by TMDB id", () => {
-    const merged = mergeSearchMediaResults(
-      [tmdbCard(12345, { popularity: 100 })],
-      [
-        anilistMediaItem(21222, {
-          id: 12345,
-          name: "Mapped Anime",
-          title: "Mapped Anime",
-          href: "/tvshows/12345",
-          popularity: 80,
-        }),
-      ],
-    );
-
-    expect(merged).toHaveLength(1);
-    expect(merged[0]?.id).toBe(12345);
+  it("ranks popular partial matches above obscure exact matches", () => {
+    const obscure = card(1, "Friends", 0.1);
+    const benefits = card(2, "Friends with Benefits", 50);
+    const sitcom = card(3, "Friends", 100);
+    const reunion = card(4, "Friends: The Reunion", 30);
+    expect(
+      rankSearchMediaResults([obscure, benefits, sitcom, reunion], "friends"),
+    ).toEqual([sitcom, benefits, reunion, obscure]);
   });
-
-  it("keeps AniList-only href when TMDB id collides but href is anilist route", () => {
-    const merged = mergeSearchMediaResults(
-      [tmdbCard(12345)],
-      [
-        anilistMediaItem(21222, {
-          id: 12345,
-          href: "/anime/anilist-21222",
-        }),
-      ],
-    );
-
-    expect(merged).toHaveLength(2);
-    expect(merged.some((card) => card.href === "/anime/anilist-21222")).toBe(
-      true,
-    );
+  it("ranks popular substring matches above less popular prefix matches", () => {
+    const prefix = card(1, "Friends Forever", 1);
+    const substring = card(2, "Just Friends", 80);
+    expect(rankSearchMediaResults([prefix, substring], "friends")).toEqual([
+      substring,
+      prefix,
+    ]);
   });
-
-  it("ranks mainstream TMDB matches above adult anime for ambiguous titles", () => {
-    const ranked = rankSearchMediaResults(
-      [
-        tmdbCard(74805, {
-          title: "euphoria",
-          popularity: 0,
-          vote_average: 5.3,
-          vote_count: 10,
-          href: "/tvshows/anilist-10851",
-          sourceAnilistId: 10851,
-        } as Partial<CanonicalMediaCard>),
-        tmdbCard(85552, {
-          title: "Euphoria",
-          popularity: 81,
-          vote_average: 8.3,
-          vote_count: 11000,
-        }),
-      ],
-      "euphoria",
-    );
-
-    expect(ranked[0]?.id).toBe(85552);
-    expect(ranked[1]?.id).toBe(74805);
+  it("uses popularity to order equally relevant matches from the same source", () => {
+    const obscure = card(1, "Friends", 2);
+    const popular = card(2, "Friends", 100);
+    expect(rankSearchMediaResults([obscure, popular], "friends")).toEqual([
+      popular,
+      obscure,
+    ]);
   });
-
-  it("dedupes duplicate AniList ids", () => {
-    const merged = mergeSearchMediaResults(
-      [],
-      [
-        anilistMediaItem(21222, { name: "First", title: "First" }),
-        anilistMediaItem(21222, { name: "Duplicate", title: "Duplicate" }),
-      ],
-    );
-
-    expect(merged).toHaveLength(1);
-    expect(merged[0]?.title).toBe("First");
+  it("compares mapped anime and other results on the same popularity scale", () => {
+    const popular = card(1, "Best Friends", 100);
+    const obscure = card(2, "Old Friends", 1);
+    const anime = card(3, "One Week Friends", 0);
+    const lesserAnime = card(4, "Horse Friends", 5);
+    expect(
+      rankSearchMediaResults(
+        [popular, obscure, anime, lesserAnime],
+        "friends",
+      )[0],
+    ).toBe(popular);
+  });
+  it("uses non-Latin exact title matches to break popularity ties", () => {
+    const exact = card(1, "朋友", 1);
+    const partial = card(2, "朋友们", 1);
+    expect(rankSearchMediaResults([partial, exact], "朋友")[0]).toBe(exact);
   });
 });

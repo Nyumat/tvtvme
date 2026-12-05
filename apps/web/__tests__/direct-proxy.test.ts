@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   appendAccessToken,
+  hasSignedTranscodeResourceQuery,
   isClientDirectPlaybackUrl,
   inferDirectMediaContentType,
+  isDirectProxyTranscodeHlsResource,
   resolveCalluspiratesProxyTarget,
+  readAccessTokenFromUrl,
   rewriteDirectProxyPlaylist,
   shouldRewriteDirectProxyPlaylist,
   toClientDirectPlaybackUrl,
@@ -93,24 +96,45 @@ describe("direct-proxy", () => {
     delete process.env.CALLUSPIRATES_API_URL;
   });
 
-  it("still rewrites HLS playlist segment paths if the fallback proxy is used", () => {
+  it("reads access_token from playlist urls", () => {
+    expect(
+      readAccessTokenFromUrl(
+        "http://localhost:8788/api/transcode/playlist?u=upstream&access_token=abc",
+      ),
+    ).toBe("abc");
+    expect(readAccessTokenFromUrl("/api/transcode/playlist?u=upstream")).toBe(
+      null,
+    );
+  });
+
+  it("detects signed transcode hls proxy resources", () => {
+    expect(
+      isDirectProxyTranscodeHlsResource("/api/direct/transcode/hls/init.mp4"),
+    ).toBe(true);
+    expect(
+      isDirectProxyTranscodeHlsResource("/api/direct/transcode/playlist"),
+    ).toBe(false);
+    expect(
+      hasSignedTranscodeResourceQuery(
+        new URLSearchParams("sig=abc&exp=123&u=upstream"),
+      ),
+    ).toBe(true);
+    expect(
+      hasSignedTranscodeResourceQuery(new URLSearchParams("u=upstream")),
+    ).toBe(false);
+  });
+
+  it("rewrites HLS playlist paths for the fallback proxy without mutating signed child urls", () => {
     const body = [
       "#EXTM3U",
-      '#EXT-X-MAP:URI="/api/transcode/hls/init.mp4?u=upstream"',
-      "/api/transcode/hls/segment.m4s?u=upstream&seg=0",
+      '#EXT-X-MAP:URI="/api/transcode/hls/init.mp4?u=upstream&exp=123&sig=abc"',
+      "/api/transcode/hls/segment.m4s?u=upstream&seg=0&exp=123&sig=def",
     ].join("\n");
     expect(rewriteDirectProxyPlaylist(body)).toBe(
       [
         "#EXTM3U",
-        '#EXT-X-MAP:URI="/api/direct/transcode/hls/init.mp4?u=upstream"',
-        "/api/direct/transcode/hls/segment.m4s?u=upstream&seg=0",
-      ].join("\n"),
-    );
-    expect(rewriteDirectProxyPlaylist(body, token)).toBe(
-      [
-        "#EXTM3U",
-        `#EXT-X-MAP:URI="/api/direct/transcode/hls/init.mp4?u=upstream&access_token=${token}"`,
-        `/api/direct/transcode/hls/segment.m4s?u=upstream&seg=0&access_token=${token}`,
+        '#EXT-X-MAP:URI="/api/direct/transcode/hls/init.mp4?u=upstream&exp=123&sig=abc"',
+        "/api/direct/transcode/hls/segment.m4s?u=upstream&seg=0&exp=123&sig=def",
       ].join("\n"),
     );
   });

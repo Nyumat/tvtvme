@@ -1,8 +1,7 @@
 import type { ScrapePlaybackRefresh } from "./playback-refresh";
-import { isVidKingPlaybackRefresh } from "./playback-refresh";
+import { isHlsTilesPlaylistUrl } from "./hls-tiles";
 import { resolveHlsPlaylistUrl } from "./hls-url";
 import { looksLikeHlsStreamUrl } from "./stream-url-patterns";
-import { normalizeVidKingAssetHost } from "./vidking-cdn-url";
 import { anyAbortSignal } from "./abort";
 import type {
   ScrapeAudioVersion,
@@ -10,6 +9,8 @@ import type {
   ScrapeSubtitle,
 } from "./types";
 import { bytesToBase64Url, hmacSha256 } from "./playback-mac";
+import { CAPTION_PROCESSOR_VERSION } from "./caption-processing";
+import { DOLBY_SEGMENT_QUERY, VIDROCK_REFERER } from "./vidrock-dolby";
 
 const MAX_ENCODED_URL_LENGTH = 8192;
 const PLAYBACK_TOKEN_SEPARATOR = "~";
@@ -20,7 +21,9 @@ export type ScrapePlaybackToken = {
   referer?: string;
   refresh?: ScrapePlaybackRefresh;
   cookies?: string;
-  subtitleFormat?: "ass";
+  subtitleFormat?: "vtt" | "srt" | "ass" | "unknown";
+  assetKind?: "caption-sidecar" | "caption-playlist" | "caption-segment";
+  vidrockDolbySegment?: true;
 };
 
 const encodeBase64Url = (value: string) =>
@@ -247,7 +250,24 @@ export const decodeScrapePlaybackToken = (
     payload.cookies = decoded.cookies;
   }
   if (decoded.subtitleFormat) {
+    if (!["vtt", "srt", "ass", "unknown"].includes(decoded.subtitleFormat))
+      return null;
     payload.subtitleFormat = decoded.subtitleFormat;
+  }
+  if (decoded.assetKind) {
+    if (
+      !["caption-sidecar", "caption-playlist", "caption-segment"].includes(
+        decoded.assetKind,
+      )
+    )
+      return null;
+    payload.assetKind = decoded.assetKind;
+  }
+  if (
+    decoded.vidrockDolbySegment === true &&
+    decoded.referer === VIDROCK_REFERER
+  ) {
+    payload.vidrockDolbySegment = true;
   }
   return payload;
 };
@@ -343,6 +363,8 @@ const PLAY_CAPTION_ASSET = /^captions\.(?:vtt|srt|wtt)$/i;
 
 export const CACHE_CONTROL_PLAY_MEDIA = "private, max-age=3600";
 export const CACHE_CONTROL_PLAY_MANIFEST = "no-store";
+/** VOD playlists are static; a short private TTL lets a pre-Play warm fetch be reused by hls.js. */
+export const CACHE_CONTROL_PLAY_HLS_MANIFEST = "private, max-age=30";
 
 export const isProxiedPlayMediaBytes = (
   upstreamUrl: string,
@@ -536,11 +558,17 @@ export const resolveKaaSegmentFallbackUrls = (
   }
 };
 
-export const buildScrapePlayUrl = (payload: ScrapePlaybackToken) =>
-  `/api/scrape/play/${encodeScrapePlaybackToken(payload)}/${suffixForUrl(
+export const buildScrapePlayUrl = (payload: ScrapePlaybackToken) => {
+  const path = `/api/scrape/play/${encodeScrapePlaybackToken(payload)}/${suffixForUrl(
     payload.url,
     payload.subtitleFormat,
   )}`;
+  if (payload.vidrockDolbySegment) return `${path}?${DOLBY_SEGMENT_QUERY}=1`;
+  if (payload.assetKind || isProxiedPlayCaption(payload.url)) {
+    return `${path}?caption-version=${CAPTION_PROCESSOR_VERSION}`;
+  }
+  return path;
+};
 
 const sealHttpAssetUrl = (
   url: string,
@@ -565,9 +593,10 @@ const sealSubtitles = (
   subtitles?.flatMap((track) => {
     const url = sealHttpAssetUrl(track.url, {
       referer: track.referer ?? referer,
-      subtitleFormat: track.format === "ass" ? "ass" : undefined,
+      subtitleFormat: track.format ?? "unknown",
+      assetKind: "caption-sidecar",
     });
-    return url ? [{ ...track, url }] : [];
+    return url ? [{ ...track, url, format: "vtt" as const }] : [];
   });
 
 export const sealScrapePlaybackCatalog = (input: {
@@ -661,7 +690,7 @@ export const extractScrapePlaybackRefreshFromPlayUrl = (
     return undefined;
   }
 
-  return readScrapePlaybackPayload(token)?.refresh;
+  return decodeScrapePlaybackToken(token)?.refresh;
 };
 
 const resolvePlaylistLine = (line: string, manifestUrl: string) => {
@@ -681,6 +710,8 @@ const rewritePlaylistUriAttributes = (
   referer?: string,
   refresh?: ScrapePlaybackRefresh,
   proxyBaseUrl?: string,
+  captionPlaylist = false,
+  cookies?: string,
 ) =>
   line.replace(
     HLS_URI_ATTRIBUTE_PATTERN,
@@ -699,14 +730,17 @@ const rewritePlaylistUriAttributes = (
         const rawResolved =
           resolveHlsPlaylistUrl(raw, manifestUrl) ??
           new URL(raw, manifestUrl).toString();
-        const resolved = isVidKingPlaybackRefresh(refresh)
-          ? normalizeVidKingAssetHost(rawResolved, manifestUrl)
-          : rawResolved;
         const proxied = absolutizePlayUrl(
           buildScrapePlayUrl({
-            url: resolved,
+            url: rawResolved,
             referer,
             refresh,
+            cookies,
+            assetKind: /^#EXT-X-MEDIA:.*\bTYPE=SUBTITLES\b/i.test(line)
+              ? "caption-playlist"
+              : captionPlaylist && /^#EXT-X-PART:/i.test(line)
+                ? "caption-segment"
+                : undefined,
           }),
           proxyBaseUrl,
         );
@@ -718,41 +752,93 @@ const rewritePlaylistUriAttributes = (
     },
   );
 
+/**
+ * A full media playlist with no ENDLIST is treated as live. Seeking into it
+ * waits for segments that will never be appended.
+ */
+export const closeOpenVodPlaylist = (content: string): string => {
+  if (!content.includes("#EXTINF") || content.includes("#EXT-X-STREAM-INF")) {
+    return content;
+  }
+  if (/#EXT-X-ENDLIST\b/i.test(content)) return content;
+  if (/#EXT-X-PLAYLIST-TYPE:\s*EVENT\b/i.test(content)) return content;
+  return `${content.replace(/\s*$/, "")}\n#EXT-X-ENDLIST\n`;
+};
+
+/** Drop sprite-sheet variants before their URIs are rewritten into play tokens. */
+export const dropHlsTilesVariants = (content: string): string => {
+  if (!content.includes("#EXT-X-STREAM-INF")) return content;
+  const lines = content.split(/\r?\n/);
+  const kept: string[] = [];
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    if (line.trimStart().startsWith("#EXT-X-STREAM-INF")) {
+      const uri = (lines[index + 1] ?? "").trim();
+      if (uri && !uri.startsWith("#") && isHlsTilesPlaylistUrl(uri)) {
+        index += 1;
+        continue;
+      }
+    }
+    kept.push(line);
+  }
+
+  return kept.join("\n");
+};
+
 export const rewriteManifestPlaylist = (
   content: string,
   manifestUrl: string,
   referer?: string,
   refresh?: ScrapePlaybackRefresh,
   proxyBaseUrl?: string,
-) =>
-  content
-    .split(/\r?\n/)
-    .map((line) => {
-      if (line.trimStart().startsWith("#")) {
-        return rewritePlaylistUriAttributes(
-          line,
-          manifestUrl,
-          referer,
-          refresh,
+  captionPlaylist = false,
+  cookies?: string,
+) => {
+  const vidrockDolbySegment =
+    !captionPlaylist &&
+    referer === VIDROCK_REFERER &&
+    /^#EXTINF:/m.test(content) &&
+    !/^#EXT-X-(?:KEY|MAP|BYTERANGE|STREAM-INF|PART):/m.test(content)
+      ? true
+      : undefined;
+
+  return closeOpenVodPlaylist(
+    dropHlsTilesVariants(content)
+      .split(/\r?\n/)
+      .map((line) => {
+        if (line.trimStart().startsWith("#")) {
+          return rewritePlaylistUriAttributes(
+            line,
+            manifestUrl,
+            referer,
+            refresh,
+            proxyBaseUrl,
+            captionPlaylist,
+            cookies,
+          );
+        }
+
+        const rawResolved = resolvePlaylistLine(line, manifestUrl);
+        if (!rawResolved) {
+          return line;
+        }
+
+        return absolutizePlayUrl(
+          buildScrapePlayUrl({
+            url: rawResolved,
+            referer,
+            refresh,
+            cookies,
+            assetKind: captionPlaylist ? "caption-segment" : undefined,
+            vidrockDolbySegment,
+          }),
           proxyBaseUrl,
         );
-      }
-
-      const rawResolved = resolvePlaylistLine(line, manifestUrl);
-      const resolved =
-        rawResolved && isVidKingPlaybackRefresh(refresh)
-          ? normalizeVidKingAssetHost(rawResolved, manifestUrl)
-          : rawResolved;
-      if (!resolved) {
-        return line;
-      }
-
-      return absolutizePlayUrl(
-        buildScrapePlayUrl({ url: resolved, referer, refresh }),
-        proxyBaseUrl,
-      );
-    })
-    .join("\n");
+      })
+      .join("\n"),
+  );
+};
 
 export { scrapeUpstreamHeaders } from "./upstream-headers";
 
@@ -796,12 +882,12 @@ const appendDashTemplateParameters = (playUrl: string, templateUrl: string) => {
   }
 
   // Keep `$Number%08d$` literal so dash.js / Shaka can substitute before fetch.
-  // Do not encodeURIComponent — that hides the markers from the player.
+  // This URL is serialized into XML, so the query separator must be escaped.
   const query = variables
     .map(
       (variable, index) => `${DASH_TEMPLATE_QUERY_PREFIX}${index}=${variable}`,
     )
-    .join("&");
+    .join("&amp;");
 
   return `${playUrl}?${query}`;
 };
@@ -872,7 +958,6 @@ export {
   isPlaylistResponse,
 };
 export type { ScrapePlaybackRefresh } from "./playback-refresh";
-export type { VidKingPlaybackRefresh } from "./vidking-constants";
 export type { VidsrcPlaybackRefresh } from "./vidsrc-constants";
 export type { VixsrcPlaybackRefresh } from "./vixsrc-constants";
 export type { MegaplayPlaybackRefresh } from "./megaplay-constants";

@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  evaluateMoviPlaybackWatch,
   getMoviVideoElement,
   hasDecodedVideoFrame,
+  hasMoviPaintedFrame,
   isMoviHostPlaybackReady,
   isMoviPlayerMakingProgress,
   isMoviVideoPlaybackReady,
+  MOVI_NO_FRAME_TIMEOUT_MS,
+  MOVI_SOFTWARE_NO_FRAME_TIMEOUT_MS,
   resetMoviProgressObservation,
   subscribeMoviPlaybackReady,
 } from "@/lib/player/player-playback-ready";
@@ -142,7 +146,46 @@ describe("native picture invariant", () => {
     expect(isMoviPlayerMakingProgress(host)).toBe(true);
   });
 
-  it("counts host clock progress when native presentation advances currentTime", () => {
+  it("does not treat a playing host clock as progress or ready without a frame", () => {
+    const host = document.createElement("div");
+    Object.defineProperty(host, "currentTime", {
+      configurable: true,
+      get: () => 1,
+    });
+    Object.defineProperty(host, "playing", {
+      configurable: true,
+      get: () => true,
+    });
+    resetMoviProgressObservation(host);
+
+    expect(hasMoviPaintedFrame(host)).toBe(false);
+    expect(isMoviPlayerMakingProgress(host)).toBe(false);
+    expect(isMoviHostPlaybackReady(host)).toBe(false);
+    expect(isMoviPlayerMakingProgress(host)).toBe(false);
+  });
+
+  it("counts progress when a decoded frame's currentTime advances", () => {
+    const host = document.createElement("div");
+    let time = 1;
+    const video = attachVideo(
+      host,
+      { videoWidth: 1920, videoHeight: 1080 },
+      { readyState: 2, currentTime: 1 },
+    );
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => time,
+    });
+    resetMoviProgressObservation(host);
+
+    expect(isMoviHostPlaybackReady(host)).toBe(true);
+    expect(isMoviPlayerMakingProgress(host)).toBe(true);
+    time = 1.5;
+    expect(isMoviPlayerMakingProgress(host)).toBe(true);
+    expect(isMoviPlayerMakingProgress(host)).toBe(false);
+  });
+
+  it("counts a presented canvas frame, not a frozen host clock", () => {
     const host = document.createElement("div");
     const shadow = host.attachShadow({ mode: "open" });
     const placeholder = document.createElement("video");
@@ -154,24 +197,139 @@ describe("native picture invariant", () => {
       configurable: true,
       get: () => 0,
     });
-    Object.defineProperty(placeholder, "currentTime", {
-      configurable: true,
-      get: () => 0,
-    });
     shadow.append(placeholder);
 
+    let time = 1;
     Object.defineProperty(host, "currentTime", {
       configurable: true,
-      get: () => 120,
+      get: () => time,
     });
     Object.defineProperty(host, "playing", {
       configurable: true,
       get: () => true,
     });
+    Object.assign(host, {
+      player: {
+        getRenderHealth: () => ({ framesPresented: 3 }),
+      },
+    });
     resetMoviProgressObservation(host);
 
-    expect(isMoviPlayerMakingProgress(host)).toBe(true);
+    expect(hasMoviPaintedFrame(host)).toBe(true);
     expect(isMoviHostPlaybackReady(host)).toBe(true);
+    expect(isMoviPlayerMakingProgress(host)).toBe(true);
+    expect(isMoviPlayerMakingProgress(host)).toBe(false);
+    time = 2;
+    expect(isMoviPlayerMakingProgress(host)).toBe(true);
+  });
+});
+
+describe("evaluateMoviPlaybackWatch", () => {
+  const blankHost = () => {
+    const host = document.createElement("div");
+    Object.defineProperty(host, "currentTime", {
+      configurable: true,
+      get: () => 4,
+    });
+    Object.defineProperty(host, "playing", {
+      configurable: true,
+      get: () => true,
+    });
+    return host;
+  };
+
+  it("does not let a fresh host clock extend the no-frame deadline", () => {
+    const host = blankHost();
+    const startedAt = 1_000;
+    expect(
+      evaluateMoviPlaybackWatch(host, {
+        startedAt,
+        now: startedAt + MOVI_NO_FRAME_TIMEOUT_MS - 1,
+        lastProgressAt: startedAt + MOVI_NO_FRAME_TIMEOUT_MS - 1,
+        stallTimeoutMs: 180_000,
+      }),
+    ).toBe("wait");
+    expect(
+      evaluateMoviPlaybackWatch(host, {
+        startedAt,
+        now: startedAt + MOVI_NO_FRAME_TIMEOUT_MS,
+        lastProgressAt: startedAt + MOVI_NO_FRAME_TIMEOUT_MS,
+        stallTimeoutMs: 180_000,
+      }),
+    ).toBe("no-frame");
+  });
+
+  it("fails a software decode with no frame at 8s", () => {
+    const host = blankHost();
+    host.setAttribute("sw", "software");
+    const startedAt = 5_000;
+    expect(
+      evaluateMoviPlaybackWatch(host, {
+        startedAt,
+        now: startedAt + MOVI_SOFTWARE_NO_FRAME_TIMEOUT_MS - 1,
+        lastProgressAt: startedAt,
+        stallTimeoutMs: 45_000,
+      }),
+    ).toBe("wait");
+    expect(
+      evaluateMoviPlaybackWatch(host, {
+        startedAt,
+        now: startedAt + MOVI_SOFTWARE_NO_FRAME_TIMEOUT_MS,
+        lastProgressAt: startedAt + MOVI_SOFTWARE_NO_FRAME_TIMEOUT_MS,
+        stallTimeoutMs: 45_000,
+      }),
+    ).toBe("no-frame");
+  });
+
+  it("still reports unsupported after a frame is ready", () => {
+    const host = document.createElement("div");
+    attachVideo(
+      host,
+      { videoWidth: 1920, videoHeight: 1080 },
+      { readyState: 2 },
+    );
+    Object.assign(host, { _isUnsupported: true });
+    expect(
+      evaluateMoviPlaybackWatch(host, {
+        startedAt: 0,
+        now: 1_000,
+        lastProgressAt: 1_000,
+        stallTimeoutMs: 180_000,
+      }),
+    ).toBe("unsupported");
+  });
+
+  it("keeps the long stall timeout after a frame has painted", () => {
+    const host = document.createElement("div");
+    let time = 2;
+    const video = attachVideo(
+      host,
+      { videoWidth: 1920, videoHeight: 1080 },
+      { readyState: 2 },
+    );
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => time,
+    });
+    resetMoviProgressObservation(host);
+    const startedAt = 0;
+    expect(
+      evaluateMoviPlaybackWatch(host, {
+        startedAt,
+        now: MOVI_NO_FRAME_TIMEOUT_MS + 1_000,
+        lastProgressAt: 0,
+        stallTimeoutMs: 180_000,
+      }),
+    ).toBe("progress");
+    time = 2;
+    expect(
+      evaluateMoviPlaybackWatch(host, {
+        startedAt,
+        now: 180_000,
+        lastProgressAt: 0,
+        stallTimeoutMs: 180_000,
+      }),
+    ).toBe("stall");
   });
 });
 

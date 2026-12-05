@@ -3,10 +3,12 @@ import { NextResponse } from "next/server";
 import { directUpstreamErrorBody } from "@/lib/direct/upstream-unavailable";
 import { fetchCalluspirates } from "@/lib/scrape/calluspirates-fetch";
 import {
+  hasSignedTranscodeResourceQuery,
   inferDirectMediaContentType,
   isAllowedDirectFallbackProxyPath,
   isDirectMediaProxyPath,
   isDirectPlaylistContentType,
+  isDirectProxyTranscodeHlsResource,
   resolveCalluspiratesProxyTarget,
   rewriteDirectProxyPlaylist,
   shouldRewriteDirectProxyPlaylist,
@@ -131,7 +133,10 @@ async function proxyDirectPlayback(request: Request): Promise<Response> {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
   const accessToken = incomingUrl.searchParams.get("access_token")?.trim();
-  if (!accessToken) {
+  const signedTranscodeResource =
+    isDirectProxyTranscodeHlsResource(incomingUrl.pathname) &&
+    hasSignedTranscodeResourceQuery(incomingUrl.searchParams);
+  if (!accessToken && !signedTranscodeResource) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -186,8 +191,7 @@ async function proxyDirectPlayback(request: Request): Promise<Response> {
 
   if (shouldRewrite) {
     const playlist = await upstream.text();
-    const accessToken = incoming.searchParams.get("access_token") ?? undefined;
-    const rewritten = rewriteDirectProxyPlaylist(playlist, accessToken);
+    const rewritten = rewriteDirectProxyPlaylist(playlist);
     const playlistHeaders = shapeDirectProxyHeaders(upstream, request.url, {
       rewrittenPlaylist: true,
     });

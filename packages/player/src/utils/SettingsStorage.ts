@@ -1,3 +1,4 @@
+import { Logger } from "./Logger";
 
 interface PlayerSettings {
   volume?: number;
@@ -8,7 +9,7 @@ interface PlayerSettings {
   hdr?: boolean;
 }
 
-const SETTINGS_FILE = 'movi_settings.json';
+const SETTINGS_FILE = "movi_settings.json";
 
 export class SettingsStorage {
   private static instance: SettingsStorage;
@@ -37,7 +38,7 @@ export class SettingsStorage {
         this.settings = {};
       }
     } catch (e) {
-      console.warn('OPFS not supported or accessible:', e);
+      Logger.warn("SettingsStorage", "OPFS not supported or accessible:", e);
       this.settings = {};
     }
     return this.settings;
@@ -45,7 +46,7 @@ export class SettingsStorage {
 
   async save(settings: Partial<PlayerSettings>): Promise<void> {
     this.settings = { ...this.settings, ...settings };
-    
+
     // Debounce/Queue save
     if (this.savePromise) return this.savePromise;
 
@@ -53,19 +54,21 @@ export class SettingsStorage {
       setTimeout(async () => {
         try {
           const root = await navigator.storage.getDirectory();
-          const fileHandle = await root.getFileHandle(SETTINGS_FILE, { create: true });
+          const fileHandle = await root.getFileHandle(SETTINGS_FILE, {
+            create: true,
+          });
           const writable = await fileHandle.createWritable();
           await writable.write(JSON.stringify(this.settings));
           await writable.close();
         } catch (e) {
-          console.warn('Failed to save settings to OPFS:', e);
+          Logger.warn("SettingsStorage", "Failed to save settings to OPFS:", e);
         } finally {
           this.savePromise = null;
           resolve();
         }
       }, 500); // 500ms debounce
     });
-    
+
     return this.savePromise;
   }
 

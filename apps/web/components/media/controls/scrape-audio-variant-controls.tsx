@@ -25,7 +25,10 @@ export function ScrapeAudioVariantControls({
   }
 
   return (
-    <div className="pointer-events-auto absolute bottom-16 left-3 z-30 flex max-w-[min(100%,28rem)] flex-wrap gap-2">
+    <div
+      data-playback-chrome=""
+      className="pointer-events-auto absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 z-30 flex max-w-[min(100%,28rem)] flex-wrap gap-2"
+    >
       {audioVersions.length > 1 ? (
         <label className="flex items-center gap-1.5 rounded-md bg-black/70 px-2 py-1 text-[11px] text-white/90 backdrop-blur">
           <span className="text-white/50">Audio</span>

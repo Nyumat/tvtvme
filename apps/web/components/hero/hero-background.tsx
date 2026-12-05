@@ -1,22 +1,20 @@
 "use client";
 
+import { HeroBackdropImage } from "./hero-backdrop-image";
 import type { useHeroScrapePlayback } from "@/hooks/use-hero-scrape-playback";
-import { useMediaVideosQuery } from "@/hooks/use-media-videos-query";
+import { AmbientImdbBackdrop } from "@/components/hero/ambient-imdb-backdrop";
+import { ImdbStreamVideo } from "@/components/hero/imdb-stream-video";
 import { PLAYER_ENGINE_CHANGE_EVENT } from "@/hooks/use-movi-preview";
 import { useValidatedHeroBackdrop } from "@/hooks/use-validated-hero-backdrop";
-import type { VideasyTrailerStreamStatus } from "@/hooks/use-videasy-trailer-stream";
 import { useVidsrcProgress } from "@/hooks/use-vidsrc-progress";
 import type { MediaItem } from "@/lib/domain/typings";
 import {
   heroBackgroundImageUrl,
   resolveHeroBackgroundImage,
 } from "@/lib/hero-background-image";
+import { resolveHeroTrailerPlaybackKey } from "@/lib/detail-hero-trailer";
 import { readIntroDbImdbId } from "@/lib/playback/introdb";
-import {
-  extractVideoRowsFromMediaVideos,
-  selectPrimaryTrailerVideo,
-  type TrailerPickRow,
-} from "@/lib/select-primary-trailer-video";
+import { type TrailerPickRow } from "@/lib/select-primary-trailer-video";
 import {
   useFeatureFlags,
   useFeatureFlagsReady,
@@ -33,18 +31,22 @@ import {
   motion,
 } from "framer-motion";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import "@/components/media/player-surface.css";
 import { logger } from "@/lib/utils";
-import { AmbientVideoBackdrop } from "./ambient-video-backdrop";
-import { HERO_MEDIA_TRANSITION } from "./hero-overlay";
 import {
   HeroEmbedPlayerPanel,
   HeroPlaybackShell,
   HeroScrapePlayerPanel,
 } from "./hero-scrape-player-panel";
-import { VideasyStreamVideo } from "./videasy-stream-video";
 import {
   HERO_YOUTUBE_CHROMELESS_BASE,
   type YouTubePlayer,
@@ -62,26 +64,15 @@ interface HeroBackgroundProps {
   youtubePlayer: YouTubePlayer;
   setYoutubePlayer(player: YouTubePlayer): void;
   anilistId?: number | null | undefined;
-  videasyTrailerUrl: string | null;
-  videasyTrailerHlsUrl: string | null;
-  videasyTrailerStatus: VideasyTrailerStreamStatus;
-  onVideasyStreamError(): void;
+  scrapePlayback: HeroScrapePlaybackState;
+  trailerVideos: TrailerPickRow[];
+  youtubeTrailerKey?: string;
+  imdbMp4Url: string | null;
+  imdbHlsUrl: string | null;
+  handleImdbStreamError: () => void;
+  isImdbTrailerLoading: boolean;
   isAmbientMuted: boolean;
   onAmbientAutoplayBlocked(): void;
-  onAmbientBackdropActiveChange?(active: boolean): void;
-  scrapePlayback: HeroScrapePlaybackState;
-}
-
-function sortTrailerVideos(rows: TrailerPickRow[]): TrailerPickRow[] {
-  const primary = selectPrimaryTrailerVideo(rows);
-  if (!primary) {
-    return rows;
-  }
-
-  return [
-    primary,
-    ...rows.filter((video) => video.key !== primary.key),
-  ] as TrailerPickRow[];
 }
 
 export function HeroBackground({
@@ -94,29 +85,33 @@ export function HeroBackground({
   youtubePlayer,
   setYoutubePlayer,
   anilistId,
-  videasyTrailerUrl,
-  videasyTrailerHlsUrl,
-  videasyTrailerStatus,
-  onVideasyStreamError,
+  scrapePlayback,
+  trailerVideos,
+  youtubeTrailerKey,
+  imdbMp4Url,
+  imdbHlsUrl,
+  handleImdbStreamError,
+  isImdbTrailerLoading,
   isAmbientMuted,
   onAmbientAutoplayBlocked,
-  onAmbientBackdropActiveChange,
-  scrapePlayback,
 }: HeroBackgroundProps) {
   const { getEmbedUrl } = useEpisodeStore();
   const peekTrailerActive = useRootTrailerAudioStore(
     (state) => state.peekTrailerActive,
   );
-  const { selectedServer, vidnestContentType, animePreference } =
-    useServerStore();
+  const { vidnestContentType, animePreference } = useServerStore();
+  const selectedServer = scrapePlayback.selectedServer;
   const flags = useFeatureFlags();
   const flagsReady = useFeatureFlagsReady();
-  const noAdsMode = useAppSettingsStore((state) => state.noAdsMode);
+  const disableHeroTrailers = useAppSettingsStore(
+    (state) => state.disableHeroTrailers,
+  );
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [youtubeEmbedFailed, setYoutubeEmbedFailed] = useState(false);
   const embedAllowed = canOfferEmbedPlayback({
     flagsReady,
     proxyModeOnly: flags.proxyModeOnly,
     iframeModeOnly: flags.iframeModeOnly,
-    noAdsMode,
   });
 
   const {
@@ -128,15 +123,15 @@ export function HeroBackground({
     directPlayback,
     sourceOverlayItems,
     handleSelectEmbedServer,
+    handleSelectScrapeProvider,
+    handleRetryAllScraping,
     handleScrapedPlaybackError,
     handleScrapedPlaybackStallFailover,
     handleDirectPlaybackExhausted,
-    handleRetryAllScraping,
     handleScrapePlaybackEnded,
     handleMediaReadyChange,
     playbackGeneration,
     awaitingAnimeCoords,
-    scrapeChrome,
   } = scrapePlayback;
 
   const [mediaReady, setMediaReady] = useState(false);
@@ -148,10 +143,6 @@ export function HeroBackground({
     },
     [handleMediaReadyChange],
   );
-
-  const isPlaybackBuffering = isDirectMode
-    ? directPlayback.status === "playing"
-    : activeScrape.status === "playing";
 
   useEffect(() => {
     if (!isPlayingVideo) {
@@ -187,38 +178,69 @@ export function HeroBackground({
 
   useVidsrcProgress();
 
-  const initialTrailerVideos = useMemo(() => {
-    const rows = extractVideoRowsFromMediaVideos(media.videos).filter(
-      (video) =>
-        (!video.site || video.site === "YouTube") && Boolean(video.key),
-    );
-    return sortTrailerVideos(rows);
-  }, [media.videos]);
-
-  const trailerVideosQuery = useMediaVideosQuery(
-    resolvedMediaType,
-    media.id,
-    initialTrailerVideos,
-    isPlayingTrailer,
-  );
-
-  const trailerVideos = trailerVideosQuery.data ?? initialTrailerVideos;
   const [selectedTrailerIndex, setSelectedTrailerIndex] = useState(0);
+  const userPickedTrailerRef = useRef(false);
+  const loadedYoutubeKeyRef = useRef<string | null>(null);
   const youtubePlayerRef = useRef(youtubePlayer);
   youtubePlayerRef.current = youtubePlayer;
   const onTrailerEndedRef = useRef(onTrailerEnded);
   onTrailerEndedRef.current = onTrailerEnded;
 
-  const hasVideasySource =
-    videasyTrailerStatus === "ready" &&
-    (Boolean(videasyTrailerUrl?.length) ||
-      Boolean(videasyTrailerHlsUrl?.length));
-
-  const videasyBackdropReady =
-    hasVideasySource && !isPlayingTrailer && !isPlayingVideo;
   const selectedTrailer =
     trailerVideos[selectedTrailerIndex] ?? trailerVideos[0];
-  const canSwitchTrailers = trailerVideos.length > 1;
+  const activeYoutubeKey = resolveHeroTrailerPlaybackKey(
+    selectedTrailer?.key,
+    youtubeTrailerKey,
+  );
+  const activeYoutubeKeyRef = useRef(activeYoutubeKey);
+  activeYoutubeKeyRef.current = activeYoutubeKey;
+
+  useLayoutEffect(() => {
+    userPickedTrailerRef.current = false;
+  }, [media.id]);
+
+  useLayoutEffect(() => {
+    if (isPlayingTrailer && userPickedTrailerRef.current) return;
+    if (!isPlayingTrailer) {
+      userPickedTrailerRef.current = false;
+    }
+    if (!youtubeTrailerKey) return;
+    const index = trailerVideos.findIndex(
+      (video) => video.key === youtubeTrailerKey,
+    );
+    if (index >= 0) {
+      setSelectedTrailerIndex(index);
+    }
+  }, [isPlayingTrailer, media.id, trailerVideos, youtubeTrailerKey]);
+  const useYoutubeTrailer = Boolean(activeYoutubeKey) && !youtubeEmbedFailed;
+  const canSwitchTrailers = useYoutubeTrailer && trailerVideos.length > 1;
+  const hasImdbStream = Boolean(imdbMp4Url || imdbHlsUrl);
+  const showImdbTrailer =
+    isPlayingTrailer && !useYoutubeTrailer && hasImdbStream;
+  const imdbTrailerUnavailable =
+    isPlayingTrailer &&
+    !useYoutubeTrailer &&
+    !isImdbTrailerLoading &&
+    !hasImdbStream;
+  const showAmbientTrailer =
+    !isPlayingTrailer &&
+    !isPlayingVideo &&
+    hasImdbStream &&
+    !disableHeroTrailers &&
+    !flags.staticHeroBackdrops &&
+    !prefersReducedMotion;
+
+  useEffect(() => {
+    setYoutubeEmbedFailed(false);
+  }, [activeYoutubeKey]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setPrefersReducedMotion(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
 
   const selectedEpisode = useEpisodeStore((state) => state.selectedEpisode);
   const embedPlaybackRevision = useEpisodeStore((state) => {
@@ -250,27 +272,14 @@ export function HeroBackground({
     preferPosterWhenNoBackdrop: preferPosterHero,
     episodeStillPath: playbackEpisodeStillPath,
   });
-  const heroImageSrc = heroImage
-    ? heroBackgroundImageUrl(heroImage, "original")
-    : null;
+  const heroImageSrc = heroImage ? heroBackgroundImageUrl(heroImage) : null;
   const { usePosterHero, showBackdropImage } = useValidatedHeroBackdrop({
     heroImage,
     heroImageSrc,
     preferPosterWhenNoBackdrop: preferPosterHero,
   });
-  const playbackBackdropUrl = playbackEpisodeStillPath
-    ? tmdbImage.backdrop(playbackEpisodeStillPath, "w1280")
-    : heroImage
-      ? heroBackgroundImageUrl(
-          heroImage,
-          heroImage.kind === "poster" || usePosterHero ? "w780" : "w1280",
-        )
-      : null;
-  const playbackPosterUrl = media.poster_path
-    ? tmdbImage.poster(media.poster_path, "w780")
-    : heroImageSrc;
   const posterHeroSrc = media.poster_path
-    ? tmdbImage.poster(media.poster_path, "original")
+    ? tmdbImage.poster(media.poster_path, "w780")
     : heroImageSrc;
   const playbackImdbId = readIntroDbImdbId(media);
 
@@ -376,18 +385,17 @@ export function HeroBackground({
     ],
   );
   const embedIframeKey = `${embedVideoSrc}-${vidnestContentType}-${animePreference}-${selectedServer.id}`;
-  const ambientVideoKey = hasVideasySource
-    ? `${videasyTrailerUrl ?? ""}|${videasyTrailerHlsUrl ?? ""}`
-    : String(heroImage?.path ?? media.id);
 
   useEffect(() => {
-    if (!isPlayingTrailer || !selectedTrailer?.key) {
+    const videoId = activeYoutubeKeyRef.current;
+    if (!isPlayingTrailer || !useYoutubeTrailer || !videoId) {
       const existing = youtubePlayerRef.current;
       if (existing?.destroy) {
         existing.destroy();
         youtubePlayerRef.current = null;
         setYoutubePlayer(null);
       }
+      loadedYoutubeKeyRef.current = null;
       return;
     }
 
@@ -396,26 +404,48 @@ export function HeroBackground({
 
     const initPlayer = () => {
       if (cancelled || youtubePlayerRef.current || !window.YT?.Player) return;
+      const startId = activeYoutubeKeyRef.current;
+      if (!startId) return;
 
       try {
+        loadedYoutubeKeyRef.current = startId;
         const player = new window.YT.Player("trailer-player", {
-          videoId: selectedTrailer.key,
+          videoId: startId,
           playerVars: {
             ...HERO_YOUTUBE_CHROMELESS_BASE,
             autoplay: 1,
+            // Unmuted autoplay from this effect is outside the click gesture.
+            // Start muted so the picture is allowed to play, then unmute.
+            mute: 1,
           },
           events: {
+            onReady: (event) => {
+              const target = event.target;
+              const latestId = activeYoutubeKeyRef.current;
+              target?.mute?.();
+              if (latestId && latestId !== startId) {
+                loadedYoutubeKeyRef.current = latestId;
+                target?.loadVideoById?.(latestId);
+              }
+              target?.playVideo?.();
+              target?.unMute?.();
+            },
             onStateChange: (event: { data: number }) => {
               if (event.data === 0) {
                 onTrailerEndedRef.current();
               }
+            },
+            onError: () => {
+              setYoutubeEmbedFailed(true);
             },
           },
         });
         youtubePlayerRef.current = player;
         setYoutubePlayer(player);
       } catch (error) {
+        loadedYoutubeKeyRef.current = null;
         logger.error("Error initializing YouTube player", error);
+        setYoutubeEmbedFailed(true);
       }
     };
 
@@ -440,6 +470,7 @@ export function HeroBackground({
       if (intervalId) {
         window.clearInterval(intervalId);
       }
+      loadedYoutubeKeyRef.current = null;
       const existing = youtubePlayerRef.current;
       if (existing?.destroy) {
         existing.destroy();
@@ -447,7 +478,29 @@ export function HeroBackground({
         setYoutubePlayer(null);
       }
     };
-  }, [isPlayingTrailer, selectedTrailer?.key, setYoutubePlayer]);
+  }, [isPlayingTrailer, setYoutubePlayer, useYoutubeTrailer]);
+
+  useEffect(() => {
+    if (!isPlayingTrailer || !activeYoutubeKey) return;
+    const player = youtubePlayerRef.current;
+    if (!player?.loadVideoById) return;
+    if (loadedYoutubeKeyRef.current === activeYoutubeKey) return;
+
+    loadedYoutubeKeyRef.current = activeYoutubeKey;
+    try {
+      // Arrow clicks settle after the gesture. Mute first so the next
+      // clip is allowed to paint, then restore sound.
+      player.mute?.();
+      player.loadVideoById(activeYoutubeKey);
+      player.playVideo?.();
+      if (!peekTrailerActive) {
+        player.unMute?.();
+      }
+    } catch (error) {
+      logger.error("Error switching YouTube trailer", error);
+      setYoutubeEmbedFailed(true);
+    }
+  }, [activeYoutubeKey, isPlayingTrailer, peekTrailerActive, youtubePlayer]);
 
   useEffect(() => {
     const player = youtubePlayerRef.current;
@@ -465,12 +518,7 @@ export function HeroBackground({
 
   const switchTrailer = (direction: "next" | "previous") => {
     if (!canSwitchTrailers) return;
-    const existing = youtubePlayerRef.current;
-    if (existing?.destroy) {
-      existing.destroy();
-      youtubePlayerRef.current = null;
-      setYoutubePlayer(null);
-    }
+    userPickedTrailerRef.current = true;
     setSelectedTrailerIndex((current) => {
       const delta = direction === "next" ? 1 : -1;
       return (current + delta + trailerVideos.length) % trailerVideos.length;
@@ -479,84 +527,76 @@ export function HeroBackground({
 
   return (
     <div className="absolute inset-0 z-0 bg-black">
+      {showAmbientTrailer ? (
+        <AmbientImdbBackdrop
+          mp4Url={imdbMp4Url}
+          hlsUrl={imdbHlsUrl}
+          isMuted={isAmbientMuted}
+          onAutoplayBlocked={onAmbientAutoplayBlocked}
+          onError={handleImdbStreamError}
+        />
+      ) : null}
+
+      {!isPlayingTrailer && heroImageSrc && (!isPlayingVideo || !mediaReady) ? (
+        <div className="absolute inset-0 z-0">
+          {usePosterHero && posterHeroSrc ? (
+            <HeroBackdropImage
+              src={posterHeroSrc}
+              imageKind="poster"
+              fill
+              sizes="50vw"
+              alt=""
+              aria-hidden
+              className="absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-3xl"
+            />
+          ) : null}
+          {showBackdropImage && heroImageSrc ? (
+            <div className="absolute inset-0" data-vt-suppress-motion>
+              <HeroBackdropImage
+                src={heroImageSrc}
+                imageKind={heroImage?.kind === "poster" ? "poster" : "backdrop"}
+                fill
+                sizes="100vw"
+                priority
+                alt={(media.title || media.name) as string}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            </div>
+          ) : usePosterHero && posterHeroSrc ? (
+            <div className="absolute inset-0" data-vt-suppress-motion>
+              <HeroBackdropImage
+                src={posterHeroSrc}
+                imageKind="poster"
+                fill
+                sizes="(min-width: 1024px) 50vw, 100vw"
+                priority
+                alt={(media.title || media.name) as string}
+                className="absolute inset-0 h-full w-full object-contain object-top"
+              />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <AnimatePresence mode="popLayout">
         <motion.div
           key={heroImage?.path ?? media.id}
           className="relative h-full w-full"
           animate={controls}
         >
-          {!isPlayingTrailer &&
-            !videasyBackdropReady &&
-            heroImageSrc &&
-            (!isPlayingVideo || !mediaReady) && (
-              <>
-                {usePosterHero && posterHeroSrc ? (
-                  <motion.img
-                    src={posterHeroSrc}
-                    alt=""
-                    aria-hidden
-                    className="absolute inset-0 z-0 h-full w-full scale-110 object-cover opacity-35 blur-3xl"
-                    initial={false}
-                    animate={{ opacity: 0.35 }}
-                    exit={{ opacity: 0 }}
-                    transition={HERO_MEDIA_TRANSITION}
-                  />
-                ) : null}
-                {showBackdropImage && heroImageSrc ? (
-                  <motion.img
-                    src={heroImageSrc}
-                    fetchPriority="high"
-                    alt={(media.title || media.name) as string}
-                    className="absolute inset-0 z-0 h-full w-full object-cover"
-                    initial={false}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={HERO_MEDIA_TRANSITION}
-                  />
-                ) : usePosterHero && posterHeroSrc ? (
-                  <motion.img
-                    src={posterHeroSrc}
-                    fetchPriority="high"
-                    alt={(media.title || media.name) as string}
-                    className="absolute inset-0 z-0 h-full w-full object-contain object-top"
-                    initial={false}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={HERO_MEDIA_TRANSITION}
-                  />
-                ) : null}
-              </>
-            )}
-
-          {videasyBackdropReady && heroImageSrc ? (
-            <AmbientVideoBackdrop
-              key={ambientVideoKey}
-              ambientVideoKey={ambientVideoKey}
-              backdropSrc={heroImageSrc}
-              backdropAlt={(media.title || media.name) as string}
-              mp4Url={videasyTrailerUrl}
-              hlsUrl={videasyTrailerHlsUrl}
-              isMuted={isAmbientMuted}
-              onAutoplayBlocked={onAmbientAutoplayBlocked}
-              onStreamError={onVideasyStreamError}
-              onBackdropActiveChange={onAmbientBackdropActiveChange}
-            />
-          ) : null}
-
           {isPlayingTrailer && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.5 }}
               className="w-full absolute z-30 px-4 sm:px-6 lg:px-8"
-              style={{ top: "5rem", height: "calc(100% - 11rem)" }}
+              style={{ top: "3.75rem", height: "calc(100% - 9.75rem)" }}
             >
               <div className="md:max-w-7xl lg:max-w-8xl mx-auto h-full">
-                {selectedTrailer?.key ? (
+                {useYoutubeTrailer ? (
                   <div className="relative h-full w-full overflow-hidden rounded-[1.35rem] bg-transparent">
                     <div
                       id="trailer-player"
-                      key={selectedTrailer.key}
                       className="nyumat-player-surface h-full w-full overflow-hidden"
                     />
                     {canSwitchTrailers ? (
@@ -580,47 +620,33 @@ export function HeroBackground({
                       </div>
                     ) : null}
                   </div>
-                ) : hasVideasySource ? (
-                  <div className="relative h-full w-full overflow-hidden rounded-[1.35rem] bg-transparent">
-                    <VideasyStreamVideo
-                      mp4Url={videasyTrailerUrl}
-                      hlsUrl={videasyTrailerHlsUrl}
-                      playback="controls"
-                      isMuted={peekTrailerActive}
-                      onEnded={onTrailerEnded}
-                      onError={onVideasyStreamError}
-                      className="nyumat-player-surface h-full w-full object-contain"
-                    />
-                  </div>
+                ) : showImdbTrailer ? (
+                  <ImdbStreamVideo
+                    mp4Url={imdbMp4Url}
+                    hlsUrl={imdbHlsUrl}
+                    playback="controls"
+                    className="nyumat-player-surface h-full w-full overflow-hidden rounded-[1.35rem] object-cover"
+                    onEnded={onTrailerEnded}
+                    onError={handleImdbStreamError}
+                  />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center rounded-[1.35rem] bg-transparent text-sm text-muted-foreground">
-                    Loading trailer...
+                    {imdbTrailerUnavailable
+                      ? "No trailer is available for this title yet."
+                      : "Loading trailer..."}
                   </div>
                 )}
               </div>
             </motion.div>
           )}
           {isPlayingVideo && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.5 }}
-              className="w-full absolute z-30 px-4 sm:px-6 lg:px-8"
-              style={{ top: "5rem", height: "calc(100% - 15rem)" }}
+            <div
+              data-hero-playback
+              className="w-full absolute z-30 overflow-visible px-4 sm:px-6 lg:px-8"
+              style={{ top: "3.75rem", height: "calc(100% - 13.75rem)" }}
             >
               <div className="md:max-w-7xl lg:max-w-8xl mx-auto h-full relative overflow-visible">
-                <HeroPlaybackShell
-                  selectedServer={selectedServer}
-                  scrapeStatus={activeScrape.status}
-                  playbackBackdropUrl={playbackBackdropUrl}
-                  mediaReady={mediaReady}
-                  hasPlaybackManifest={Boolean(
-                    activeScrape.manifest ?? activeScrape.result,
-                  )}
-                  isPlaybackBuffering={isPlaybackBuffering}
-                  isDirectMode={isDirectMode}
-                  directStatus={directPlayback.status}
-                >
+                <HeroPlaybackShell>
                   {isScrapeServer(selectedServer) ? (
                     <HeroScrapePlayerPanel
                       selectedServer={selectedServer}
@@ -628,18 +654,18 @@ export function HeroBackground({
                       scrapeResult={activeScrape.result}
                       playbackManifest={activeScrape.manifest ?? null}
                       scrapeError={activeScrape.error}
-                      activeProviderId={activeScrape.activeProviderId}
                       sourceOverlayItems={sourceOverlayItems}
                       playbackTitle={playbackTitle}
-                      playbackPosterUrl={playbackPosterUrl}
                       progressKey={buildPlaybackProgressKey()}
                       imdbId={playbackImdbId}
                       isTv={resolvedMediaType === "tv"}
                       onSelectEmbedServer={handleSelectEmbedServer}
-                      onSelectScrapeProvider={
-                        scrapeChrome.onSelectScrapeProvider ?? undefined
+                      onSelectScrapeProvider={handleSelectScrapeProvider}
+                      onRetry={handleRetryAllScraping}
+                      onNextSource={
+                        scrapePlayback.scrapeChrome.onFindNextSource ??
+                        undefined
                       }
-                      onRetryAllScraping={handleRetryAllScraping}
                       playbackGeneration={playbackGeneration}
                       onFatalError={handleScrapedPlaybackError}
                       onPlaybackStallFailover={
@@ -660,7 +686,7 @@ export function HeroBackground({
                   ) : null}
                 </HeroPlaybackShell>
               </div>
-            </motion.div>
+            </div>
           )}
         </motion.div>
       </AnimatePresence>

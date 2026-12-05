@@ -10,36 +10,28 @@ import {
   type ReactNode,
 } from "react";
 
-import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
-import { PlaybackStartingOverlay } from "@/components/media/controls/playback-starting-overlay";
-import { ScrapingOverlay } from "@/components/media/controls/scraping-overlay";
 import { PlaybackErrorBoundary } from "@/components/media/playback-error-boundary";
-import { ScrapePlayerShell } from "@/components/media/scrape-player-shell";
+import { SourcePlaybackStatus } from "@/components/media/controls/source-playback-status";
+import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
 import type { UseDirectPlaybackReturn } from "@/hooks/use-direct-movie-playback";
-import type { UseAnimeScrapeReturn } from "@/hooks/use-anime-scrape";
-import { useMoviPlayerLoaded } from "@/hooks/use-movi-player-loaded";
-import { ANIME_PLAYBACK_RESOLVING_MESSAGE } from "@/lib/anime/anime-playback-policy";
 import type { UseScrapeReturn } from "@/hooks/use-scrape";
-import { selectInitialEngine } from "@nyumatflix/playback";
-import type { PlayableManifest } from "@nyumatflix/playback";
+import type { PlayableManifest } from "@tvtvme/playback";
+import {
+  deriveSourcePlaybackState,
+  type SourceView,
+} from "@/lib/playback/derive-source-playback-state";
+import type { PlaybackStatusAction } from "@/lib/playback/playback-failure";
+import { PLAYBACK_STALL_FAILOVER_MS } from "@/lib/playback/playbackStart";
 import type { PlaybackProgressKey } from "@/lib/playback/progress-storage";
-import { resolveHeroPlaybackOverlays } from "@/lib/playback/hero-playback-overlays";
 import {
   toPlayableManifestFromDirect,
   toPlayableManifestFromScrape,
   type ScrapePlaybackPayload,
 } from "@/lib/playback/to-playable-manifest";
-import {
-  PLAYBACK_STALL_FAILOVER_MS,
-  PLAYBACK_START_TIMEOUT_MS,
-} from "@/lib/playback/playbackStart";
+import { useVisibleStartupTimeout } from "@/lib/playback/use-visible-startup-timeout";
 import type { SourceOverlayItem } from "@/lib/scrape/source-overlay";
 import { isScrapeServer, type VideoServer } from "@/lib/stores/server-store";
-import {
-  isMoviPlayerMakingProgress,
-  isScrapeVideoMakingProgress,
-  type MoviHostElement,
-} from "@/lib/player/player-playback-ready";
+import { cn } from "@/lib/utils";
 
 const PlaybackShell = dynamic(
   () =>
@@ -55,16 +47,15 @@ type HeroScrapePlayerPanelProps = {
   scrapeResult: ScrapePlaybackPayload | null;
   playbackManifest?: PlayableManifest | null;
   scrapeError: string | null;
-  activeProviderId: string | null;
   sourceOverlayItems: SourceOverlayItem[];
   playbackTitle: string;
-  playbackPosterUrl: string | null;
   progressKey: PlaybackProgressKey | null;
   imdbId: string | null;
   isTv: boolean;
   onSelectEmbedServer: (serverId: string) => void;
   onSelectScrapeProvider?: (providerId: string) => void;
-  onRetryAllScraping?: () => void;
+  onRetry?: () => void;
+  onNextSource?: () => void;
   /** increments on every episode selection; callbacks from older generations are ignored. */
   playbackGeneration: number;
   onFatalError: (generation: number, started: boolean) => void;
@@ -83,16 +74,15 @@ export function HeroScrapePlayerPanel({
   scrapeResult,
   playbackManifest,
   scrapeError,
-  activeProviderId,
   sourceOverlayItems,
   playbackTitle,
-  playbackPosterUrl,
   progressKey,
   imdbId,
   isTv,
   onSelectEmbedServer,
   onSelectScrapeProvider,
-  onRetryAllScraping,
+  onRetry,
+  onNextSource,
   playbackGeneration,
   onFatalError,
   onPlaybackStallFailover,
@@ -105,10 +95,10 @@ export function HeroScrapePlayerPanel({
 }: HeroScrapePlayerPanelProps) {
   const { maintenanceMode } = useFeatureFlags();
   const [mediaReady, setMediaReady] = useState(false);
-  const [playbackStartError, setPlaybackStartError] = useState<string | null>(
-    null,
-  );
-  const moviLoaded = useMoviPlayerLoaded();
+  const [stillWaiting, setStillWaiting] = useState(false);
+  const [resumeNonce, setResumeNonce] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const elapsedOriginRef = useRef(Date.now());
 
   const resolvedManifest = useMemo((): PlayableManifest | null => {
     if (playbackManifest) {
@@ -156,22 +146,25 @@ export function HeroScrapePlayerPanel({
   ]);
 
   const playbackSessionKey = `${playbackGeneration}:${resolvedManifest?.id ?? "idle"}`;
+  const [trackedSessionKey, setTrackedSessionKey] =
+    useState(playbackSessionKey);
+  if (trackedSessionKey !== playbackSessionKey) {
+    elapsedOriginRef.current = Date.now();
+    setTrackedSessionKey(playbackSessionKey);
+    setMediaReady(false);
+    setStillWaiting(false);
+    setElapsedMs(0);
+  }
 
   const onMediaReadyChangeRef = useRef(onMediaReadyChange);
-  const onPlaybackStallFailoverRef = useRef(onPlaybackStallFailover);
-  const onFatalErrorRef = useRef(onFatalError);
   const playbackGenerationRef = useRef(playbackGeneration);
   const mediaReadyRef = useRef(mediaReady);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   onMediaReadyChangeRef.current = onMediaReadyChange;
-  onPlaybackStallFailoverRef.current = onPlaybackStallFailover;
-  onFatalErrorRef.current = onFatalError;
   playbackGenerationRef.current = playbackGeneration;
   mediaReadyRef.current = mediaReady;
 
   useEffect(() => {
-    setMediaReady(false);
-    setPlaybackStartError(null);
     onMediaReadyChangeRef.current?.(playbackGenerationRef.current, false);
   }, [playbackSessionKey]);
 
@@ -193,66 +186,83 @@ export function HeroScrapePlayerPanel({
   );
 
   const hasActivePlayer = directHasPlayer || scrapeHasPlayer;
-  const overlays = resolveHeroPlaybackOverlays({
+  const clockActive =
+    !mediaReady &&
+    (stillWaiting ||
+      isResolvingEpisode ||
+      scrapeStatus === "scraping" ||
+      scrapeStatus === "idle" ||
+      directPlayback?.status === "loading" ||
+      directPlayback?.status === "idle");
+
+  useEffect(() => {
+    if (!clockActive) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => {
+      setElapsedMs(Date.now() - elapsedOriginRef.current);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [clockActive]);
+
+  const sources = useMemo((): SourceView[] => {
+    if (!resolvedManifest?.url) {
+      return sourceOverlayItems;
+    }
+    const providerId = resolvedManifest.providerId;
+    return sourceOverlayItems.map((source) =>
+      source.id === providerId
+        ? { ...source, url: resolvedManifest.url }
+        : source,
+    );
+  }, [resolvedManifest, sourceOverlayItems]);
+
+  const boundSource = useMemo((): SourceView | null => {
+    if (!resolvedManifest) {
+      return null;
+    }
+    const match = sources.find(
+      (source) => source.id === resolvedManifest.providerId,
+    );
+    if (match) {
+      return { ...match, url: resolvedManifest.url };
+    }
+    return {
+      id: resolvedManifest.providerId || resolvedManifest.id,
+      name:
+        resolvedManifest.providerLabel ||
+        directPlayback?.activeStream?.name ||
+        "Source",
+      kind: "scrape",
+      status: "success",
+      url: resolvedManifest.url,
+    };
+  }, [directPlayback?.activeStream?.name, resolvedManifest, sources]);
+
+  const playbackState = deriveSourcePlaybackState({
     isDirectMode,
     scrapeStatus,
     directStatus: directPlayback?.status,
     hasManifest: Boolean(resolvedManifest),
     mediaReady,
     isResolvingEpisode,
+    stillWaiting,
+    elapsedMs,
+    sources,
+    error: isDirectMode ? (directPlayback?.error ?? scrapeError) : scrapeError,
+    boundSource,
   });
-
-  useEffect(() => {
-    if (
-      !hasActivePlayer ||
-      mediaReady ||
-      isDirectMode ||
-      !onPlaybackStallFailover
-    ) {
-      return undefined;
-    }
-
-    const generation = playbackGenerationRef.current;
-    const timeout = window.setTimeout(() => {
-      const container = playerContainerRef.current;
-      const moviPlayer = container?.querySelector("movi-player");
-      if (
-        moviPlayer &&
-        isMoviPlayerMakingProgress(moviPlayer as MoviHostElement)
-      ) {
-        return;
-      }
-      if (isScrapeVideoMakingProgress(container)) {
-        return;
-      }
-      onPlaybackStallFailoverRef.current?.(generation);
-    }, PLAYBACK_STALL_FAILOVER_MS);
-
-    return () => window.clearTimeout(timeout);
-  }, [hasActivePlayer, isDirectMode, mediaReady, playbackSessionKey]);
-
-  useEffect(() => {
-    if (!hasActivePlayer || mediaReady || isDirectMode) {
-      setPlaybackStartError(null);
-      return undefined;
-    }
-
-    const generation = playbackGenerationRef.current;
-    const timeout = window.setTimeout(() => {
-      setPlaybackStartError("Playback didn't start in time.");
-      onFatalErrorRef.current(generation, false);
-    }, PLAYBACK_START_TIMEOUT_MS);
-
-    return () => window.clearTimeout(timeout);
-  }, [hasActivePlayer, isDirectMode, mediaReady, playbackSessionKey]);
+  const showStatus = playbackState != null && playbackState.phase !== "success";
 
   const handleMediaReady = useCallback(() => {
     if (playbackGenerationRef.current !== playbackGeneration) {
       return;
     }
     setMediaReady(true);
+    setStillWaiting(false);
+    directPlayback?.settlePlayback();
     onMediaReadyChange?.(playbackGeneration, true);
-  }, [onMediaReadyChange, playbackGeneration]);
+  }, [directPlayback, onMediaReadyChange, playbackGeneration]);
 
   const handlePlaybackFatalError = useCallback(() => {
     if (isDirectMode && onDirectPlaybackExhausted) {
@@ -267,13 +277,84 @@ export function HeroScrapePlayerPanel({
     playbackGeneration,
   ]);
 
+  const handleStillWaiting = useCallback(() => {
+    if (playbackGenerationRef.current !== playbackGeneration) {
+      return;
+    }
+    if (mediaReadyRef.current) {
+      return;
+    }
+    setStillWaiting(true);
+  }, [playbackGeneration]);
+
+  const handleResumePlayback = useCallback(() => {
+    setStillWaiting(false);
+    setResumeNonce((nonce) => nonce + 1);
+  }, []);
+
   const handlePlaybackStallFailover = useCallback(() => {
     onPlaybackStallFailover?.(playbackGeneration);
   }, [onPlaybackStallFailover, playbackGeneration]);
 
+  useVisibleStartupTimeout({
+    resetKey: playbackSessionKey,
+    enabled:
+      isScrapeServer(selectedServer) &&
+      scrapeHasPlayer &&
+      resolvedManifest?.providerId === "direct" &&
+      Boolean(onPlaybackStallFailover) &&
+      sources.some(
+        (source) => source.kind === "scrape" && source.id !== "direct",
+      ),
+    timeoutMs: PLAYBACK_STALL_FAILOVER_MS,
+    isReady: () => mediaReadyRef.current,
+    onTimeout: handlePlaybackStallFailover,
+  });
+
   const handlePlaybackEnded = useCallback(
     () => onEnded?.(playbackGeneration) ?? Promise.resolve(false),
     [onEnded, playbackGeneration],
+  );
+
+  const handleStatusAction = useCallback(
+    (action: PlaybackStatusAction) => {
+      switch (action.id) {
+        case "retry":
+          onRetry?.();
+          return;
+        case "next-source":
+          onNextSource?.();
+          return;
+        case "iframe":
+          if (action.serverId) {
+            onSelectEmbedServer(action.serverId);
+          }
+          return;
+        case "change-source":
+          if (action.serverId) {
+            onSelectScrapeProvider?.(action.serverId);
+          }
+          return;
+        case "resume-scraping":
+          handleResumePlayback();
+          return;
+        case "close":
+          handlePlaybackFatalError();
+          return;
+        default: {
+          const exhaustive: never = action.id;
+          return exhaustive;
+        }
+      }
+    },
+    [
+      handlePlaybackFatalError,
+      handleResumePlayback,
+      onNextSource,
+      onRetry,
+      onSelectEmbedServer,
+      onSelectScrapeProvider,
+    ],
   );
 
   if (!isScrapeServer(selectedServer)) {
@@ -281,54 +362,53 @@ export function HeroScrapePlayerPanel({
   }
 
   const maintenanceBanner = maintenanceMode ? (
-    <div className="absolute inset-x-0 top-0 z-40 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-center text-sm text-amber-100 backdrop-blur-sm">
+    <div className="absolute inset-x-0 top-0 z-50 border-b border-amber-500/30 bg-amber-500/15 px-4 py-2 text-center text-sm text-amber-100 backdrop-blur-sm">
       Playback is temporarily unavailable while maintenance is in progress.
     </div>
   ) : null;
 
-  const showResolvingOverlay = isResolvingEpisode && scrapeStatus === "idle";
-  const showDiscoveryOverlay = overlays.showDiscoveryOverlay;
-  const showBufferingOverlay = overlays.showBufferingOverlay;
-  const showErrorOverlay = overlays.showErrorOverlay;
-  const overlayError = isDirectMode
-    ? (directPlayback?.error ?? scrapeError)
-    : scrapeError;
-
-  const directEngine = directPlayback?.activeStream
-    ? selectInitialEngine(directPlayback.activeStream)
-    : null;
-  const startingMessage =
-    directEngine === "movi" && !moviLoaded
-      ? "Loading video decoder…"
-      : directEngine === "vidstack-hls"
-        ? "Starting transcode…"
-        : "Starting playback…";
-
   return (
-    <>
+    <div
+      className={cn(
+        "relative h-full w-full",
+        showStatus &&
+          "[&_[data-playback-chrome]]:pointer-events-none [&_[data-playback-chrome]]:invisible",
+      )}
+    >
       {maintenanceBanner}
-
-      {showResolvingOverlay ? (
-        <PlaybackStartingOverlay message={ANIME_PLAYBACK_RESOLVING_MESSAGE} />
-      ) : null}
-
       {hasActivePlayer && resolvedManifest && progressKey ? (
         <div
-          key={playbackGeneration}
+          key={`player-${playbackGeneration}`}
           ref={playerContainerRef}
-          className="h-full w-full"
+          className={cn(
+            "h-full w-full overflow-visible",
+            // opacity 0 fails Vidstack's one-shot checkVisibility, so the
+            // clock and seek bar never subscribe and stay at 0:00. Fade only
+            // the picture — the ambient glow sits outside that frame.
+            !mediaReady && "[&_.nyumat-player-frame]:opacity-[0.001]",
+          )}
+          style={{
+            pointerEvents: mediaReady && !showStatus ? "auto" : "none",
+          }}
         >
-          <PlaybackErrorBoundary onClose={handlePlaybackFatalError}>
+          <PlaybackErrorBoundary
+            onClose={handlePlaybackFatalError}
+            onRetry={onRetry}
+          >
             <PlaybackShell
               manifest={resolvedManifest}
               title={playbackTitle}
-              poster={playbackPosterUrl}
+              poster={null}
               progressKey={progressKey}
               imdbId={imdbId}
               isTv={isTv}
               className="h-full w-full"
               onFatalError={handlePlaybackFatalError}
               onMediaReady={handleMediaReady}
+              onStillWaiting={handleStillWaiting}
+              resumeNonce={resumeNonce}
+              onRetry={onRetry}
+              onNextSource={onNextSource}
               onPlaybackStallFailover={
                 onPlaybackStallFailover
                   ? handlePlaybackStallFailover
@@ -340,40 +420,15 @@ export function HeroScrapePlayerPanel({
         </div>
       ) : null}
 
-      {showDiscoveryOverlay ? (
-        <ScrapingOverlay
-          items={sourceOverlayItems}
-          activeProviderId={isDirectMode ? "direct" : activeProviderId}
-          error={overlayError}
-          onSelectEmbedServer={onSelectEmbedServer}
-          onSelectScrapeProvider={onSelectScrapeProvider}
+      {showStatus && playbackState ? (
+        <SourcePlaybackStatus
+          state={playbackState}
+          canNextSource={Boolean(onNextSource)}
+          canClose
+          onAction={handleStatusAction}
         />
       ) : null}
-
-      {showBufferingOverlay ? (
-        <PlaybackStartingOverlay
-          message={
-            playbackStartError
-              ? "Trying another source…"
-              : isDirectMode
-                ? startingMessage
-                : "Starting playback…"
-          }
-          error={playbackStartError}
-        />
-      ) : null}
-
-      {showErrorOverlay ? (
-        <ScrapingOverlay
-          items={sourceOverlayItems}
-          activeProviderId={isDirectMode ? "direct" : activeProviderId}
-          error={overlayError}
-          onSelectEmbedServer={onSelectEmbedServer}
-          onSelectScrapeProvider={onSelectScrapeProvider}
-          onRetryAll={onRetryAllScraping}
-        />
-      ) : null}
-    </>
+    </div>
   );
 }
 
@@ -403,42 +458,8 @@ export function HeroEmbedPlayerPanel({
   );
 }
 
-export function HeroPlaybackShell({
-  selectedServer,
-  scrapeStatus,
-  playbackBackdropUrl,
-  mediaReady = false,
-  hasPlaybackManifest = false,
-  isPlaybackBuffering = false,
-  isDirectMode = false,
-  directStatus,
-  children,
-}: {
-  selectedServer: VideoServer;
-  scrapeStatus: UseScrapeReturn["status"] | UseAnimeScrapeReturn["status"];
-  playbackBackdropUrl: string | null;
-  mediaReady?: boolean;
-  hasPlaybackManifest?: boolean;
-  isPlaybackBuffering?: boolean;
-  isDirectMode?: boolean;
-  directStatus?: UseDirectPlaybackReturn["status"];
-  children: ReactNode;
-}) {
-  const overlays = resolveHeroPlaybackOverlays({
-    isDirectMode,
-    scrapeStatus,
-    directStatus,
-    hasManifest: hasPlaybackManifest || isPlaybackBuffering,
-    mediaReady,
-  });
-
+export function HeroPlaybackShell({ children }: { children: ReactNode }) {
   return (
-    <ScrapePlayerShell
-      backdropUrl={playbackBackdropUrl}
-      blurBackdrop={isScrapeServer(selectedServer) && overlays.blurBackdrop}
-      hideBackdrop={isScrapeServer(selectedServer) && overlays.hideBackdrop}
-    >
-      {children}
-    </ScrapePlayerShell>
+    <div className="relative h-full w-full overflow-visible">{children}</div>
   );
 }

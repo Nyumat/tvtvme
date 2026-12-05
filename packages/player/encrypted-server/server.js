@@ -39,12 +39,7 @@
 import express from "express";
 import cors from "cors";
 import { readFileSync, existsSync, readdirSync } from "fs";
-import {
-  randomBytes,
-  createHmac,
-  createDecipheriv,
-  webcrypto,
-} from "crypto";
+import { randomBytes, createHmac, createDecipheriv, webcrypto } from "crypto";
 import { fileURLToPath } from "url";
 import { dirname, join, basename } from "path";
 
@@ -67,7 +62,8 @@ app.use((_req, res, next) => {
 app.use("/dist", express.static(join(__dirname, "../dist")));
 
 // ─── Configuration ───────────────────────────────────────────────
-const ENC_SERVER_SECRET = process.env.ENC_SERVER_SECRET ||
+const ENC_SERVER_SECRET =
+  process.env.ENC_SERVER_SECRET ||
   "dev-encrypted-server-secret-change-me-in-prod";
 const ENC_TOKEN_TTL_MS = 30_000;
 const ENC_TIMESTAMP_WINDOW_MS = 10_000;
@@ -448,7 +444,11 @@ app.get("/api/video", async (req, res) => {
     if (payload.ip && payload.ip !== ip) {
       return res.status(403).json({ error: "IP mismatch" });
     }
-    if (!payload.videoId || !payload.clientPubKey || !payload.wrappedServerPriv) {
+    if (
+      !payload.videoId ||
+      !payload.clientPubKey ||
+      !payload.wrappedServerPriv
+    ) {
       return res.status(400).json({ error: "Malformed token" });
     }
 
@@ -506,11 +506,7 @@ app.get("/api/video", async (req, res) => {
       ["sign"],
     );
     const expectedSigBytes = new Uint8Array(
-      await subtle.sign(
-        "HMAC",
-        hmacKey,
-        new TextEncoder().encode(message),
-      ),
+      await subtle.sign("HMAC", hmacKey, new TextEncoder().encode(message)),
     );
     const expectedSigHex = Buffer.from(expectedSigBytes).toString("hex");
     if (!constantTimeEqual(signatureHex, expectedSigHex)) {
@@ -558,7 +554,9 @@ app.get("/api/video", async (req, res) => {
       "Cross-Origin-Resource-Policy": "cross-origin",
       "X-Enc-Envelope": "aes-gcm-framed-iv12-tag16",
       "X-Enc-Frame-Size": String(FRAME_PLAINTEXT),
-      ...(range ? { "Content-Range": `bytes ${start}-${end}/${fileSize}` } : {}),
+      ...(range
+        ? { "Content-Range": `bytes ${start}-${end}/${fileSize}` }
+        : {}),
     });
 
     for (let off = 0; off < plaintext.length; off += FRAME_PLAINTEXT) {

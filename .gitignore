@@ -15,6 +15,7 @@ node_modules/
 /apps/web/public/vendor/player/
 /apps/web/data/anime-mappings/
 .turbo/
+infra/turbo-cache.env
 
 # production
 /build

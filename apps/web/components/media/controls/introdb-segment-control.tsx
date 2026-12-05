@@ -1,6 +1,7 @@
 "use client";
 
 import { useMediaRemote, useMediaState } from "@vidstack/react";
+import { match } from "ts-pattern";
 import { AnimatePresence, motion } from "framer-motion";
 import { Loader2, SkipForward } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -21,18 +22,13 @@ type IntroDbSegmentControlProps = {
   onAdvanceToNextEpisode?: () => Promise<boolean>;
 };
 
-const skipLabel = (segment: IntroDbSegment): string => {
-  switch (segment.type) {
-    case "intro":
-      return "Skip Intro";
-    case "recap":
-      return "Skip Recap";
-    case "preview":
-      return "Skip Preview";
-    case "credits":
-      return "Skip Closer";
-  }
-};
+const skipLabel = (segment: IntroDbSegment): string =>
+  match(segment.type)
+    .with("intro", () => "Skip Intro")
+    .with("recap", () => "Skip Recap")
+    .with("preview", () => "Skip Preview")
+    .with("credits", () => "Skip Credits")
+    .exhaustive();
 
 export function IntroDbSegmentControl({
   segments,
@@ -95,7 +91,8 @@ export function IntroDbSegmentControl({
         animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
         exit={{ opacity: 0, y: 6, filter: "blur(4px)" }}
         transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className="pointer-events-auto absolute right-3 bottom-24 z-40 sm:right-5"
+        data-playback-chrome=""
+        className="pointer-events-auto absolute right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 sm:right-5"
       >
         <button
           type="button"
@@ -105,7 +102,6 @@ export function IntroDbSegmentControl({
           aria-label={
             isPending ? "Loading next episode" : buttonLabel.toLowerCase()
           }
-          title="Shoutout Pas % Yeb for providing me with timing data"
           className={cn(
             "group flex h-10 items-center gap-2 rounded-md border px-3.5 text-sm font-semibold tracking-wide",
             "border-white/75 bg-black/80 text-white shadow-[0_12px_28px_-12px_rgba(0,0,0,0.9)]",

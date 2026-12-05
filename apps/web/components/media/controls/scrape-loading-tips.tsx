@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import {
@@ -9,7 +10,6 @@ import {
   type ScrapeLoadingTip,
 } from "@/lib/scrape/scrape-loading-tips";
 import { cn } from "@/lib/utils";
-import Link from "next/link";
 
 function tipKey(tip: ScrapeLoadingTip): string {
   return typeof tip === "string" ? tip : tip.text;
@@ -17,7 +17,7 @@ function tipKey(tip: ScrapeLoadingTip): string {
 
 function TipContent({ tip }: { tip: ScrapeLoadingTip }) {
   if (typeof tip === "string") {
-    return <span className="block w-full">{tip}</span>;
+    return <span className="block w-full whitespace-pre-line">{tip}</span>;
   }
 
   return (
@@ -25,7 +25,7 @@ function TipContent({ tip }: { tip: ScrapeLoadingTip }) {
       href={tip.href}
       target="_blank"
       rel="noopener noreferrer"
-      className="block w-full text-white/50 hover:text-white/75 underline-offset-2"
+      className="block w-full text-[#888] underline decoration-white/30 underline-offset-4 hover:text-white"
     >
       {tip.text}
     </Link>
@@ -44,27 +44,24 @@ export function ScrapeLoadingTips({ className }: { className?: string }) {
     return () => window.clearInterval(timer);
   }, []);
 
+  if (!tip) {
+    return null;
+  }
+
   return (
-    <div
-      className={cn(
-        "flex min-h-12 w-full max-w-xs flex-col items-center justify-center text-center",
-        className,
-      )}
-    >
-      <div className="relative w-full">
-        <AnimatePresence mode="wait">
-          <motion.p
-            key={tipKey(tip)}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.28, ease: "easeInOut" }}
-            className="w-full text-sm leading-relaxed text-white/50"
-          >
-            <TipContent tip={tip} />
-          </motion.p>
-        </AnimatePresence>
-      </div>
+    <div className={cn("relative h-full w-full", className)}>
+      <AnimatePresence mode="wait">
+        <motion.p
+          key={tipKey(tip)}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.28, ease: "easeInOut" }}
+          className="absolute inset-0 flex items-center justify-center text-[13px] leading-5 tracking-[-0.011em] text-[#888]"
+        >
+          <TipContent tip={tip} />
+        </motion.p>
+      </AnimatePresence>
     </div>
   );
 }

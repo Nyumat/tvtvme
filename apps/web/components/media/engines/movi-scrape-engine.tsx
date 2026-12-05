@@ -2,16 +2,21 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { PlayableManifest } from "@nyumatflix/playback";
+import type { PlayableManifest } from "@tvtvme/playback";
 
 import { AmbientGlowLayer } from "@/components/media/ambient-glow-layer";
+import { ScrapeAudioVariantControls } from "@/components/media/controls/scrape-audio-variant-controls";
 import { IntroDbSegmentControl } from "@/components/media/controls/introdb-segment-control";
 import { PlayerSurface } from "@/components/media/player-surface";
+import { useClosestEnglishSubtitle } from "@/hooks/use-closest-english-subtitle";
 import { useIntroDbSegments } from "@/hooks/use-introdb-segments";
 import { useMoviPlaybackTrackPreferences } from "@/hooks/use-movi-playback-track-preferences";
-import { usePlaybackProgress } from "@/hooks/use-playback-progress";
+import { usePlaybackSession } from "@/components/media/playback/use-playback-session";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
-import { resolveScrapeAudioVariantUrl } from "@/lib/scrape/audio-versions";
+import {
+  initialScrapeAudioLang,
+  resolveScrapeAudioVariantUrl,
+} from "@/lib/scrape/audio-versions";
 import {
   formatIntroDbSegmentTitle,
   type IntroDbSegment,
@@ -29,13 +34,16 @@ import { pickScrapeQualityIndexForPreference } from "@/lib/playback/playback-pre
 import { createMediaReadyHandler } from "@/lib/playback/media-ready";
 import { resolvePreferredSubtitleLang } from "@/lib/playback/movi-subtitle-preference";
 import { trackPreferenceStorageKey } from "@/lib/playback/track-preferences-storage";
-import { trackMatchesLanguage } from "@/lib/playback/track-matching";
+import {
+  pickTrackIndexByLanguage,
+  trackMatchesLanguage,
+} from "@/lib/playback/track-matching";
 import {
   decidePlaybackAutoStart,
   ensurePlaybackAtStart,
-  hlsStartPosition,
   PLAYBACK_START_TIMEOUT_MS,
 } from "@/lib/playback/playbackStart";
+import { useResumePlayback } from "@/lib/playback/use-resume-playback";
 import { loadMoviCompat, resolveMoviMediaUrl } from "@/lib/player/load-player";
 import {
   applyMoviChapterMarkers,
@@ -56,9 +64,9 @@ import {
 } from "@/lib/player/player-element";
 import {
   getMoviVideoElement,
-  isMoviPlayerMakingProgress,
-  isMoviVideoPlaybackReady,
+  hasMoviPaintedFrame,
   resetMoviProgressObservation,
+  startMoviPlaybackWatch,
   subscribeMoviPlaybackReady,
 } from "@/lib/player/player-playback-ready";
 import {
@@ -74,8 +82,9 @@ import {
 } from "@/lib/scrape/playback";
 import { resolveActiveSubtitles } from "@/lib/scrape/linked-config";
 import type { ScrapeStreamKind } from "@/lib/scrape/stream-kind";
+import { createInbandAudioLoaders } from "@/lib/scrape/hls-inband-loaders";
+import { scrapePlaybackPrefersEnglishAudio } from "@/lib/scrape/hls-quality";
 import { buildScrapeVodHlsConfig } from "@/lib/scrape/hls-vod-config";
-import { VIDKING_PROACTIVE_REFRESH_AFTER_MS } from "@/lib/scrape/vidking-constants";
 import type {
   ScrapeAudioVersion,
   ScrapeQuality,
@@ -85,9 +94,8 @@ import { cn } from "@/lib/utils";
 
 import "../movi-scrape-player.css";
 
-const VIDKING_KEEPALIVE_INTERVAL_MS = VIDKING_PROACTIVE_REFRESH_AFTER_MS;
+const SCRAPE_SESSION_KEEPALIVE_MS = 15_000;
 const MOVI_STALL_TIMEOUT_MS = 45_000;
-const MOVI_STALL_POLL_MS = 5_000;
 
 const toIntroDbChapterMarkers = (segments: IntroDbSegment[]): ChapterMarker[] =>
   segments.map((segment) => ({
@@ -183,22 +191,19 @@ export function MoviScrapeEngine({
   const fatalReportedRef = useRef(false);
   const startedRef = useRef(false);
   const readyRef = useRef(false);
-  const lastProgressRef = useRef(Date.now());
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
-  const [audioLang, setAudioLang] = useState(
-    defaultAudioLang ?? audioVersions?.[0]?.lang ?? "",
+  const [audioLang, setAudioLang] = useState(() =>
+    initialScrapeAudioLang(audioVersions, defaultAudioLang),
   );
   const [hardSubLang, setHardSubLang] = useState(defaultHardSubLang ?? "off");
   const playbackQuality = useAppSettingsStore((state) => state.playbackQuality);
   const playbackEnglishSubtitles = useAppSettingsStore(
     (state) => state.playbackEnglishSubtitles,
   );
-  const { resumeTime, persist, persistImmediate } =
-    usePlaybackProgress(progressKey);
+  const { resumeTime, persist, persistImmediate, bindPagehideFlush } =
+    usePlaybackSession(progressKey);
   const playheadKey = progressStorageKey(progressKey);
-  const resumeTimeRef = useRef(resumeTime);
-  resumeTimeRef.current = resumeTime;
   const playheadKeyRef = useRef(playheadKey);
   playheadKeyRef.current = playheadKey;
 
@@ -208,7 +213,7 @@ export function MoviScrapeEngine({
   onEndedRef.current = onEnded;
 
   useEffect(() => {
-    setAudioLang(defaultAudioLang ?? audioVersions?.[0]?.lang ?? "");
+    setAudioLang(initialScrapeAudioLang(audioVersions, defaultAudioLang));
     setHardSubLang(defaultHardSubLang ?? "off");
   }, [audioVersions, defaultAudioLang, defaultHardSubLang]);
 
@@ -255,6 +260,27 @@ export function MoviScrapeEngine({
     );
   }, [playbackQuality, qualityOptions]);
 
+  const handleAudioLangChange = useCallback(
+    (lang: string) => {
+      if (!audioVersions?.length) return;
+      setAudioLang(lang);
+      const next = audioVersions.find((version) => version.lang === lang);
+      const stillValid = next?.hardSubs?.some(
+        (track) => track.lang === hardSubLang,
+      );
+      if (!stillValid && hardSubLang !== "off") {
+        setHardSubLang("off");
+      }
+      setQualityIndex(0);
+    },
+    [audioVersions, hardSubLang],
+  );
+
+  const handleHardSubLangChange = useCallback((lang: string) => {
+    setHardSubLang(lang);
+    setQualityIndex(0);
+  }, []);
+
   const activeOption = qualityOptions[qualityIndex] ?? qualityOptions[0];
   const activePlayUrl = activeOption?.playUrl ?? playUrl;
   const activePlaybackUrl = useMemo(
@@ -290,22 +316,16 @@ export function MoviScrapeEngine({
   );
   const textTracksSignature = useMemo(() => {
     const tracks = buildScrapeSubtitleTracks(activeSubtitles, referer);
-    let matched = false;
+    const preferredIndex =
+      preferredSubtitleLang && preferredSubtitleLang !== "off"
+        ? pickTrackIndexByLanguage(tracks, preferredSubtitleLang)
+        : null;
     return JSON.stringify(
-      tracks.map((track) => {
-        const isDefault =
-          preferredSubtitleLang != null &&
-          preferredSubtitleLang !== "off" &&
-          !matched &&
-          trackMatchesLanguage(
-            { lang: track.lang, label: track.label },
-            preferredSubtitleLang,
-          );
-        if (isDefault) {
-          matched = true;
-        }
-        return [track.id, track.src, isDefault];
-      }),
+      tracks.map((track, index) => [
+        track.id,
+        track.src,
+        index === preferredIndex,
+      ]),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -324,28 +344,34 @@ export function MoviScrapeEngine({
       return tracks;
     }
 
-    let matched = false;
-    return tracks.map((track) => {
-      const isDefault =
-        !matched &&
-        trackMatchesLanguage(
-          { lang: track.lang, label: track.label },
-          preferredSubtitleLang,
-        );
-
-      if (isDefault) {
-        matched = true;
-      }
-
-      return {
-        ...track,
-        default: isDefault,
-      };
-    });
+    const preferredIndex = pickTrackIndexByLanguage(
+      tracks,
+      preferredSubtitleLang,
+    );
+    return tracks.map((track, index) => ({
+      ...track,
+      default: index === preferredIndex,
+    }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [textTracksSignature]);
 
   const playerMountKey = activePlaybackUrl;
+
+  useClosestEnglishSubtitle({
+    tracks: textTracks,
+    duration,
+    scopeKey: trackPreferenceStorageKey(progressKey),
+    sourceKey: playerMountKey,
+    preferEnglishSubtitles: playbackEnglishSubtitles,
+    preferredAudioLang,
+    hasMuxedEnglishTrack: () =>
+      (playerRef.current?.getSubtitleTracks?.() ?? []).some((track) =>
+        trackMatchesLanguage(
+          { language: track.language, label: track.label },
+          "english",
+        ),
+      ),
+  });
 
   useMoviPlaybackTrackPreferences(player, progressKey, playerMountKey, {
     preferEnglishSubtitles: playbackEnglishSubtitles,
@@ -372,13 +398,47 @@ export function MoviScrapeEngine({
     [introDbSegments],
   );
 
-  const markMediaReady = useCallback(() => {
+  const syncResumeRef = useRef<
+    (currentTime?: number) => { hold: boolean; persist: boolean }
+  >(() => ({ hold: false, persist: true }));
+  const publishMediaReady = useCallback(() => {
     const el = playerRef.current;
     if (el) {
       suppressMoviHostOverlays(el);
     }
     createMediaReadyHandler(() => onMediaReadyRef.current?.(true), readyRef)();
   }, []);
+  const markMediaReady = useCallback(
+    (currentTime?: number) => {
+      if (syncResumeRef.current(currentTime).hold) {
+        return;
+      }
+      publishMediaReady();
+    },
+    [publishMediaReady],
+  );
+  const resumeTargetSeconds = sourceSwitchStartPosition(
+    resumeTime,
+    readLivePlayhead(playheadKey),
+  );
+  const { sync: syncResume } = useResumePlayback({
+    targetSeconds: resumeTargetSeconds,
+    resetKey: activePlayUrl,
+    getMedia: () => {
+      const host = playerRef.current;
+      return host ? getMoviVideoElement(host) : null;
+    },
+    seekTo: (seconds) => {
+      const host = playerRef.current;
+      if (host) {
+        host.currentTime = seconds;
+      }
+    },
+    onHoldReleased: publishMediaReady,
+  });
+  syncResumeRef.current = syncResume;
+  const resumeTargetRef = useRef(resumeTargetSeconds);
+  resumeTargetRef.current = resumeTargetSeconds;
 
   const reportFatal = useCallback(() => {
     if (fatalReportedRef.current) {
@@ -425,7 +485,9 @@ export function MoviScrapeEngine({
 
       if (decision === "already-playing") {
         startedRef.current = true;
-        markMediaReady();
+        if (hasMoviPaintedFrame(player)) {
+          markMediaReady();
+        }
         return;
       }
       if (decision === "skip") {
@@ -439,7 +501,9 @@ export function MoviScrapeEngine({
         void play.call(player).then(() => {
           if (!player.paused) {
             startedRef.current = true;
-            markMediaReady();
+            if (hasMoviPaintedFrame(player)) {
+              markMediaReady();
+            }
           }
         });
       }
@@ -453,27 +517,20 @@ export function MoviScrapeEngine({
     fatalReportedRef.current = false;
     setDuration(0);
     setCurrentTime(0);
-    lastProgressRef.current = Date.now();
   }, [activePlayUrl]);
 
   useEffect(() => {
-    const interval = window.setInterval(() => {
-      if (readyRef.current) {
-        return;
-      }
-      const el = playerRef.current;
-      if (el && isMoviPlayerMakingProgress(el)) {
-        lastProgressRef.current = Date.now();
-        markMediaReady();
-        return;
-      }
-      if (Date.now() - lastProgressRef.current < MOVI_STALL_TIMEOUT_MS) {
-        return;
-      }
-      bumpQualityOrFail("stall");
-    }, MOVI_STALL_POLL_MS);
-
-    return () => window.clearInterval(interval);
+    return startMoviPlaybackWatch(() => playerRef.current, {
+      stallTimeoutMs: MOVI_STALL_TIMEOUT_MS,
+      onUnsupported: () => bumpQualityOrFail("error"),
+      onGiveUp: () => bumpQualityOrFail("stall"),
+      onProgress: () => {
+        const el = playerRef.current;
+        if (!readyRef.current && el && hasMoviPaintedFrame(el)) {
+          markMediaReady();
+        }
+      },
+    });
   }, [activePlayUrl, bumpQualityOrFail, markMediaReady]);
 
   useEffect(() => {
@@ -507,7 +564,7 @@ export function MoviScrapeEngine({
     keepSessionWarm();
     const interval = window.setInterval(
       keepSessionWarm,
-      VIDKING_KEEPALIVE_INTERVAL_MS,
+      SCRAPE_SESSION_KEEPALIVE_MS,
     );
     return () => window.clearInterval(interval);
   }, [activePlayUrl]);
@@ -523,12 +580,7 @@ export function MoviScrapeEngine({
     let stopReadyWatch: (() => void) | undefined;
     let detachControlBridge: (() => void) | undefined;
     let detachOverlaySuppressor: (() => void) | undefined;
-    const mountStartAt = hlsStartPosition(
-      sourceSwitchStartPosition(
-        resumeTimeRef.current,
-        readLivePlayhead(playheadKeyRef.current),
-      ),
-    );
+    let detachProgressFlush: (() => void) | undefined;
 
     void loadMoviCompat()
       .then(() => {
@@ -547,7 +599,22 @@ export function MoviScrapeEngine({
         if (Object.keys(headers).length > 0) {
           el.headers = headers;
         }
-        el.hlsConfig = buildScrapeVodHlsConfig(mountStartAt);
+        const preferEnglish = scrapePlaybackPrefersEnglishAudio(
+          defaultAudioLang,
+          preferredAudioLang,
+        );
+        const inband = createInbandAudioLoaders({
+          preferredAudioLang: preferEnglish
+            ? "en"
+            : preferredAudioLang || defaultAudioLang,
+        });
+        const hlsConfig = {
+          ...buildScrapeVodHlsConfig(),
+          ...(preferEnglish ? { audioPreference: { lang: "en" } } : {}),
+          fLoader: inband.fLoader,
+          pLoader: inband.pLoader,
+        };
+        el.hlsConfig = hlsConfig;
         // Scrape HLS serves flaky proxied segments — hls.js recovers from
         // stalls/errors in seconds where Shaka hangs. Falls back to Shaka
         // automatically if hls.js fails to load.
@@ -564,7 +631,7 @@ export function MoviScrapeEngine({
 
         configureMoviScrapePlayback(el, {
           title,
-          startAt: mountStartAt,
+          startAt: 0,
         });
         el.setAttribute("controls", "");
         el.autoplay = true;
@@ -591,8 +658,10 @@ export function MoviScrapeEngine({
         el.addEventListener("loadeddata", () => {
           suppressMoviHostOverlays(el);
           const video = getMoviVideoElement(el);
-          if (video && isMoviVideoPlaybackReady(video)) {
-            markMediaReady();
+          const currentTime = video?.currentTime ?? el.currentTime;
+          syncResumeRef.current(currentTime);
+          if (hasMoviPaintedFrame(el)) {
+            markMediaReady(currentTime);
           }
           const nextDuration = el.duration;
           if (Number.isFinite(nextDuration) && nextDuration > 0) {
@@ -600,7 +669,7 @@ export function MoviScrapeEngine({
           }
           if (
             !autoPlay &&
-            mountStartAt === 0 &&
+            !(resumeTargetRef.current > 1) &&
             video instanceof HTMLVideoElement &&
             video.paused
           ) {
@@ -611,23 +680,35 @@ export function MoviScrapeEngine({
 
         el.addEventListener("playing", () => {
           suppressMoviHostOverlays(el);
-          lastProgressRef.current = Date.now();
           startedRef.current = true;
           if (startTimer !== undefined) {
             window.clearInterval(startTimer);
             startTimer = undefined;
           }
-          markMediaReady();
+          if (hasMoviPaintedFrame(el)) {
+            markMediaReady();
+          }
         });
 
         el.addEventListener("timeupdate", () => {
-          lastProgressRef.current = Date.now();
           const nextCurrentTime = el.currentTime;
           if (Number.isFinite(nextCurrentTime) && nextCurrentTime >= 0) {
             setCurrentTime(nextCurrentTime);
           }
-          if (Number.isFinite(nextCurrentTime) && nextCurrentTime > 0) {
-            markMediaReady();
+          const status = syncResumeRef.current(nextCurrentTime);
+          if (
+            !status.hold &&
+            Number.isFinite(nextCurrentTime) &&
+            nextCurrentTime > 0 &&
+            hasMoviPaintedFrame(el)
+          ) {
+            markMediaReady(nextCurrentTime);
+          }
+          if (
+            status.persist &&
+            Number.isFinite(nextCurrentTime) &&
+            nextCurrentTime > 0
+          ) {
             rememberLivePlayhead(playheadKeyRef.current, nextCurrentTime);
             persist(nextCurrentTime, el.duration);
           }
@@ -637,7 +718,9 @@ export function MoviScrapeEngine({
           const state = (event as CustomEvent<string>).detail;
           if (state === "playing" || state === "ready") {
             suppressMoviHostOverlays(el);
-            markMediaReady();
+            if (hasMoviPaintedFrame(el)) {
+              markMediaReady();
+            }
             return;
           }
           if (state === "error") {
@@ -654,11 +737,22 @@ export function MoviScrapeEngine({
         });
 
         el.addEventListener("ended", () => {
-          persistImmediate(el.currentTime, el.duration);
+          if (syncResumeRef.current(el.currentTime).persist) {
+            persistImmediate(el.currentTime, el.duration);
+          }
           void onEndedRef.current?.();
         });
 
         container.appendChild(el);
+        detachProgressFlush = bindPagehideFlush(() => {
+          if (!syncResumeRef.current(el.currentTime).persist) {
+            return null;
+          }
+          return {
+            currentTime: el.currentTime,
+            duration: el.duration,
+          };
+        });
         detachControlBridge = attachMoviScrapeControlBridge(
           container,
           () => playerRef.current,
@@ -666,7 +760,6 @@ export function MoviScrapeEngine({
         detachOverlaySuppressor = attachMoviHostOverlaySuppressor(el);
         resetMoviProgressObservation(el);
         stopReadyWatch = subscribeMoviPlaybackReady(el, () => {
-          lastProgressRef.current = Date.now();
           startedRef.current = true;
           markMediaReady();
         });
@@ -688,6 +781,7 @@ export function MoviScrapeEngine({
 
     return () => {
       cancelled = true;
+      detachProgressFlush?.();
       detachControlBridge?.();
       detachOverlaySuppressor?.();
       stopReadyWatch?.();
@@ -739,6 +833,15 @@ export function MoviScrapeEngine({
       data-stream-kind={streamKind ?? "hls"}
     >
       <AmbientGlowLayer getVideo={getVideoElement} />
+      {audioVersions ? (
+        <ScrapeAudioVariantControls
+          audioVersions={audioVersions}
+          audioLang={audioLang}
+          hardSubLang={hardSubLang}
+          onAudioLangChange={handleAudioLangChange}
+          onHardSubLangChange={handleHardSubLangChange}
+        />
+      ) : null}
       <PlayerSurface ref={containerRef}>
         <IntroDbSegmentControl
           segments={introDbSegments}

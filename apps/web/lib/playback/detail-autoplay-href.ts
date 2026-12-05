@@ -4,6 +4,8 @@ import { isTVShow } from "@/lib/domain/typings";
 import type { LocalTvWatchCoords } from "@/lib/tv-watch-target";
 import { hasTvAutoplayEligibility } from "@/lib/tv-watch-target";
 import type { WatchlistItem } from "@/lib/domain/watchlist";
+import { navigateForward } from "@/lib/view-transitions";
+import type { AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 
 export const appendAutoplayParam = (href: string): string => {
   const separator = href.includes("?") ? "&" : "?";
@@ -53,13 +55,15 @@ export const buildDetailPlayHref = (
  * consume. Shared/external links still use `?autoplay=true`.
  */
 export const requestDetailPlay = (
-  push: (href: string) => void,
+  router: Pick<AppRouterInstance, "push">,
   href: string,
   options?: {
     media?: MediaItem;
     mediaType?: "tv" | "movie";
     watchlistItem?: WatchlistItem | null;
     localCoords?: LocalTvWatchCoords | null;
+    /** Caller already knows the user can play (e.g. server-read progress). */
+    eligible?: boolean;
   },
 ): void => {
   const mediaType =
@@ -67,6 +71,7 @@ export const requestDetailPlay = (
     (options?.media && isTVShow(options.media) ? "tv" : "movie");
   const eligible =
     mediaType === "movie" ||
+    options?.eligible === true ||
     hasTvAutoplayEligibility(options?.watchlistItem, options?.localCoords);
   usePlayIntentStore
     .getState()
@@ -75,5 +80,5 @@ export const requestDetailPlay = (
         ? { kind: "tv", href, eligible }
         : { kind: "movie", href },
     );
-  push(href);
+  navigateForward(router, href);
 };

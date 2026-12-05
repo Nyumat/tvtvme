@@ -1,7 +1,11 @@
 /** Direct provider ranking helpers shared with NyumatFlix. */
-import { compareStreamRank, isStereoscopicRelease, streamPickScore, } from "./streamRank.js";
+import { isBonusPlaybackName } from "./titleMatchHelpers.js";
+import { browserCodecRank, compareStreamRank, isStereoscopicRelease, releaseLanguageBucket, streamPickScore, } from "./streamRank.js";
 export function isStereoscopicDirectStream(stream) {
     return isStereoscopicRelease(`${stream.fileName ?? ""} ${stream.name}`);
+}
+export function isBonusDirectStream(stream) {
+    return isBonusPlaybackName(stream.fileName?.trim() || stream.name);
 }
 export function directStreamPickScore(stream) {
     let score = streamPickScore(stream);
@@ -12,7 +16,7 @@ export function directStreamPickScore(stream) {
 }
 export function rankDirectStreams(streams) {
     return streams
-        .filter((stream) => !isStereoscopicDirectStream(stream))
+        .filter((stream) => !isStereoscopicDirectStream(stream) && !isBonusDirectStream(stream))
         .sort((left, right) => directStreamPickScore(right) - directStreamPickScore(left));
 }
 export function pickBestDirectStream(streams) {
@@ -49,16 +53,25 @@ function streamByteSize(stream) {
     return Number.MAX_SAFE_INTEGER;
 }
 export function rankDirectMovieStreamsForPlayback(streams) {
-    const twoDimensional = streams.filter((stream) => !isStereoscopicDirectStream(stream));
+    const twoDimensional = streams.filter((stream) => !isStereoscopicDirectStream(stream) && !isBonusDirectStream(stream));
     const cached = twoDimensional.filter((stream) => stream.cached !== false);
     const candidates = cached.length > 0 ? cached : twoDimensional;
     return [...candidates].sort((left, right) => {
+        const languageDelta = releaseLanguageBucket(left) - releaseLanguageBucket(right);
+        if (languageDelta !== 0) {
+            return languageDelta;
+        }
         const tierDelta = playbackTier(left) - playbackTier(right);
         if (tierDelta !== 0) {
             return tierDelta;
         }
         const leftTier = playbackTier(left);
         if (leftTier >= 2) {
+            const codecDelta = browserCodecRank(`${left.fileName ?? ""} ${left.name}`.toLowerCase()) -
+                browserCodecRank(`${right.fileName ?? ""} ${right.name}`.toLowerCase());
+            if (codecDelta !== 0) {
+                return codecDelta;
+            }
             const sizeDelta = streamByteSize(left) - streamByteSize(right);
             if (sizeDelta !== 0) {
                 return sizeDelta;

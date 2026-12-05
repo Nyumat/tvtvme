@@ -87,12 +87,8 @@ describe("catalog card DTO mapping", () => {
     ]);
 
     expect(items).toHaveLength(2);
-    expect(items[0]?.overview).toBe(
-      "A long overview that should ship in catalog cards.",
-    );
-    expect(items[1]?.overview).toBe(
-      "TV overview that should ship in catalog cards.",
-    );
+    expect(items[0]?.overview).toBe("");
+    expect(items[1]?.overview).toBe("");
     const tvItem = catalogCardToMediaItem(toCatalogTvCard(sampleTv));
     expect(tvItem.media_type).toBe("tv");
     expect("name" in tvItem && tvItem.name).toBe("Sample Show");
@@ -120,6 +116,26 @@ describe("catalog card DTO mapping", () => {
       imdb_id: "tt1234567",
       youtube_trailer_key: "RIyb52EMx8c",
       isAniListFallback: false,
+    });
+  });
+
+  it("keeps overview, genres, and country for results list rows", () => {
+    const [movie, show] = slimMediaItemsForRsc(
+      [
+        { ...sampleMovie, media_type: "movie" as const },
+        { ...sampleTv, media_type: "tv" as const },
+      ],
+      { keepListDetails: true },
+    );
+
+    expect(movie).toMatchObject({
+      overview: "A long overview that should ship in catalog cards.",
+      genre_ids: [28, 12],
+    });
+    expect(show).toMatchObject({
+      overview: "TV overview that should ship in catalog cards.",
+      genre_ids: [18],
+      origin_country: ["US"],
     });
   });
 

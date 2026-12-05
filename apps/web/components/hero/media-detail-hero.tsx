@@ -5,10 +5,13 @@ import { Episode, MediaItem } from "@/lib/domain/typings";
 import { usePlayIntentDirectPlaybackWarmup } from "@/components/media/direct-playback-warmup";
 import { useHeroScrapePlayback } from "@/hooks/use-hero-scrape-playback";
 import { useMediaHero } from "@/hooks/useMediaHero";
+import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
+import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
 import { useRootTrailerAudioStore } from "@/lib/stores/root-trailer-audio-store";
 import Script from "next/script";
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -20,6 +23,10 @@ import { ScrapeChromeProvider } from "./scrape-chrome-context";
 import { HeroContent } from "./hero-content";
 import { HeroMediaOverlay } from "./hero-overlay";
 import { HeroPagination } from "./hero-static";
+import { MediaViewTransition } from "@/components/view-transitions/media-view-transition";
+import { DetailPageLoading } from "@/components/layout/page-loading/detail-page-loading";
+import { getMediaViewTransitionName } from "@/hooks/use-media-view-transition-name";
+import { usePathname } from "next/navigation";
 import type { TvHeroEpisodeData } from "./types";
 
 interface MediaDetailHeroProps {
@@ -36,7 +43,7 @@ interface MediaDetailHeroProps {
   tvHeroEpisodeData?: TvHeroEpisodeData | null;
 }
 
-export function MediaDetailHero({
+function MediaDetailHeroInner({
   media,
   noSlide,
   isWatch = false,
@@ -48,14 +55,18 @@ export function MediaDetailHero({
   initialEpisode,
   initialSeasonNumber,
 }: MediaDetailHeroProps) {
+  const [isHeroHovered, setIsHeroHovered] = useState(false);
   const [isAmbientMuted, setIsAmbientMuted] = useState(false);
+  const [showAmbientAudioHint, setShowAmbientAudioHint] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const peekTrailerActive = useRootTrailerAudioStore(
     (state) => state.peekTrailerActive,
   );
+  const disableHeroTrailers = useAppSettingsStore(
+    (state) => state.disableHeroTrailers,
+  );
+  const flags = useFeatureFlags();
   const effectiveAmbientMuted = isAmbientMuted || peekTrailerActive;
-  const [showAmbientAudioHint, setShowAmbientAudioHint] = useState(false);
-  const [isHeroHovered, setIsHeroHovered] = useState(false);
-  const [isAmbientBackdropActive, setIsAmbientBackdropActive] = useState(false);
   const [supportsExpandedHero, setSupportsExpandedHero] = useState(false);
   const hoverCollapseTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
@@ -74,16 +85,6 @@ export function MediaDetailHero({
     scrapePlaybackRef.current?.onPlaybackStop();
   }, []);
 
-  useEffect(() => {
-    if (!showAmbientAudioHint) {
-      return;
-    }
-    const timeout = window.setTimeout(() => {
-      setShowAmbientAudioHint(false);
-    }, 7000);
-    return () => window.clearTimeout(timeout);
-  }, [showAmbientAudioHint]);
-
   const {
     currentItemIndex,
     isPlayingVideo,
@@ -96,11 +97,13 @@ export function MediaDetailHero({
     handlePlayTrailer,
     handleTrailerEnded,
     setYoutubePlayer,
-    videasyTrailerUrl,
-    videasyTrailerHlsUrl,
-    videasyTrailerStatus,
-    handleVideasyStreamError,
     canPlayTrailer,
+    trailerVideos,
+    youtubeTrailerKey,
+    imdbMp4Url,
+    imdbHlsUrl,
+    handleImdbStreamError,
+    isImdbTrailerLoading,
   } = useMediaHero({
     media,
     noSlide,
@@ -114,6 +117,8 @@ export function MediaDetailHero({
   });
 
   const heroMedia = (currentItem ?? media[0]) as MediaItem;
+  const pathname = usePathname();
+  const mediaTransitionName = getMediaViewTransitionName(pathname);
 
   const scrapePlayback = useHeroScrapePlayback({
     media: heroMedia,
@@ -136,18 +141,28 @@ export function MediaDetailHero({
     }
   }, [currentItem?.id, mediaType]);
 
-  const hasVideasyAmbientSource =
-    videasyTrailerStatus === "ready" &&
-    (Boolean(videasyTrailerUrl?.length) ||
-      Boolean(videasyTrailerHlsUrl?.length));
+  const hasAmbientSource = Boolean(imdbMp4Url || imdbHlsUrl);
   const showAmbientMuteButton =
-    !isPlayingTrailer && !isPlayingVideo && hasVideasyAmbientSource;
+    !isPlayingTrailer &&
+    !isPlayingVideo &&
+    hasAmbientSource &&
+    !disableHeroTrailers &&
+    !flags.staticHeroBackdrops &&
+    !prefersReducedMotion;
 
   useEffect(() => {
     if (!showAmbientMuteButton) {
       setShowAmbientAudioHint(false);
     }
   }, [showAmbientMuteButton]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setPrefersReducedMotion(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
 
   const handleDetailsMouseEnter = () => {
     if (hoverCollapseTimeoutRef.current) {
@@ -203,32 +218,40 @@ export function MediaDetailHero({
           strategy="lazyOnload"
         />
 
-        <HeroBackground
-          key={currentItem.id}
-          media={currentItem}
-          mediaType={mediaType}
-          isPlayingVideo={isPlayingVideo}
-          isPlayingTrailer={isPlayingTrailer}
-          controls={controls}
-          onTrailerEnded={handleTrailerEnded}
-          youtubePlayer={youtubePlayer}
-          setYoutubePlayer={setYoutubePlayer}
-          anilistId={anilistId}
-          videasyTrailerUrl={videasyTrailerUrl}
-          videasyTrailerHlsUrl={videasyTrailerHlsUrl}
-          videasyTrailerStatus={videasyTrailerStatus}
-          onVideasyStreamError={handleVideasyStreamError}
-          isAmbientMuted={effectiveAmbientMuted}
-          onAmbientAutoplayBlocked={() => {
-            if (!hasVideasyAmbientSource) {
-              return;
-            }
-            setIsAmbientMuted(true);
-            setShowAmbientAudioHint(true);
-          }}
-          onAmbientBackdropActiveChange={setIsAmbientBackdropActive}
-          scrapePlayback={scrapePlayback}
-        />
+        <MediaViewTransition
+          name={mediaTransitionName}
+          className="absolute inset-0"
+        >
+          <HeroBackground
+            key={currentItem.id}
+            media={currentItem}
+            mediaType={mediaType}
+            isPlayingVideo={isPlayingVideo}
+            isPlayingTrailer={isPlayingTrailer}
+            controls={controls}
+            onTrailerEnded={handleTrailerEnded}
+            youtubePlayer={youtubePlayer}
+            setYoutubePlayer={setYoutubePlayer}
+            anilistId={anilistId}
+            scrapePlayback={scrapePlayback}
+            trailerVideos={trailerVideos}
+            youtubeTrailerKey={youtubeTrailerKey}
+            imdbMp4Url={imdbMp4Url}
+            imdbHlsUrl={imdbHlsUrl}
+            handleImdbStreamError={handleImdbStreamError}
+            isImdbTrailerLoading={isImdbTrailerLoading}
+            isAmbientMuted={effectiveAmbientMuted}
+            onAmbientAutoplayBlocked={() => {
+              if (!hasAmbientSource) {
+                return;
+              }
+              setIsAmbientMuted(true);
+              setShowAmbientAudioHint(true);
+            }}
+          />
+
+          {!isPlayingVideo && !isPlayingTrailer ? <HeroMediaOverlay /> : null}
+        </MediaViewTransition>
 
         <HeroContent
           key={`${currentItem.id}-${mediaType ?? "unknown"}`}
@@ -251,23 +274,29 @@ export function MediaDetailHero({
           showAmbientMuteButton={showAmbientMuteButton}
           showAmbientAudioHint={showAmbientMuteButton && showAmbientAudioHint}
           isAmbientMuted={effectiveAmbientMuted}
-          isHeroHovered={supportsExpandedHero && isHeroHovered}
-          onDetailsMouseEnter={handleDetailsMouseEnter}
-          onDetailsMouseLeave={handleDetailsMouseLeave}
           onToggleAmbientMute={() => {
             setShowAmbientAudioHint(false);
             setIsAmbientMuted((prev) => !prev);
           }}
+          isHeroHovered={supportsExpandedHero && isHeroHovered}
+          onDetailsMouseEnter={handleDetailsMouseEnter}
+          onDetailsMouseLeave={handleDetailsMouseLeave}
         />
-
-        {!isPlayingVideo && !isPlayingTrailer ? (
-          <HeroMediaOverlay isAmbientBackdropActive={isAmbientBackdropActive} />
-        ) : null}
 
         {!noSlide && !isPlayingVideo && !isWatch && media.length > 1 && (
           <HeroPagination items={media} currentIndex={currentItemIndex} />
         )}
       </div>
     </ScrapeChromeProvider>
+  );
+}
+
+const MediaDetailHeroFallback = () => <DetailPageLoading />;
+
+export function MediaDetailHero(props: MediaDetailHeroProps) {
+  return (
+    <Suspense fallback={<MediaDetailHeroFallback />}>
+      <MediaDetailHeroInner {...props} />
+    </Suspense>
   );
 }

@@ -7,7 +7,6 @@ import {
   fetchDirectTvStreams,
 } from "@/lib/direct/client-streams";
 import { mergeDirectStreams } from "@/lib/direct/merge-direct-streams";
-import { decideDirectExhaustion } from "@/lib/direct/playbackFailure";
 import {
   DIRECT_UNAVAILABLE_MESSAGE,
   isBrowserDirectNetworkFailure,
@@ -19,16 +18,15 @@ import {
   peekCachedDirectStreams,
   subscribeDirectStreamDiscovery,
 } from "@/lib/direct/stream-discovery-cache";
-import {
-  isFastStartDirectStream,
-  isStreamPlayable,
-} from "@nyumatflix/playback";
+import { isStreamPlayable } from "@tvtvme/playback";
+import { followBestDirectStreamIndex } from "@/lib/direct/follow-best-stream";
 import { streamIdentity } from "@/lib/direct/streamUtils";
 import {
+  isBonusDirectStream,
   pickBestDirectMovieStream,
   rankDirectMovieStreams,
 } from "@calluspirates/shared";
-import type { DirectPlaybackStatus, DirectStream } from "@nyumatflix/playback";
+import type { DirectPlaybackStatus, DirectStream } from "@tvtvme/playback";
 
 export type DirectStreamsFailedReason = "unavailable" | "empty" | "playback";
 
@@ -79,6 +77,7 @@ export function useDirectPlayback({
   rankedStreamsRef.current = rankedStreams;
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const prefetchedStreamRef = useRef<string | null>(null);
+  const playbackSettledRef = useRef(false);
   const onAllStreamsFailedRef = useRef(onAllStreamsFailed);
   onAllStreamsFailedRef.current = onAllStreamsFailed;
   statusRef.current = status;
@@ -103,6 +102,7 @@ export function useDirectPlayback({
     freshRetryRef.current = false;
     freshPlaybackStartedRef.current = false;
     prefetchedStreamRef.current = null;
+    playbackSettledRef.current = false;
     setStatus("idle");
     setError(null);
     setStreamsMessage(null);
@@ -124,29 +124,32 @@ export function useDirectPlayback({
       ranked: DirectStream[],
       options?: { forcePlaying?: boolean; partial?: boolean },
     ) => {
-      if (!ranked.length) {
+      const eligible = rankDirectMovieStreams(ranked).filter(
+        (stream) => !isBonusDirectStream(stream),
+      );
+      if (!eligible.length) {
         return false;
       }
-      const playable = ranked.filter(isStreamPlayable);
-      const best =
-        pickBestDirectMovieStream(playable) ?? playable[0] ?? ranked[0];
+      const playable = eligible.filter(isStreamPlayable);
+      const best = pickBestDirectMovieStream(playable) ?? playable[0] ?? null;
       if (!best) {
         return false;
       }
-      const bestIndex = ranked.findIndex(
+      const bestIndex = eligible.findIndex(
         (stream) => streamIdentity(stream) === streamIdentity(best),
       );
-      const canStartPlayback =
-        options?.forcePlaying ||
-        !options?.partial ||
-        isFastStartDirectStream(best);
-
-      setRankedStreams(ranked);
+      setRankedStreams(eligible);
       maybePrefetch(best);
 
+      // Start on the first playable stream. Waiting for a browser mp4 or for
+      // discovery to finish is the gap versus Call Us Pirates. Until the
+      // picture is up, a later batch can still replace that pick — the first
+      // file to resolve is often a foreign-default mux.
+      const pictureUp = playbackSettledRef.current;
       if (
-        canStartPlayback &&
-        (options?.forcePlaying || statusRef.current === "loading")
+        options?.forcePlaying ||
+        statusRef.current === "loading" ||
+        (statusRef.current === "playing" && !pictureUp)
       ) {
         if (freshRetryRef.current) {
           freshPlaybackStartedRef.current = true;
@@ -161,19 +164,17 @@ export function useDirectPlayback({
       if (statusRef.current === "playing" && bestIndex >= 0) {
         setStreamIndex((current) => {
           const currentStream = rankedStreamsRef.current[current];
-          if (
-            currentStream &&
-            streamIdentity(currentStream) === streamIdentity(best)
-          ) {
-            return current;
-          }
-          if (
-            isFastStartDirectStream(best) &&
-            !isFastStartDirectStream(currentStream)
-          ) {
+          if (!currentStream || isBonusDirectStream(currentStream)) {
             return bestIndex;
           }
-          return current;
+          return followBestDirectStreamIndex({
+            settled: true,
+            bestIndex,
+            currentIdentity: streamIdentity(currentStream),
+            eligibleIdentities: eligible.map((stream) =>
+              streamIdentity(stream),
+            ),
+          });
         });
       }
 
@@ -235,6 +236,7 @@ export function useDirectPlayback({
 
       runIdRef.current += 1;
       const runId = runIdRef.current;
+      playbackSettledRef.current = false;
       mediaKeyRef.current = mediaKey;
       setLoadedMediaKey(mediaKey);
       prefetchedStreamRef.current = null;
@@ -288,8 +290,9 @@ export function useDirectPlayback({
               onAllStreamsFailedRef.current?.("empty");
               return;
             }
-            applyRankedStreams(ranked, { forcePlaying: true });
-            setStreamIndex(0);
+            applyRankedStreams(ranked, {
+              forcePlaying: statusRef.current !== "playing",
+            });
           },
           onError: (message) => {
             if (runId !== runIdRef.current) {
@@ -404,7 +407,12 @@ export function useDirectPlayback({
     [enabled, episodeNumber, maybePrefetch, mediaType, seasonNumber, tmdbId],
   );
 
+  const settlePlayback = useCallback(() => {
+    playbackSettledRef.current = true;
+  }, []);
+
   const tryNextStream = useCallback(() => {
+    playbackSettledRef.current = true;
     setStreamIndex((current) => {
       const streams = rankedStreamsRef.current;
       if (!streams.length) {
@@ -429,24 +437,13 @@ export function useDirectPlayback({
   }, [maybePrefetch, refreshMoreStreamsInBackground]);
 
   const handlePlaybackExhausted = useCallback(() => {
-    const decision = decideDirectExhaustion({
-      freshRetryStarted: freshRetryRef.current,
-      freshPlaybackStarted: freshPlaybackStartedRef.current,
-    });
-    if (decision === "wait") {
-      return;
-    }
-    if (decision === "reload") {
-      freshRetryRef.current = true;
-      freshPlaybackStartedRef.current = false;
-      mediaKeyRef.current = null;
-      void loadStreams({ fresh: true });
-      return;
-    }
+    // Bind-to-stream: a bound stream that reports exhaustion stays failed and
+    // surfaces via error state. Fresh re-discovery only happens on explicit
+    // user retry (retryAll) or manual "Try different stream" (tryNextStream).
     setStatus("error");
     setError("All direct streams failed playback");
     onAllStreamsFailedRef.current?.("playback");
-  }, [loadStreams]);
+  }, []);
 
   const retryAll = useCallback(() => {
     mediaKeyRef.current = null;
@@ -478,6 +475,7 @@ export function useDirectPlayback({
     streamIndex,
     activeStream,
     loadStreams,
+    settlePlayback,
     tryNextStream,
     handlePlaybackExhausted,
     retryAll,

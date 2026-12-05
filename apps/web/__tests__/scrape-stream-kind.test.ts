@@ -8,6 +8,7 @@ import {
   rewriteDashManifest,
 } from "@/lib/scrape/playback";
 import {
+  buildDirectMediaPlayerSrc,
   buildScrapeMediaPlayerSrc,
   inferScrapeStreamKind,
 } from "@/lib/scrape/stream-kind";
@@ -66,13 +67,20 @@ describe("scrape stream kind helpers", () => {
   it("preserves AnimeOnsen-style $Number%08d$ templates across proxy rewrite", () => {
     const manifestUrl =
       "https://cdn.animeonsen.xyz/video/mp4-dash/Q8yZuiOeiJf78tO3/1/manifest.mpd";
-    const manifest = `<SegmentTemplate initialization="stream_init$RepresentationID$.m4s" media="$RepresentationID$-seg_$Number%08d$.m4s" />`;
+    const manifest = `<MPD><SegmentTemplate initialization="stream_init$RepresentationID$.m4s" media="$RepresentationID$-seg_$Number%08d$.m4s" /></MPD>`;
     const rewritten = rewriteDashManifest(
       manifest,
       manifestUrl,
       "https://www.animeonsen.xyz/",
     );
-    const mediaUrl = rewritten.match(/media="([^"]+)"/)?.[1];
+    const parsed = new DOMParser().parseFromString(
+      rewritten,
+      "application/xml",
+    );
+    expect(parsed.querySelector("parsererror")).toBeNull();
+    const mediaUrl = parsed
+      .querySelector("SegmentTemplate")
+      ?.getAttribute("media");
 
     expect(mediaUrl).toContain("dash-template-0=$RepresentationID$");
     expect(mediaUrl).toContain("dash-template-1=$Number%08d$");
@@ -119,5 +127,25 @@ describe("scrape stream kind helpers", () => {
     expect(
       buildScrapePlayUrl({ url: "https://cdn.example.com/video.mp4" }),
     ).toMatch(/asset\.mp4$/);
+  });
+});
+
+describe("Direct Vidstack source attachment", () => {
+  it("selects the video provider for an extensionless media route", () => {
+    const url = "/api/direct/media?file=movie";
+    expect(buildDirectMediaPlayerSrc(url, "vidstack-direct")).toEqual({
+      src: url,
+      type: "video/mp4",
+    });
+    expect(
+      buildDirectMediaPlayerSrc(url, "vidstack-direct", "video/webm"),
+    ).toEqual({ src: url, type: "video/webm" });
+  });
+
+  it("uses the progressive transcode output type even for a Matroska input", () => {
+    const url = "/api/direct/transcode/stream?file=movie";
+    expect(
+      buildDirectMediaPlayerSrc(url, "vidstack-direct", "video/x-matroska"),
+    ).toEqual({ src: url, type: "video/mp4" });
   });
 });

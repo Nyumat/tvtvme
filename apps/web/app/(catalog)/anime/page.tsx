@@ -8,7 +8,7 @@ import {
   AnimeHubSeasonCarousel,
   AnimeHubTrendingCarousel,
 } from "@/components/anilist/anime-hub-sections";
-import { CatalogCategoryShowcase } from "@/components/catalog/catalog-category-showcase";
+import { CatalogCategoryShowcaseServer } from "@/components/catalog/catalog-category-showcase-server";
 import { IndexFeatureHeroFallback } from "@/components/catalog/index-feature-hero-fallback";
 import { AnimeResultsGrid } from "@/components/anilist/anime-results-grid";
 import { CatalogPageShell } from "@/components/catalog/catalog-page-shell";
@@ -20,6 +20,7 @@ import {
   RecentlyWatchedRowFallback,
 } from "@/components/catalog/catalog-suspense-fallbacks";
 import { RecentlyWatchedRow } from "@/components/home/recently-watched-row";
+import { AnimeIndexHubLoading } from "@/components/layout/page-loading/catalog-hub-loading";
 import { Button } from "@/components/ui/button";
 import {
   ANIME_BROWSE_PATH,
@@ -61,13 +62,13 @@ export async function generateMetadata({
   const description = pageDescription(params) ?? DEFAULT_ANIME_DESCRIPTION;
 
   return {
-    title: "Anime | NyumatFlix",
+    title: "Anime | tvtvme",
     description,
     openGraph: {
-      title: "Anime | NyumatFlix",
+      title: "Anime | tvtvme",
       description,
       type: "website",
-      siteName: "NyumatFlix",
+      siteName: "tvtvme",
     },
   };
 }
@@ -88,9 +89,7 @@ const redirectLegacyAnimeModeParam = (sp: Record<string, string>) => {
 
 const AnimeHubHome = ({ chrome }: { chrome?: ReactNode }) => (
   <>
-    <Suspense fallback={<IndexFeatureHeroFallback />}>
-      <AnimeHubHero />
-    </Suspense>
+    <AnimeHubHero />
 
     {chrome}
 
@@ -122,12 +121,26 @@ const AnimeHubHome = ({ chrome }: { chrome?: ReactNode }) => (
       <AnimeHubMoviesCarousel />
     </Suspense>
 
-    <CatalogCategoryShowcase pageKey="anime" />
+    <Suspense fallback={<CatalogRowFallback bleed />}>
+      <CatalogCategoryShowcaseServer pageKey="anime" />
+    </Suspense>
   </>
 );
 
-export default async function AnimePage(props: PageProps) {
-  const raw = await props.searchParams;
+export default function AnimePage(props: PageProps) {
+  return (
+    <Suspense fallback={<AnimeIndexHubLoading />}>
+      <AnimePageContent searchParams={props.searchParams} />
+    </Suspense>
+  );
+}
+
+async function AnimePageContent({
+  searchParams,
+}: {
+  searchParams: PageProps["searchParams"];
+}) {
+  const raw = await searchParams;
   const sp = normalizeRouteSearchParams(raw);
   redirectLegacyAnimeModeParam(sp);
 
@@ -162,9 +175,7 @@ export default async function AnimePage(props: PageProps) {
         </Button>
       }
     >
-      <Suspense fallback={<CatalogGridFallback />}>
-        <AnimeResultsGrid params={params} page={currentPage} />
-      </Suspense>
+      <AnimeResultsGrid params={params} page={currentPage} />
     </CatalogPageShell>
   );
 }

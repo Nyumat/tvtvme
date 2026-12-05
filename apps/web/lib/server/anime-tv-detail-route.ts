@@ -3,12 +3,13 @@ import {
   buildAnilistTvDetailHref,
   fromAnilistTvRouteId,
   isAnimeAnilistRouteId,
-  isBareAnilistRouteId,
   parseAnimeAnilistRouteId,
   toAnilistTvRouteSlug,
 } from "@/lib/anilist-route-id";
+import { resolveCanonicalAnilistEntries } from "@/lib/anilist-canonical-entry";
 import { resolveCanonicalAnilistRouteFromFribb } from "@/lib/anilist-tv-detail";
-import { resolveTmdbShowToAnilistId } from "@/lib/anime/cross-id-resolver";
+import { ANIME_ENTRY_RESOLVED_HEADER } from "@/lib/server/anime-entry-redirect";
+import { getFribbMapping } from "@/lib/fribb-mapping";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
@@ -47,18 +48,22 @@ export async function resolveAnilistTvDetailRedirects(
     return;
   }
 
+  const requestHeaders = await headers();
   const requestSearchParams = new URLSearchParams(
-    (await headers()).get("x-search-params") ?? "",
+    requestHeaders.get("x-search-params") ?? "",
   );
+  const entryAlreadyResolved =
+    requestHeaders.get(ANIME_ENTRY_RESOLVED_HEADER) === "1";
   const entryAnilistId = parseAnimeAnilistRouteId(id);
   if (!entryAnilistId) {
     return;
   }
 
-  const canonicalSlug = toAnilistTvRouteSlug(entryAnilistId);
-  const [mappedMovieId, canonical] = await Promise.all([
+  const pageSlug = toAnilistTvRouteSlug(entryAnilistId);
+  const [mappedMovieId, canonical, fribb] = await Promise.all([
     resolveAnilistMovieTmdbRouteFromFribb(entryAnilistId),
-    resolveCanonicalAnilistRouteFromFribb(canonicalSlug),
+    resolveCanonicalAnilistRouteFromFribb(pageSlug),
+    getFribbMapping(),
   ]);
 
   if (mappedMovieId) {
@@ -73,20 +78,30 @@ export async function resolveAnilistTvDetailRedirects(
       });
       redirect(appendSearchParams(canonicalHref, requestSearchParams));
     }
-  } else if (isBareAnilistRouteId(id)) {
-    const mappedAnilistId = await resolveTmdbShowToAnilistId(entryAnilistId);
+  }
 
-    if (mappedAnilistId && mappedAnilistId !== entryAnilistId) {
+  // A Fribb TV row is authoritative, including a one-season show. Ids with
+  // no Fribb row can still come back from AniBridge as a one-id chain of
+  // themselves (title search hit the original show). Those still need the
+  // prequel walk, and it has to finish before the detail payload.
+  if (!entryAlreadyResolved && !fribb[entryAnilistId]?.tv) {
+    const live = await resolveCanonicalAnilistEntries([entryAnilistId]);
+    const entry = live.get(entryAnilistId);
+    if (entry && entry.rootAnilistId !== entryAnilistId) {
       redirect(
         appendSearchParams(
-          buildAnilistTvDetailHref(mappedAnilistId),
+          buildAnilistTvDetailHref(entry.rootAnilistId, {
+            season:
+              entry.entrySeasonNumber > 1 ? entry.entrySeasonNumber : undefined,
+          }),
           requestSearchParams,
         ),
       );
     }
   }
 
-  if (id !== canonicalSlug) {
+  // `/anime/1399` is AniList 1399. Never look that number up as a TMDB id.
+  if (id !== pageSlug) {
     redirect(
       appendSearchParams(
         buildAnilistTvDetailHref(entryAnilistId),

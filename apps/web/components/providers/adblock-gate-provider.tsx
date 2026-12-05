@@ -3,6 +3,7 @@
 import AdblockerAlert from "@/components/content/adblocker-alert";
 import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
 import { shouldBypassEmbedAdblockPrompt } from "@/lib/playback/embed-adblock-prompt";
+import { readStorageItem, writeStorageItem } from "@/lib/storage/legacy-key";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
 import { useServerStore } from "@/lib/stores/server-store";
 import { useDetectAdBlock } from "adblock-detect-react";
@@ -10,6 +11,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -17,11 +19,13 @@ import {
 
 type GateAction = (action: () => void) => void;
 
-const ADBLOCK_PROMPT_DISMISSED_KEY = "nyumatflix:adblock-prompt-dismissed";
+const ADBLOCK_PROMPT_DISMISSED_KEY = "tvtvme:adblock-prompt-dismissed";
 
 const hasDismissedAdblockPrompt = () => {
   try {
-    return localStorage.getItem(ADBLOCK_PROMPT_DISMISSED_KEY) === "true";
+    return (
+      readStorageItem(localStorage, ADBLOCK_PROMPT_DISMISSED_KEY) === "true"
+    );
   } catch {
     return false;
   }
@@ -29,7 +33,7 @@ const hasDismissedAdblockPrompt = () => {
 
 const rememberAdblockPromptDismissal = () => {
   try {
-    localStorage.setItem(ADBLOCK_PROMPT_DISMISSED_KEY, "true");
+    writeStorageItem(localStorage, ADBLOCK_PROMPT_DISMISSED_KEY, "true");
   } catch {
     void 0;
   }
@@ -52,13 +56,18 @@ interface AdblockGateProviderProps {
 }
 
 export function AdblockGateProvider({ children }: AdblockGateProviderProps) {
-  const adBlockDetected = useDetectAdBlock();
   const flags = useFeatureFlags();
   const noAdsMode = useAppSettingsStore((state) => state.noAdsMode);
   const selectedServer = useServerStore((state) => state.selectedServer);
   const [alertSession, setAlertSession] = useState(0);
   const [openSignal, setOpenSignal] = useState(false);
   const pendingActionRef = useRef<(() => void) | null>(null);
+  const [adBlockDetected, setAdBlockDetected] = useState(false);
+  const [dismissed, setDismissed] = useState(hasDismissedAdblockPrompt);
+  const shouldDetect =
+    flags.adblockPrompt &&
+    !dismissed &&
+    !shouldBypassEmbedAdblockPrompt({ noAdsMode, flags, selectedServer });
 
   const gateAction = useCallback<GateAction>(
     (action) => {
@@ -85,6 +94,7 @@ export function AdblockGateProvider({ children }: AdblockGateProviderProps) {
 
   const handleProceed = useCallback(() => {
     rememberAdblockPromptDismissal();
+    setDismissed(true);
     setOpenSignal(false);
     const action = pendingActionRef.current;
     pendingActionRef.current = null;
@@ -94,6 +104,9 @@ export function AdblockGateProvider({ children }: AdblockGateProviderProps) {
   return (
     <AdblockGateContext.Provider value={gateAction}>
       {children}
+      {shouldDetect ? (
+        <AdblockDetection onDetected={setAdBlockDetected} />
+      ) : null}
       <AdblockerAlert
         key={alertSession}
         openSignal={openSignal}
@@ -101,4 +114,14 @@ export function AdblockGateProvider({ children }: AdblockGateProviderProps) {
       />
     </AdblockGateContext.Provider>
   );
+}
+
+function AdblockDetection({
+  onDetected,
+}: {
+  onDetected: (detected: boolean) => void;
+}) {
+  const detected = useDetectAdBlock();
+  useEffect(() => onDetected(Boolean(detected)), [detected, onDetected]);
+  return null;
 }

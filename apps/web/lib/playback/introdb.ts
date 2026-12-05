@@ -1,13 +1,15 @@
 import { z } from "zod";
 
+import { fetchEffect, readJson, runEffect } from "@/lib/effect";
 import type { PlaybackProgressKey } from "@/lib/playback/progress-storage";
 
 export const THE_INTRO_DB_MEDIA_ENDPOINT =
-  "https://api.theintrodb.org/v3/media";
+  "https://api.theintrodb.org/v4/media";
 export const INTRO_DB_APP_SEGMENTS_ENDPOINT =
   "https://api.introdb.app/segments";
 
 const MAX_TMDB_ID = 10_000_000;
+const MAX_TVDB_ID = 100_000_000;
 const MAX_MEDIA_DURATION_SECONDS = 6 * 60 * 60;
 const MAX_SEGMENTS_PER_TYPE = 20;
 const IMDB_ID_PATTERN = /^tt[0-9]{7,8}$/;
@@ -40,7 +42,7 @@ const timestampListSchema = z
   .optional();
 
 const mediaResponseSchema = z.object({
-  tmdb_id: z.number().int().min(1).max(MAX_TMDB_ID),
+  tvdb_id: z.number().int().min(1).max(MAX_TVDB_ID).optional(),
   type: z.enum(["movie", "tv"]),
   season: z.number().int().min(1).nullable().optional(),
   episode: z.number().int().min(1).nullable().optional(),
@@ -173,7 +175,6 @@ export function buildEmptyIntroDbMediaResponse(
 ): IntroDbMediaResponse {
   if (key.mediaType === "movie") {
     return {
-      tmdb_id: key.contentId,
       type: "movie",
       intro: [],
       recap: [],
@@ -183,7 +184,6 @@ export function buildEmptyIntroDbMediaResponse(
   }
 
   return {
-    tmdb_id: key.contentId,
     type: "tv",
     season: key.seasonNumber ?? null,
     episode: key.episodeNumber ?? null,
@@ -198,7 +198,7 @@ const responseMatchesLookup = (
   response: IntroDbMediaResponse,
   key: PlaybackProgressKey,
 ): boolean => {
-  if (response.tmdb_id !== key.contentId || response.type !== key.mediaType) {
+  if (response.type !== key.mediaType) {
     return false;
   }
 
@@ -298,16 +298,22 @@ export async function fetchTheIntroDbSegments(
     return [];
   }
 
-  const response = await fetch(url, {
-    credentials: "same-origin",
-    signal,
-  });
+  const response = await runEffect(
+    fetchEffect({
+      service: "introdb",
+      input: url,
+      init: {
+        credentials: "same-origin",
+        signal,
+      },
+    }),
+  );
 
   if (!response.ok) {
     throw new Error(`IntroDB request failed: ${response.status}`);
   }
 
-  const input: unknown = await response.json();
+  const input = await runEffect(readJson<unknown>("introdb", response));
   const segments = parseIntroDbSegments(input, key, durationSeconds);
   if (!segments) {
     throw new Error("IntroDB returned an invalid media response");
@@ -395,10 +401,16 @@ async function fetchIntroDbAppSegments(
     season: String(lookup.seasonNumber),
     episode: String(lookup.episodeNumber),
   });
-  const response = await fetch(`/api/introdb/segments?${params.toString()}`, {
-    credentials: "same-origin",
-    signal,
-  });
+  const response = await runEffect(
+    fetchEffect({
+      service: "introdb-app",
+      input: `/api/introdb/segments?${params.toString()}`,
+      init: {
+        credentials: "same-origin",
+        signal,
+      },
+    }),
+  );
 
   if (response.status === 404) {
     return [];
@@ -407,7 +419,7 @@ async function fetchIntroDbAppSegments(
     throw new Error(`IntroDB.app request failed: ${response.status}`);
   }
 
-  const input: unknown = await response.json();
+  const input = await runEffect(readJson<unknown>("introdb-app", response));
   const segments = parseIntroDbAppSegments(input, lookup, durationSeconds);
   if (!segments) {
     throw new Error("IntroDB.app returned an invalid segment response");

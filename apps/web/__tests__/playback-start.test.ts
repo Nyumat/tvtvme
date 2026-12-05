@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyTranscodeHlsRuntimeConfig,
   decidePlaybackAutoStart,
   hlsStartPosition,
   PLAYBACK_START_TIMEOUT_MS,
-  VIDSTACK_START_TIMEOUT_MS,
+  restartPlaybackAfterHidden,
+  SCRAPE_START_FAILURE_MESSAGE,
   shouldEnforceVidstackStartAtZero,
+  shouldSurfaceUnstartedPlaybackFailure,
+  TRANSCODE_HLS_FRAGMENT_TIMEOUT_MS,
+  TRANSCODE_HLS_PLAYLIST_TIMEOUT_MS,
+  TRANSCODE_START_TIMEOUT_MS,
+  transcodeHlsPlayerConfig,
+  VIDSTACK_START_TIMEOUT_MS,
   vidstackScrapeStartTimeoutMs,
 } from "@/lib/playback/playbackStart";
 
@@ -24,9 +32,42 @@ describe("vidstackScrapeStartTimeoutMs", () => {
   });
 
   it("keeps a longer window for transcode playlists", () => {
+    expect(TRANSCODE_START_TIMEOUT_MS).toBe(45_000);
     expect(
       vidstackScrapeStartTimeoutMs("/api/direct/transcode/playlist?u=x"),
-    ).toBe(PLAYBACK_START_TIMEOUT_MS);
+    ).toBe(TRANSCODE_START_TIMEOUT_MS);
+  });
+});
+
+describe("transcodeHlsPlayerConfig", () => {
+  it("raises the hls.js 1.6 load policies past the default 10s first byte", () => {
+    const config = transcodeHlsPlayerConfig();
+    expect(TRANSCODE_HLS_PLAYLIST_TIMEOUT_MS).toBe(180_000);
+    expect(TRANSCODE_HLS_FRAGMENT_TIMEOUT_MS).toBe(120_000);
+    expect(config.manifestLoadPolicy.default.maxTimeToFirstByteMs).toBe(
+      180_000,
+    );
+    expect(config.manifestLoadPolicy.default.maxLoadTimeMs).toBe(180_000);
+    expect(config.playlistLoadPolicy.default.maxTimeToFirstByteMs).toBe(
+      180_000,
+    );
+    expect(config.playlistLoadPolicy.default.maxLoadTimeMs).toBe(180_000);
+    expect(config.fragLoadPolicy.default.maxTimeToFirstByteMs).toBe(120_000);
+    expect(config.fragLoadPolicy.default.maxLoadTimeMs).toBe(120_000);
+    expect(config.progressive).toBe(true);
+    expect(config.testBandwidth).toBe(false);
+    expect(config.startFragPrefetch).toBe(true);
+  });
+
+  it("copies those policies onto an existing instance config", () => {
+    const config = transcodeHlsPlayerConfig();
+    config.manifestLoadPolicy.default.maxLoadTimeMs = 20_000;
+    config.playlistLoadPolicy.default.maxTimeToFirstByteMs = 10_000;
+    applyTranscodeHlsRuntimeConfig(config);
+    expect(config.manifestLoadPolicy.default.maxLoadTimeMs).toBe(180_000);
+    expect(config.playlistLoadPolicy.default.maxTimeToFirstByteMs).toBe(
+      180_000,
+    );
   });
 });
 
@@ -95,5 +136,80 @@ describe("decidePlaybackAutoStart", () => {
         isCurrentlyPlaying: true,
       }),
     ).toBe("already-playing");
+  });
+});
+
+describe("restartPlaybackAfterHidden", () => {
+  it("pauses before starting again when the page returns during startup", () => {
+    const order: string[] = [];
+    expect(
+      restartPlaybackAfterHidden({
+        visibilityState: "visible",
+        hasStarted: false,
+        isReady: false,
+        pause: () => order.push("pause"),
+        start: () => order.push("start"),
+      }),
+    ).toBe(true);
+    expect(order).toEqual(["pause", "start"]);
+  });
+
+  it("leaves a stream that already started", () => {
+    const pause = () => {
+      throw new Error("pause");
+    };
+    const start = () => {
+      throw new Error("start");
+    };
+    expect(
+      restartPlaybackAfterHidden({
+        visibilityState: "visible",
+        hasStarted: true,
+        isReady: false,
+        pause,
+        start,
+      }),
+    ).toBe(false);
+  });
+
+  it("does nothing while the page is still hidden", () => {
+    const pause = () => {
+      throw new Error("pause");
+    };
+    expect(
+      restartPlaybackAfterHidden({
+        visibilityState: "hidden",
+        hasStarted: false,
+        isReady: false,
+        pause,
+        start: pause,
+      }),
+    ).toBe(false);
+  });
+
+  it("still starts when pause throws", () => {
+    const order: string[] = [];
+    expect(
+      restartPlaybackAfterHidden({
+        visibilityState: "visible",
+        hasStarted: false,
+        isReady: false,
+        pause: () => {
+          order.push("pause");
+          throw new Error("pause failed");
+        },
+        start: () => order.push("start"),
+      }),
+    ).toBe(true);
+    expect(order).toEqual(["pause", "start"]);
+  });
+});
+
+describe("shouldSurfaceUnstartedPlaybackFailure", () => {
+  it("keeps the one cached retry, then surfaces the start failure", () => {
+    expect(shouldSurfaceUnstartedPlaybackFailure(false, true)).toBe(false);
+    expect(shouldSurfaceUnstartedPlaybackFailure(false, false)).toBe(true);
+    expect(shouldSurfaceUnstartedPlaybackFailure(true, false)).toBe(false);
+    expect(SCRAPE_START_FAILURE_MESSAGE).not.toMatch(/no playable source/i);
   });
 });

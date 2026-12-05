@@ -4,6 +4,14 @@ import type { FribbAnimeRow } from "@/lib/fribb-core";
 export const AOT_TMDB_SHOW_ID = 1429;
 
 export const aotAniBridgeMappings: AniBridgeSeasonMappings = {
+  "tmdb_show:1429:s0": {
+    "anilist:18397": { "7": "1", "13-14": "2-3" },
+    "anilist:20691": { "1": "1" },
+    "anilist:20811": { "15-16": "1-2" },
+    "anilist:146984": { "36": "1" },
+    "anilist:162314": { "37": "1" },
+    "mal:51535": { "36": "1" },
+  },
   "tmdb_show:1429:s1": {
     "anilist:16498": { "1-25": "1-25" },
   },
@@ -23,41 +31,52 @@ export const aotAniBridgeMappings: AniBridgeSeasonMappings = {
 export const aotFribbRows: FribbAnimeRow[] = [
   {
     anilist_id: 16498,
+    type: "TV",
     themoviedb_id: { tv: AOT_TMDB_SHOW_ID },
     season: { tmdb: 1 },
   },
   {
     anilist_id: 20958,
+    type: "TV",
     themoviedb_id: { tv: AOT_TMDB_SHOW_ID },
     season: { tmdb: 2 },
   },
   {
     anilist_id: 99147,
+    type: "TV",
     themoviedb_id: { tv: AOT_TMDB_SHOW_ID },
     season: { tmdb: 3 },
   },
   {
     anilist_id: 104578,
+    type: "TV",
     themoviedb_id: { tv: AOT_TMDB_SHOW_ID },
     season: { tmdb: 3 },
     episode_offset: { tmdb: 12 },
   },
   {
     anilist_id: 110277,
+    type: "TV",
     themoviedb_id: { tv: AOT_TMDB_SHOW_ID },
     season: { tmdb: 4 },
   },
   {
     anilist_id: 131681,
+    type: "TV",
     themoviedb_id: { tv: AOT_TMDB_SHOW_ID },
     season: { tmdb: 4 },
     episode_offset: { tmdb: 16 },
   },
   {
     anilist_id: 146984,
+    type: "SPECIAL",
     themoviedb_id: { tv: AOT_TMDB_SHOW_ID },
     season: { tmdb: 4 },
     episode_offset: { tmdb: 28 },
+  },
+  {
+    anilist_id: 162314,
+    type: "SPECIAL",
   },
 ];
 

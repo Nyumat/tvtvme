@@ -1,0 +1,33 @@
+.track {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 3px;
+  z-index: 100;
+  overflow: hidden;
+  pointer-events: none;
+  background: rgb(237 67 211 / 12%);
+}
+
+.line {
+  display: block;
+  width: 35%;
+  height: 100%;
+  background: #ed43d3;
+  animation: route-activity-rtl 1.3s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+@keyframes route-activity-rtl {
+  from {
+    transform: translateX(286%) scaleX(0.55);
+  }
+  to {
+    transform: translateX(-100%) scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .line {
+    width: 100%;
+    animation: none;
+  }
+}

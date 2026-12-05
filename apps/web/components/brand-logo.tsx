@@ -3,14 +3,16 @@ import Link from "next/link";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
-export const BRAND_NAME = "dontlarp";
-export const BRAND_WORDMARK_SRC = "/dontlarp.svg";
-export const BRAND_WORDMARK_ASPECT = 929.302 / 252.206;
+export const BRAND_NAME = "tvtvme";
+export const BRAND_WORDMARK_SRC = "/tvtvme.webp";
+export const BRAND_WORDMARK_ASPECT = 2039 / 447;
 
+// The tvtvme file is cropped tighter than dontlarp.svg, so these heights
+// keep the pink cap-height equal to the old 28/32/36px wordmark.
 export const BRAND_LOGO_SIZES = {
-  sm: 28,
-  md: 32,
-  lg: 36,
+  sm: 23,
+  md: 26,
+  lg: 29,
 } as const;
 
 export type BrandLogoSize = keyof typeof BRAND_LOGO_SIZES;

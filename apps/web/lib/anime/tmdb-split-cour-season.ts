@@ -5,13 +5,21 @@ import {
   collectFribbAnilistIdsForTmdbSeason,
   type SeasonEpisodeSource,
 } from "@/lib/anilist-franchise-display";
-import { appendKnownSpecialSequelIds } from "@/lib/anime/special-sequel-appendix";
-import { overlayKnownTmdbZeroSeasonSpecials } from "@/lib/anime/tmdb-zero-season-overlay";
+import type { AniBridgeSeasonMappings } from "@/lib/anime/anibridge-season-segments";
+import { getAniBridgeMappings } from "@/lib/anime/anibridge-mappings";
+import {
+  extendMappingSegmentsWithSpecialChain,
+  isSpecialAnilistEntry,
+  resolveSpecialSequelChain,
+  tagSpecialMappingSegments,
+} from "@/lib/anime/special-seasons";
+import { overlayTmdbZeroSeasonSpecials } from "@/lib/anime/tmdb-zero-season-overlay";
+import type { FribbAnimeRow } from "@/lib/fribb-core";
 import { mergeTmdbEpisodesIntoSeason } from "@/lib/anilist-tv-episode-merge";
 import { hasFribbSplitCourForTmdbSeason } from "@/lib/anime/split-cour-appendix";
 import { getSeasonIndexEntry } from "@/lib/anime/season-index";
 import { getAnilistIdFromTmdbLookup } from "@/lib/anime/tmdb-anilist-lookup-server";
-import { buildEpisodesFromMappingSegments } from "@/lib/anime/tmdb-anilist-map";
+import { buildEpisodesFromMappingSegmentsPreservingSpecials } from "@/lib/anime/tmdb-anilist-map";
 import {
   collectEpisodeNumbers,
   getCachedAnilistTvMedia,
@@ -67,17 +75,31 @@ const buildEpisodesFromMedia = (media: SeasonEpisodeSource): Episode[] => {
   }));
 };
 
+type SpecialSource = {
+  mappings: AniBridgeSeasonMappings;
+  fribbRows: readonly FribbAnimeRow[];
+  tmdbShowId: number;
+};
+
 const buildEpisodesFromSeasonIndex = async (
-  tmdbShowId: number,
+  source: SpecialSource,
   seasonNumber: number,
   baseSeason: SeasonDetails,
 ): Promise<Episode[] | null> => {
-  const indexed = await getSeasonIndexEntry({ tmdbShowId, seasonNumber });
+  const indexed = await getSeasonIndexEntry({
+    tmdbShowId: source.tmdbShowId,
+    seasonNumber,
+  });
   if (!indexed?.segments.length) {
     return null;
   }
 
-  return buildEpisodesFromMappingSegments(indexed.segments, {
+  // Index artifacts generated before `isSpecial` existed carry no flags.
+  const segments = extendMappingSegmentsWithSpecialChain(
+    tagSpecialMappingSegments(indexed.segments, source.fribbRows),
+    source,
+  );
+  return buildEpisodesFromMappingSegmentsPreservingSpecials(segments, {
     runtime: baseSeason.episodes[0]?.runtime ?? null,
     maxEpisodeNumber: maxTmdbEpisodeNumber(baseSeason.episodes),
   });
@@ -87,6 +109,7 @@ const withTmdbEpisodeMetadata = (
   baseSeason: SeasonDetails,
   episodes: Episode[],
   tmdbZeroSeason: SeasonDetails | null,
+  source: SpecialSource,
 ): SeasonDetails => {
   const merged = mergeTmdbEpisodesIntoSeason(
     { ...baseSeason, episodes },
@@ -96,11 +119,26 @@ const withTmdbEpisodeMetadata = (
 
   return {
     ...merged,
-    episodes: overlayKnownTmdbZeroSeasonSpecials(
+    episodes: overlayTmdbZeroSeasonSpecials(
       merged.episodes,
       tmdbZeroSeason?.episodes,
+      source,
     ),
   };
+};
+
+const appendSpecialSequelIds = (
+  anilistIds: number[],
+  source: SpecialSource,
+): number[] => {
+  const tail = anilistIds.at(-1);
+  if (tail === undefined || !isSpecialAnilistEntry(source, tail)) {
+    return anilistIds;
+  }
+  const appended = resolveSpecialSequelChain(source, tail).filter(
+    (anilistId) => !anilistIds.includes(anilistId),
+  );
+  return [...anilistIds, ...appended];
 };
 
 export const fetchTmdbSplitCourMergedSeasonDetails = async (
@@ -127,26 +165,34 @@ export const fetchTmdbSplitCourMergedSeasonDetails = async (
     return null;
   }
 
-  const [baseSeason, tmdbShow, tmdbZeroSeason] = await Promise.all([
+  const [baseSeason, tmdbShow, tmdbZeroSeason, mappings] = await Promise.all([
     fetchTmdbSeasonShell(tmdbShowId, seasonNumber),
     fetchTmdbTvShowShell(tmdbShowId),
     fetchTmdbSeasonShell(tmdbShowId, 0),
+    getAniBridgeMappings(),
   ]);
   if (!baseSeason || !tmdbShow) {
     return null;
   }
+  const source: SpecialSource = { mappings, fribbRows, tmdbShowId };
 
   const indexedEpisodes = await buildEpisodesFromSeasonIndex(
-    tmdbShowId,
+    source,
     seasonNumber,
     baseSeason,
   );
   if (indexedEpisodes) {
-    return withTmdbEpisodeMetadata(baseSeason, indexedEpisodes, tmdbZeroSeason);
+    return withTmdbEpisodeMetadata(
+      baseSeason,
+      indexedEpisodes,
+      tmdbZeroSeason,
+      source,
+    );
   }
 
-  const anilistIds = appendKnownSpecialSequelIds(
+  const anilistIds = appendSpecialSequelIds(
     collectFribbAnilistIdsForTmdbSeason(fribbRows, tmdbShowId, seasonNumber),
+    source,
   );
   const seasonsByAnilistId = new Map<number, AniListTvMedia>();
 
@@ -172,5 +218,5 @@ export const fetchTmdbSplitCourMergedSeasonDetails = async (
     buildEpisodes: buildEpisodesFromMedia,
   });
 
-  return withTmdbEpisodeMetadata(baseSeason, episodes, tmdbZeroSeason);
+  return withTmdbEpisodeMetadata(baseSeason, episodes, tmdbZeroSeason, source);
 };

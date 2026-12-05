@@ -5,16 +5,20 @@
 
 export type TmdbScrapeProviderId =
   | "direct"
-  | "videasy"
-  | "vidking"
   | "vidsrc"
   | "2embed"
   | "vidrock"
   | "bingr"
   | "vidlink"
   | "vidnest"
+  | "moviesapi"
   | "kisskh"
-  | "hexa"; // scrape implemented; disabled in TMDB_SCRAPE_PROVIDER_REGISTRY
+  | "cineruv"
+  | "vidzee"
+  | "vidsync"
+  | "framextv"
+  | "vidly"
+  | "hexa"; // scrape via scrapeProvider(); omitted from TMDB race (Playwright/Chromium Cap)
 
 export type AnimeScrapeProviderId =
   | "anizone"
@@ -24,29 +28,27 @@ export type AnimeScrapeProviderId =
   | "animeonsen"
   | "allmanga"
   | "animegg"
+  | "wco"
   | "justanime"
   | "kyren"
+  | "anikino"
   | "anikuro"
   | "animepahe"
   | "hentaini"
+  | "animetvplus"
   | "animekai"; // scrape implemented; disabled in ANIME_SCRAPE_PROVIDER_REGISTRY
 
 export type EmbedProviderId =
   | "vidsrc"
   | "vidsrc-mirror"
-  | "superembed"
   | "2embed"
-  | "111movies"
   | "vidnest"
   | "vidfast"
-  | "videasy"
-  | "vidking"
-  | "vixsrc"
   | "vidlink"
   | "vidcore"
-  | "1embed"
   | "vidlux"
-  | "hentaini";
+  | "hentaini"
+  | "anikino";
 
 export type ProviderCapabilities = {
   embed: boolean;
@@ -78,17 +80,9 @@ const provider = (
 });
 
 export const EMBED_PROVIDER_REGISTRY: ProviderDefinition[] = [
-  provider("vidsrc", "VidSrc", { embed: true, tmdbScrape: true }),
-  provider("vidking", "VidKing", { embed: true, tmdbScrape: true }),
+  provider("vidsrc", "VidSrc", { embed: true }),
   provider("vidsrc-mirror", "VidSrc Mirror", { embed: true }),
-  provider("superembed", "SuperEmbed", { embed: true }),
-  provider("111movies", "111Movies", { embed: true }),
   provider("vidfast", "VidFast", { embed: true }),
-  provider("videasy", "VidEasy", {
-    embed: true,
-    tmdbScrape: true,
-    animeEmbed: true,
-  }),
   provider("vidnest", "VidNest", {
     embed: true,
     tmdbScrape: true,
@@ -99,37 +93,36 @@ export const EMBED_PROVIDER_REGISTRY: ProviderDefinition[] = [
   provider("bingr", "Bingr", { embed: false, tmdbScrape: true }),
   provider("vidlink", "VidLink", { embed: true, tmdbScrape: true }),
   provider("vidcore", "VidCore", { embed: true }),
-  provider("1embed", "1Embed", { embed: true }),
   provider("vidlux", "VidLux", { embed: true }),
-  provider("vixsrc", "VixSrc", { embed: true }),
   provider("hentaini", "Hentaini", { embed: true, animeEmbed: true }),
+  provider("anikino", "AniKino", { embed: true, animeEmbed: true }),
 ];
 
 /**
  * Provider order from latency bench + reliability audits.
  * VidNest is late: several resolvers are slow, and tiny MP4 stubs are rejected.
  * KissKH covers Asian movie/drama catalogs the TMDB-id providers miss.
- * VixSrc is embed-only.
  */
 export const TMDB_SCRAPE_PROVIDER_REGISTRY: ProviderDefinition[] = [
   provider("direct", "Direct", { embed: false, tmdbScrape: true }),
-  provider("vidsrc", "VidSrc", { embed: true, tmdbScrape: true }),
-  provider("vidking", "VidKing", { embed: true, tmdbScrape: true }),
-  provider("videasy", "VidEasy", {
-    embed: true,
-    tmdbScrape: true,
-    animeEmbed: true,
-  }),
-  provider("vidlink", "VidLink", { embed: true, tmdbScrape: true }),
-  // hexa: keep scrapeHexa / hexa-cipher; omit from race until Cap/WASM egress is reliable
+  // MovieNerds is the same API, used as a host fallback inside scrapeCineruv.
+  provider("cineruv", "Cineruv", { embed: false, tmdbScrape: true }),
+  // one JSON GET for a labeled English file at 720p or higher.
+  provider("vidzee", "Vidzee", { embed: false, tmdbScrape: true }),
+  provider("vidsync", "VidSync", { embed: false, tmdbScrape: true }),
+  // hexa: Cap.js needs headed Chromium (hexa-wasm-session); keep scrapeHexa for manual/live tests only
   provider("vidrock", "VidRock", { embed: false, tmdbScrape: true }),
   provider("bingr", "Bingr", { embed: false, tmdbScrape: true }),
+  provider("moviesapi", "MoviesAPI", { embed: false, tmdbScrape: true }),
+  provider("vidlink", "VidLink", { embed: true, tmdbScrape: true }),
   provider("vidnest", "VidNest", {
     embed: true,
     tmdbScrape: true,
     animeEmbed: true,
   }),
   provider("kisskh", "KissKH", { embed: false, tmdbScrape: true }),
+  provider("framextv", "frameXTV", { embed: false, tmdbScrape: true }),
+  provider("vidly", "Vidly", { embed: false, tmdbScrape: true }),
   provider("2embed", "2Embed", { embed: true, tmdbScrape: true }),
 ];
 
@@ -152,9 +145,12 @@ export const ANIME_SCRAPE_PROVIDER_REGISTRY: ProviderDefinition[] = [
   provider("allmanga", "AllManga", { embed: false, animeScrape: true }),
   provider("animeonsen", "AnimeOnsen", { embed: false, animeScrape: true }),
   provider("animegg", "AnimeGG", { embed: false, animeScrape: true }),
+  provider("wco", "WCO", { embed: false, animeScrape: true }),
   provider("kyren", "Kyren", { embed: false, animeScrape: true }),
+  provider("anikino", "AniKino", { embed: true, animeScrape: true }),
   provider("justanime", "JustAnime", { embed: false, animeScrape: true }),
   provider("anipm", "ani.pm", { embed: false, animeScrape: true }),
+  provider("animetvplus", "animeTVplus", { embed: false, animeScrape: true }),
   provider("hentaigasm", "Hentaigasm", { embed: false, animeScrape: true }),
 ];
 

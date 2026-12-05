@@ -3,9 +3,18 @@ import {
   getCachedRawFlagsSync,
   readAdminFlagState,
 } from "@/lib/flags/flipt-client";
+import { resolveAnimeEntryRedirect } from "@/lib/server/anime-entry-redirect";
 import { proxy } from "@/proxy";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+
+vi.mock("@/lib/server/anime-entry-redirect", () => ({
+  ANIME_ENTRY_RESOLVED_HEADER: "x-anime-entry-resolved",
+  resolveAnimeEntryRedirect: vi.fn(async () => ({
+    href: null,
+    checked: true,
+  })),
+}));
 
 vi.mock("@/lib/flags/flipt-client", () => ({
   readAdminFlagState: vi.fn(async () => ({ ...DEFAULT_FLAG_VALUES })),
@@ -91,6 +100,30 @@ describe("proxy", () => {
     ]);
 
     expect(raced).toEqual({ kind: "done", status: 200 });
+  });
+
+  test("redirects an unmapped anime sequel before the page renders", async () => {
+    vi.mocked(resolveAnimeEntryRedirect).mockResolvedValueOnce({
+      href: "/anime/97940?season=2",
+      checked: true,
+    });
+
+    expect(
+      await getRedirectLocation(
+        "http://localhost:3000/anime/195604?autoplay=1",
+      ),
+    ).toBe("http://localhost:3000/anime/97940?autoplay=1&season=2");
+  });
+
+  test("keeps a checked anime root on its own url", async () => {
+    vi.mocked(resolveAnimeEntryRedirect).mockResolvedValueOnce({
+      href: null,
+      checked: true,
+    });
+
+    expect(await getRedirectLocation("http://localhost:3000/anime/97940")).toBe(
+      null,
+    );
   });
 
   test("redirects ffs host root to /ffs", async () => {

@@ -25,7 +25,7 @@ import type {
   ChapterMarker,
   HlsJsConfigPatch,
 } from "../types";
-import { Logger, LogLevel } from "../utils/Logger";
+import { isMoviDebugEnabled, Logger, LogLevel } from "../utils/Logger";
 import {
   chapterSegmentPercent,
   findChapterAtTime,
@@ -46,7 +46,12 @@ import {
 } from "./native-manifest-subtitles";
 
 import { SettingsStorage } from "../utils/SettingsStorage";
-import { QoECollector, beaconSink, type QoESink, type QoESession } from "../utils/QoE";
+import {
+  QoECollector,
+  beaconSink,
+  type QoESink,
+  type QoESession,
+} from "../utils/QoE";
 
 const TAG = "MoviElement";
 
@@ -231,8 +236,20 @@ export class MoviElement extends HTMLElement {
   // Pre-muxed video qualities declared via multiple <source> tags with
   // data-height / data-label. Lets the player drive a YouTube-style quality
   // menu for plain MP4 sources (where there's no HLS manifest to enumerate).
-  private _videoQualities: { src: string; type?: string; height: number; label: string; fps?: number; badge?: string }[] = [];
-  private _audioTracks: { src: string; type?: string; lang: string; label: string }[] = []; // Multi-language audio
+  private _videoQualities: {
+    src: string;
+    type?: string;
+    height: number;
+    label: string;
+    fps?: number;
+    badge?: string;
+  }[] = [];
+  private _audioTracks: {
+    src: string;
+    type?: string;
+    lang: string;
+    label: string;
+  }[] = []; // Multi-language audio
   private _subtitleTracks: {
     src: string;
     lang: string;
@@ -309,8 +326,8 @@ export class MoviElement extends HTMLElement {
   // mis-shift unrelated videos.
   private _subtitleDelay: number = 0;
   // User-customizable subtitle appearance. Applied as CSS variables on the
-  // host element so the shadow-DOM subtitle CSS can read them. Persisted
-  // to localStorage so the user's choice survives reloads.
+  // host element so the shadow-DOM subtitle CSS can read them. Kept
+  // only for the lifetime of this element.
   private _subtitleSettings: {
     sizeMult: number;
     color: string;
@@ -319,7 +336,7 @@ export class MoviElement extends HTMLElement {
   } = {
     sizeMult: 1,
     color: "#FFFFFF",
-    bgAlpha: 0.75,
+    bgAlpha: 0,
     edge: "shadow",
   };
   private _ambientMode: boolean = false;
@@ -375,10 +392,10 @@ export class MoviElement extends HTMLElement {
   private _aspectPinchDist: number = 0; // Two-finger pinch baseline (fullscreen aspect-fit)
   private _vrSuppressClick: boolean = false; // Swallow the click that ends a drag
   private _vrPadDragging: boolean = false; // On-screen joystick is being dragged
-  private _encrypted: boolean = false;   // Encrypted source mode
-  private _tokenUrl: string = "";        // Token endpoint for encrypted playback
-  private _videoUrl: string = "";        // Video endpoint for encrypted playback
-  private _videoId: string = "";         // Video ID for encrypted playback
+  private _encrypted: boolean = false; // Encrypted source mode
+  private _tokenUrl: string = ""; // Token endpoint for encrypted playback
+  private _videoUrl: string = ""; // Video endpoint for encrypted playback
+  private _videoId: string = ""; // Video ID for encrypted playback
   private _resumeSaveInterval: number | null = null; // Interval to save position
   // True while the initial postertime poster seek is in flight (until the
   // clock is reset back to 0). The poster seek lands in a "paused" state which
@@ -445,7 +462,9 @@ export class MoviElement extends HTMLElement {
           if (dataUrl && dataUrl.length > 32) {
             this._lastFrameSnapshot = dataUrl;
           }
-        } catch { /* tainted canvas */ }
+        } catch {
+          /* tainted canvas */
+        }
       }
       // Pre-emptively show the snapshot as a poster overlay. This way, when
       // the user returns the browser can't briefly paint a corrupt canvas
@@ -455,7 +474,9 @@ export class MoviElement extends HTMLElement {
       // Visible again. If the GL context is still alive, hide the snapshot
       // immediately. If it was lost, leave the snapshot up — handleContextLost
       // / handleContextRestored own the recovery teardown.
-      const gl = this.canvas?.getContext("webgl2") as WebGL2RenderingContext | null;
+      const gl = this.canvas?.getContext(
+        "webgl2",
+      ) as WebGL2RenderingContext | null;
       const lost = gl?.isContextLost?.() ?? false;
       if (!lost && this._contextLostTime === 0) {
         this._hideSnapshotPoster();
@@ -541,8 +562,10 @@ export class MoviElement extends HTMLElement {
     // throws `NotSupportedError: The result must not have attributes`.
     // Keyboard focus is enabled in connectedCallback instead. (issue #9)
 
-    // Set log level to INFO by default (change to DEBUG for troubleshooting)
-    Logger.setLevel(LogLevel.DEBUG);
+    // INFO unless the documented dev flag is set. DEBUG call sites stay.
+    Logger.setLevel(
+      isMoviDebugEnabled() ? LogLevel.DEBUG : LogLevel.INFO,
+    );
 
     // Create shadow DOM for encapsulation
     const shadowRoot = this.attachShadow({ mode: "open" });
@@ -667,7 +690,11 @@ export class MoviElement extends HTMLElement {
     // embedders can forward it without registering a JS sink.
     this._qoe.addSink((e) =>
       this.dispatchEvent(
-        new CustomEvent("movi-qoe", { detail: e, bubbles: true, composed: true }),
+        new CustomEvent("movi-qoe", {
+          detail: e,
+          bubbles: true,
+          composed: true,
+        }),
       ),
     );
 
@@ -1366,7 +1393,10 @@ export class MoviElement extends HTMLElement {
     unmuteOverlay.style.display = "none";
     // textContent + appendChild — no innerHTML to keep the security
     // hook happy and avoid an XSS surface even with a static template.
-    const unmuteSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const unmuteSvg = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "svg",
+    );
     unmuteSvg.setAttribute("viewBox", "0 0 24 24");
     unmuteSvg.setAttribute("fill", "none");
     unmuteSvg.setAttribute("stroke", "currentColor");
@@ -1439,10 +1469,12 @@ export class MoviElement extends HTMLElement {
     shadowRoot.appendChild(nerdStats);
 
     // Nerd stats close button
-    nerdStats.querySelector(".movi-nerd-stats-close")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.toggleNerdStats(shadowRoot);
-    });
+    nerdStats
+      .querySelector(".movi-nerd-stats-close")
+      ?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.toggleNerdStats(shadowRoot);
+      });
 
     // Create Timeline panel (separate from nerd stats)
     const timelinePanel = document.createElement("div");
@@ -1459,19 +1491,23 @@ export class MoviElement extends HTMLElement {
     shadowRoot.appendChild(timelinePanel);
 
     // Timeline close button
-    timelinePanel.querySelector(".movi-timeline-close")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this._timelineCancelled = true;
-      timelinePanel.style.display = "none";
-      this.focus();
-      // Only re-arm the auto-hide countdown if the bar is currently showing —
-      // that restarts the timer the open panel had suspended so a stuck bar
-      // fades during playback. Never surface a hidden bar here: showControls()
-      // on a hidden bar would fade it in and straight back out (a "flash").
-      if (!this.controlsContainer?.classList.contains("movi-controls-hidden")) {
-        this.showControls();
-      }
-    });
+    timelinePanel
+      .querySelector(".movi-timeline-close")
+      ?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._timelineCancelled = true;
+        timelinePanel.style.display = "none";
+        this.focus();
+        // Only re-arm the auto-hide countdown if the bar is currently showing —
+        // that restarts the timer the open panel had suspended so a stuck bar
+        // fades during playback. Never surface a hidden bar here: showControls()
+        // on a hidden bar would fade it in and straight back out (a "flash").
+        if (
+          !this.controlsContainer?.classList.contains("movi-controls-hidden")
+        ) {
+          this.showControls();
+        }
+      });
 
     // Create Resume Dialog
     const resumeDialog = document.createElement("div");
@@ -1486,35 +1522,39 @@ export class MoviElement extends HTMLElement {
     `;
     shadowRoot.appendChild(resumeDialog);
 
-    resumeDialog.querySelector(".movi-resume-yes")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const time = parseFloat(resumeDialog.dataset.time || "0");
-      resumeDialog.style.display = "none";
-      this.focus();
-      if (this.player && time > 0) {
-        // Wait for the seek to fully settle (state out of "seeking") before
-        // playing. seek()'s promise resolves once the demuxer.seek + processLoop
-        // are kicked off, but state stays "seeking" until the first frame syncs.
-        // Calling play() during "seeking" takes a deferred-resume shortcut that
-        // skips first-play init (sets _playStartTime, re-aligns demuxer, starts
-        // native audio); on a fresh paused load that path drops us back to t=0
-        // instead of the resume target. Awaiting "seeked" lets play() run the
-        // full first-play pipeline from a settled paused state.
-        const player = this.player;
-        const onSeeked = () => this.play().catch(() => {});
-        player.once("seeked", onSeeked);
-        player.seek(time).catch(() => {
-          player.off("seeked", onSeeked);
-        });
-      }
-    });
+    resumeDialog
+      .querySelector(".movi-resume-yes")
+      ?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const time = parseFloat(resumeDialog.dataset.time || "0");
+        resumeDialog.style.display = "none";
+        this.focus();
+        if (this.player && time > 0) {
+          // Wait for the seek to fully settle (state out of "seeking") before
+          // playing. seek()'s promise resolves once the demuxer.seek + processLoop
+          // are kicked off, but state stays "seeking" until the first frame syncs.
+          // Calling play() during "seeking" takes a deferred-resume shortcut that
+          // skips first-play init (sets _playStartTime, re-aligns demuxer, starts
+          // native audio); on a fresh paused load that path drops us back to t=0
+          // instead of the resume target. Awaiting "seeked" lets play() run the
+          // full first-play pipeline from a settled paused state.
+          const player = this.player;
+          const onSeeked = () => this.play().catch(() => {});
+          player.once("seeked", onSeeked);
+          player.seek(time).catch(() => {
+            player.off("seeked", onSeeked);
+          });
+        }
+      });
 
-    resumeDialog.querySelector(".movi-resume-no")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      resumeDialog.style.display = "none";
-      this.clearResumePosition();
-      this.focus();
-    });
+    resumeDialog
+      .querySelector(".movi-resume-no")
+      ?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        resumeDialog.style.display = "none";
+        this.clearResumePosition();
+        this.focus();
+      });
 
     // Move the selection ring to whichever button the pointer is over, so it
     // tracks the mouse the same way arrow keys move it — hovering Cancel puts
@@ -1529,7 +1569,9 @@ export class MoviElement extends HTMLElement {
       resumeYes?.classList.toggle("movi-resume-focused", btn === resumeYes);
       resumeNo?.classList.toggle("movi-resume-focused", btn === resumeNo);
     };
-    resumeYes?.addEventListener("pointerenter", () => focusResumeBtn(resumeYes));
+    resumeYes?.addEventListener("pointerenter", () =>
+      focusResumeBtn(resumeYes),
+    );
     resumeNo?.addEventListener("pointerenter", () => focusResumeBtn(resumeNo));
 
     // Create Keyboard Shortcuts Panel
@@ -1571,10 +1613,12 @@ export class MoviElement extends HTMLElement {
     `;
     shadowRoot.appendChild(shortcutsPanel);
 
-    shortcutsPanel.querySelector(".movi-shortcuts-close")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      shortcutsPanel.style.display = "none";
-    });
+    shortcutsPanel
+      .querySelector(".movi-shortcuts-close")
+      ?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        shortcutsPanel.style.display = "none";
+      });
 
     // Subtitle Cues Browser — full-cover modal listing every cue, with
     // search + click-to-seek. Useful for finding the exact dialogue
@@ -1600,10 +1644,12 @@ export class MoviElement extends HTMLElement {
     `;
     shadowRoot.appendChild(cuesPanel);
 
-    cuesPanel.querySelector(".movi-cues-close")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.closeCuesPanel();
-    });
+    cuesPanel
+      .querySelector(".movi-cues-close")
+      ?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.closeCuesPanel();
+      });
 
     // Setup control handlers
     this.setupControlHandlers(shadowRoot);
@@ -1668,24 +1714,20 @@ export class MoviElement extends HTMLElement {
     hdrBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.hdr = !this.hdr;
-      this.showOSD(
-        OSD.hdr,
-        this.hdr ? "HDR On" : "HDR Off",
-      );
+      this.showOSD(OSD.hdr, this.hdr ? "HDR On" : "HDR Off");
     });
 
     // Loop Toggle
     loopBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.loop = !this.loop;
-      this.showOSD(
-        OSD.loop,
-        this.loop ? "Loop On" : "Loop Off",
-      );
+      this.showOSD(OSD.loop, this.loop ? "Loop On" : "Loop Off");
     });
 
     // LIVE badge → jump to the live edge and resume.
-    const liveBadge = shadowRoot.querySelector(".movi-live-badge") as HTMLElement;
+    const liveBadge = shadowRoot.querySelector(
+      ".movi-live-badge",
+    ) as HTMLElement;
     liveBadge?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.player?.seekToLive?.();
@@ -1694,7 +1736,9 @@ export class MoviElement extends HTMLElement {
     });
 
     // Stable Audio Toggle
-    const stableAudioBtn = shadowRoot.querySelector(".movi-stable-audio-btn") as HTMLElement;
+    const stableAudioBtn = shadowRoot.querySelector(
+      ".movi-stable-audio-btn",
+    ) as HTMLElement;
     stableAudioBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       if (this.player) {
@@ -1873,7 +1917,9 @@ export class MoviElement extends HTMLElement {
       thumbnailTime.textContent = this.formatTime(time);
 
       // Show chapter title if hovering over a chapter
-      const chapterTitleEl = shadowRoot.querySelector(".movi-seek-chapter-title") as HTMLElement;
+      const chapterTitleEl = shadowRoot.querySelector(
+        ".movi-seek-chapter-title",
+      ) as HTMLElement;
       if (chapterTitleEl) {
         const chapters = this.player?.getChapters() ?? [];
         const chapter = findChapterAtTime(chapters, time);
@@ -2124,10 +2170,7 @@ export class MoviElement extends HTMLElement {
             // composedPath crosses shadow boundaries; evt.target alone gets
             // retargeted to the host, which makes every click look "outside".
             const path = evt.composedPath();
-            if (
-              !path.includes(volumeContainer) &&
-              !path.includes(volumeBtn)
-            ) {
+            if (!path.includes(volumeContainer) && !path.includes(volumeBtn)) {
               volumeContainer.classList.remove("active");
               document.removeEventListener("click", closeVolume);
             }
@@ -2302,7 +2345,8 @@ export class MoviElement extends HTMLElement {
     aspectRatioBtn?.addEventListener("click", (e) => {
       e.stopPropagation();
       const fits = ["contain", "cover", "fill", "zoom"] as const;
-      const current = this._objectFit === "control" ? this._currentFit : this._objectFit;
+      const current =
+        this._objectFit === "control" ? this._currentFit : this._objectFit;
       const idx = fits.indexOf(current as any);
       const next = fits[(idx + 1) % fits.length];
       if (this._objectFit === "control") {
@@ -2311,8 +2355,14 @@ export class MoviElement extends HTMLElement {
         this._objectFit = next;
       }
       this.updateFitMode();
-      const labels: Record<string, string> = { contain: "Fit", cover: "Fill", fill: "Stretch", zoom: "Zoom" };
-      const osdSvg = MoviElement.ASPECT_ICONS[next] || MoviElement.ASPECT_ICONS.contain;
+      const labels: Record<string, string> = {
+        contain: "Fit",
+        cover: "Fill",
+        fill: "Stretch",
+        zoom: "Zoom",
+      };
+      const osdSvg =
+        MoviElement.ASPECT_ICONS[next] || MoviElement.ASPECT_ICONS.contain;
       this.showOSD(
         `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${osdSvg}</svg>`,
         labels[next],
@@ -2350,11 +2400,9 @@ export class MoviElement extends HTMLElement {
       }
     });
 
-    // Refresh disabled/visible state of speed options whenever the menu opens —
-    // 8K+ sources cap at 1.5x because hardware decoders genuinely can't
-    // sustain ≥120 effective fps decode at 8K (decoder errors and stalls
-    // regardless of buffer tuning). 4K handles 2x fine on modern hw.
-    // getMaxAllowedRate() returns the active source's ceiling.
+    // Refresh disabled/visible state of speed options whenever the menu opens.
+    // getMaxAllowedRate() is the ceiling. The old 8K 1.5x cap is gone; every
+    // source currently allows 2x. agent-policy.test.ts locks that return.
     const refreshSpeedMenu = () => {
       const maxRate = this.getMaxAllowedRate();
       shadowRoot.querySelectorAll(".movi-speed-item").forEach((item) => {
@@ -2363,9 +2411,7 @@ export class MoviElement extends HTMLElement {
         const blocked = speed > maxRate;
         el.style.opacity = blocked ? "0.4" : "";
         el.style.pointerEvents = blocked ? "none" : "";
-        el.title = blocked
-          ? "Not available for this source (8K+ tops out at 1.5x)"
-          : "";
+        el.title = blocked ? "Not available for this source" : "";
       });
     };
     speedBtn?.addEventListener("click", () => {
@@ -2379,13 +2425,12 @@ export class MoviElement extends HTMLElement {
     shadowRoot.querySelectorAll(".movi-speed-item").forEach((item) => {
       item.addEventListener("click", (e) => {
         e.stopPropagation();
-        const requested = parseFloat((item as HTMLElement).dataset.speed || "1");
+        const requested = parseFloat(
+          (item as HTMLElement).dataset.speed || "1",
+        );
         const speed = Math.min(requested, this.getMaxAllowedRate());
         this.playbackRate = speed;
-        this.showOSD(
-          OSD.speed,
-          `Speed ${speed}x`,
-        );
+        this.showOSD(OSD.speed, `Speed ${speed}x`);
         this.setBottomMenuOpen(speedMenu, false);
       });
     });
@@ -2644,7 +2689,11 @@ export class MoviElement extends HTMLElement {
           this.updateCanvasSize();
         });
       });
-      this.dispatchEvent(new CustomEvent("fullscreenchange", { detail: { fullscreen: isFullscreen } }));
+      this.dispatchEvent(
+        new CustomEvent("fullscreenchange", {
+          detail: { fullscreen: isFullscreen },
+        }),
+      );
     });
 
     // Show/hide controls - use a flag to track if mouse is over controls
@@ -3161,7 +3210,11 @@ export class MoviElement extends HTMLElement {
               const dy = t.clientY - this._vrLastY;
               this._vrLastX = t.clientX;
               this._vrLastY = t.clientY;
-              this.player?.nudgeVR360(dx, dy, this.getBoundingClientRect().height);
+              this.player?.nudgeVR360(
+                dx,
+                dy,
+                this.getBoundingClientRect().height,
+              );
               this._vrPinchDist = 0;
             } else if (e.touches.length === 2) {
               const dist = Math.hypot(
@@ -3442,8 +3495,12 @@ export class MoviElement extends HTMLElement {
     });
 
     // ── On-screen pan joystick (the YouTube-style compass, desktop only) ──
-    const pad = shadowRoot.querySelector(".movi-vr360-pad") as HTMLElement | null;
-    const knob = pad?.querySelector(".movi-vr360-pad-knob") as HTMLElement | null;
+    const pad = shadowRoot.querySelector(
+      ".movi-vr360-pad",
+    ) as HTMLElement | null;
+    const knob = pad?.querySelector(
+      ".movi-vr360-pad-knob",
+    ) as HTMLElement | null;
     if (pad && knob) {
       const RADIUS = 22; // max knob travel from centre (px)
       let padDragging = false;
@@ -3625,7 +3682,10 @@ export class MoviElement extends HTMLElement {
 
     const attr = this.getAttribute("vr");
     const forced = attr !== null;
-    const tokens = (attr ?? "").toLowerCase().split(/[\s,]+/).filter(Boolean);
+    const tokens = (attr ?? "")
+      .toLowerCase()
+      .split(/[\s,]+/)
+      .filter(Boolean);
     const has = (t: string) => tokens.includes(t);
 
     // Stereographic "little planet" is a standalone full-360 layout — it
@@ -3680,7 +3740,8 @@ export class MoviElement extends HTMLElement {
       (e) => {
         const t = e.composedPath()[0] as HTMLElement | undefined;
         if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-        if (document.activeElement !== this) this.focus({ preventScroll: true });
+        if (document.activeElement !== this)
+          this.focus({ preventScroll: true });
       },
       true,
     );
@@ -3707,10 +3768,16 @@ export class MoviElement extends HTMLElement {
       }
 
       // Resume dialog keyboard navigation
-      const resumeDialog = this.shadowRoot?.querySelector(".movi-resume-dialog") as HTMLElement;
+      const resumeDialog = this.shadowRoot?.querySelector(
+        ".movi-resume-dialog",
+      ) as HTMLElement;
       if (resumeDialog && resumeDialog.style.display !== "none") {
-        const yesBtn = resumeDialog.querySelector(".movi-resume-yes") as HTMLElement;
-        const noBtn = resumeDialog.querySelector(".movi-resume-no") as HTMLElement;
+        const yesBtn = resumeDialog.querySelector(
+          ".movi-resume-yes",
+        ) as HTMLElement;
+        const noBtn = resumeDialog.querySelector(
+          ".movi-resume-no",
+        ) as HTMLElement;
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
           // Toggle focus between Resume and Cancel
@@ -3721,7 +3788,9 @@ export class MoviElement extends HTMLElement {
           return;
         } else if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          const focused = resumeDialog.querySelector(".movi-resume-focused") as HTMLElement;
+          const focused = resumeDialog.querySelector(
+            ".movi-resume-focused",
+          ) as HTMLElement;
           (focused || yesBtn)?.click();
           return;
         } else if (e.key === "Escape") {
@@ -3732,14 +3801,20 @@ export class MoviElement extends HTMLElement {
       }
 
       // Timeline navigation — intercept when timeline is open
-      const timelinePanel = this.shadowRoot?.querySelector(".movi-timeline-panel") as HTMLElement;
+      const timelinePanel = this.shadowRoot?.querySelector(
+        ".movi-timeline-panel",
+      ) as HTMLElement;
       if (timelinePanel && timelinePanel.style.display !== "none") {
         if (e.key === "Escape") {
           e.preventDefault();
           this.toggleTimeline();
           return;
         }
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Enter") {
+        if (
+          e.key === "ArrowLeft" ||
+          e.key === "ArrowRight" ||
+          e.key === "Enter"
+        ) {
           e.preventDefault();
           const items = timelinePanel.querySelectorAll(".movi-timeline-item");
           if (items.length === 0) return;
@@ -3747,7 +3822,9 @@ export class MoviElement extends HTMLElement {
           // Find currently selected item
           let selectedIdx = -1;
           items.forEach((item, i) => {
-            if ((item as HTMLElement).classList.contains("movi-timeline-selected")) {
+            if (
+              (item as HTMLElement).classList.contains("movi-timeline-selected")
+            ) {
               selectedIdx = i;
             }
           });
@@ -3763,11 +3840,17 @@ export class MoviElement extends HTMLElement {
           }
 
           // Update selection
-          items.forEach((item) => (item as HTMLElement).classList.remove("movi-timeline-selected"));
+          items.forEach((item) =>
+            (item as HTMLElement).classList.remove("movi-timeline-selected"),
+          );
           if (selectedIdx >= 0) {
             const selected = items[selectedIdx] as HTMLElement;
             selected.classList.add("movi-timeline-selected");
-            selected.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+            selected.scrollIntoView({
+              behavior: "smooth",
+              block: "nearest",
+              inline: "center",
+            });
           }
           return;
         }
@@ -3786,7 +3869,10 @@ export class MoviElement extends HTMLElement {
         // single audio-mode chokepoint, and the h case no-ops because the
         // hdr-toggle item is display:none for non-HDR (audio) content.
         const VIDEO_ONLY_KEYS = "aprgstv";
-        if (e.key.length === 1 && VIDEO_ONLY_KEYS.includes(e.key.toLowerCase())) {
+        if (
+          e.key.length === 1 &&
+          VIDEO_ONLY_KEYS.includes(e.key.toLowerCase())
+        ) {
           return;
         }
       }
@@ -3874,9 +3960,7 @@ export class MoviElement extends HTMLElement {
           e.preventDefault();
           this.muted = !this.muted;
           this.showOSD(
-            this.muted
-              ? OSD.muted
-              : OSD.unmuted,
+            this.muted ? OSD.muted : OSD.unmuted,
             this.muted ? "Muted" : "Unmuted",
           );
           break;
@@ -3885,10 +3969,7 @@ export class MoviElement extends HTMLElement {
           // S: Snapshot
           e.preventDefault();
           this.takeSnapshot();
-          this.showOSD(
-            OSD.snapshot,
-            "Snapshot",
-          );
+          this.showOSD(OSD.snapshot, "Snapshot");
           break;
         case "f":
         case "F":
@@ -3924,7 +4005,9 @@ export class MoviElement extends HTMLElement {
               `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
               `${deg}°`,
             );
-            const statusEl = this.contextMenuRoot().querySelector(".movi-rotate-status");
+            const statusEl = this.contextMenuRoot().querySelector(
+              ".movi-rotate-status",
+            );
             if (statusEl) statusEl.textContent = `${deg}°`;
             this.syncThumbnailRotation(deg);
           }
@@ -3935,7 +4018,10 @@ export class MoviElement extends HTMLElement {
           e.preventDefault();
           {
             const fits = ["contain", "cover", "fill", "zoom"] as const;
-            const current = this._objectFit === "control" ? this._currentFit : this._objectFit;
+            const current =
+              this._objectFit === "control"
+                ? this._currentFit
+                : this._objectFit;
             const idx = fits.indexOf(current as any);
             const next = fits[(idx + 1) % fits.length];
             if (this._objectFit === "control") {
@@ -3945,8 +4031,15 @@ export class MoviElement extends HTMLElement {
             }
             this.updateFitMode();
             this.updateAspectRatioIcon();
-            const labels: Record<string, string> = { contain: "Fit", cover: "Fill", fill: "Stretch", zoom: "Zoom" };
-            const osdSvg = MoviElement.ASPECT_ICONS[next] || MoviElement.ASPECT_ICONS.contain;
+            const labels: Record<string, string> = {
+              contain: "Fit",
+              cover: "Fill",
+              fill: "Stretch",
+              zoom: "Zoom",
+            };
+            const osdSvg =
+              MoviElement.ASPECT_ICONS[next] ||
+              MoviElement.ASPECT_ICONS.contain;
             this.showOSD(
               `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${osdSvg}</svg>`,
               labels[next],
@@ -3958,10 +4051,7 @@ export class MoviElement extends HTMLElement {
           // L: Toggle loop
           e.preventDefault();
           this.loop = !this.loop;
-          this.showOSD(
-            OSD.loop,
-            this.loop ? "Loop On" : "Loop Off",
-          );
+          this.showOSD(OSD.loop, this.loop ? "Loop On" : "Loop Off");
           break;
         case "v":
         case "V":
@@ -4052,14 +4142,18 @@ export class MoviElement extends HTMLElement {
           // would just surface a misleading OSD readout.
           e.preventDefault();
           if (!this.player || !this.player.isFileSource()) break;
-          const hasActiveMuxed = !!this.player.trackManager.getActiveSubtitleTrack();
-          const hasActiveExt = this.player.getSubtitleLangs().some((t) => t.active);
+          const hasActiveMuxed =
+            !!this.player.trackManager.getActiveSubtitleTrack();
+          const hasActiveExt = this.player
+            .getSubtitleLangs()
+            .some((t) => t.active);
           if (!hasActiveMuxed && !hasActiveExt) break;
           const step = 0.1;
           const direction = e.key === "z" || e.key === "Z" ? -1 : 1;
           // Round to 3 decimals to keep the displayed value stable across
           // many presses despite floating-point accumulation.
-          const next = Math.round((this._subtitleDelay + direction * step) * 1000) / 1000;
+          const next =
+            Math.round((this._subtitleDelay + direction * step) * 1000) / 1000;
           this.subtitleDelay = next;
           const formatted =
             next === 0 ? "0s" : `${next > 0 ? "+" : ""}${next.toFixed(2)}s`;
@@ -4076,10 +4170,22 @@ export class MoviElement extends HTMLElement {
             const bIcon = OSD.audio;
 
             // Build unified list: muxed first, then external
-            type AudioEntry = { type: "muxed"; id: number; label: string; langCode: string } | { type: "ext"; lang: string; label: string; langCode: string };
+            type AudioEntry =
+              | { type: "muxed"; id: number; label: string; langCode: string }
+              | { type: "ext"; lang: string; label: string; langCode: string };
             const allAudio: AudioEntry[] = [
-              ...bMuxed.map((t) => ({ type: "muxed" as const, id: t.id, label: t.label || t.language || `Audio ${t.id}`, langCode: t.language?.toUpperCase() || "" })),
-              ...bExternal.map((t) => ({ type: "ext" as const, lang: t.lang, label: t.label, langCode: t.lang.toUpperCase() })),
+              ...bMuxed.map((t) => ({
+                type: "muxed" as const,
+                id: t.id,
+                label: t.label || t.language || `Audio ${t.id}`,
+                langCode: t.language?.toUpperCase() || "",
+              })),
+              ...bExternal.map((t) => ({
+                type: "ext" as const,
+                lang: t.lang,
+                label: t.label,
+                langCode: t.lang.toUpperCase(),
+              })),
             ];
 
             if (allAudio.length > 1) {
@@ -4088,10 +4194,15 @@ export class MoviElement extends HTMLElement {
               let curIdx = -1;
               if (isNative) {
                 const activeLang = bExternal.find((t) => t.active)?.lang;
-                curIdx = allAudio.findIndex((a) => a.type === "ext" && a.lang === activeLang);
+                curIdx = allAudio.findIndex(
+                  (a) => a.type === "ext" && a.lang === activeLang,
+                );
               } else {
-                const activeId = this.player.trackManager.getActiveAudioTrack()?.id;
-                curIdx = allAudio.findIndex((a) => a.type === "muxed" && a.id === activeId);
+                const activeId =
+                  this.player.trackManager.getActiveAudioTrack()?.id;
+                curIdx = allAudio.findIndex(
+                  (a) => a.type === "muxed" && a.id === activeId,
+                );
               }
               const nextIdx = (curIdx + 1) % allAudio.length;
               const next = allAudio[nextIdx];
@@ -4099,11 +4210,17 @@ export class MoviElement extends HTMLElement {
               if (next.type === "ext") {
                 this.player.selectAudioLang(next.lang);
               } else {
-                if (this.player.isNativeAudioActive()) this.player.useMuxedAudio();
+                if (this.player.isNativeAudioActive())
+                  this.player.useMuxedAudio();
                 this.player.selectAudioTrack(next.id);
               }
-              const audioOsdLabel = next.langCode ? `${next.label} [${next.langCode}]` : next.label;
-              this.showOSD(bIcon, `${audioOsdLabel} (${nextIdx + 1}/${allAudio.length})`);
+              const audioOsdLabel = next.langCode
+                ? `${next.label} [${next.langCode}]`
+                : next.label;
+              this.showOSD(
+                bIcon,
+                `${audioOsdLabel} (${nextIdx + 1}/${allAudio.length})`,
+              );
               this.updateAudioTrackMenu();
             }
           }
@@ -4113,13 +4230,12 @@ export class MoviElement extends HTMLElement {
           // H: Toggle HDR mode (only if content is HDR)
           e.preventDefault();
           {
-            const hdrItem = this.shadowRoot?.querySelector('.movi-context-menu-item[data-action="hdr-toggle"]') as HTMLElement;
+            const hdrItem = this.shadowRoot?.querySelector(
+              '.movi-context-menu-item[data-action="hdr-toggle"]',
+            ) as HTMLElement;
             if (hdrItem && hdrItem.style.display !== "none") {
               this.hdr = !this.hdr;
-              this.showOSD(
-                OSD.hdr,
-                this.hdr ? "HDR On" : "HDR Off",
-              );
+              this.showOSD(OSD.hdr, this.hdr ? "HDR On" : "HDR Off");
             }
           }
           break;
@@ -4152,14 +4268,16 @@ export class MoviElement extends HTMLElement {
           e.preventDefault();
           {
             const maxRate = this.getMaxAllowedRate();
-            const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].filter(s => s <= maxRate);
-            const curIdx = speeds.findIndex(s => s >= this._playbackRate);
-            const nextIdx = Math.min((curIdx === -1 ? 3 : curIdx) + 1, speeds.length - 1);
-            this.playbackRate = speeds[nextIdx];
-            this.showOSD(
-              OSD.speed,
-              `Speed ${this._playbackRate}x`,
+            const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].filter(
+              (s) => s <= maxRate,
             );
+            const curIdx = speeds.findIndex((s) => s >= this._playbackRate);
+            const nextIdx = Math.min(
+              (curIdx === -1 ? 3 : curIdx) + 1,
+              speeds.length - 1,
+            );
+            this.playbackRate = speeds[nextIdx];
+            this.showOSD(OSD.speed, `Speed ${this._playbackRate}x`);
           }
           break;
         case "-":
@@ -4167,22 +4285,25 @@ export class MoviElement extends HTMLElement {
           e.preventDefault();
           {
             const maxRate = this.getMaxAllowedRate();
-            const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].filter(s => s <= maxRate);
-            const curIdx = speeds.findIndex(s => s >= this._playbackRate);
+            const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].filter(
+              (s) => s <= maxRate,
+            );
+            const curIdx = speeds.findIndex((s) => s >= this._playbackRate);
             const nextIdx = Math.max((curIdx === -1 ? 3 : curIdx) - 1, 0);
             this.playbackRate = speeds[nextIdx];
-            this.showOSD(
-              OSD.speed,
-              `Speed ${this._playbackRate}x`,
-            );
+            this.showOSD(OSD.speed, `Speed ${this._playbackRate}x`);
           }
           break;
         case "?":
           // ?: Show keyboard shortcuts
           e.preventDefault();
           {
-            const panel = this.shadowRoot?.querySelector(".movi-shortcuts-panel") as HTMLElement;
-            if (panel) panel.style.display = panel.style.display === "none" ? "flex" : "none";
+            const panel = this.shadowRoot?.querySelector(
+              ".movi-shortcuts-panel",
+            ) as HTMLElement;
+            if (panel)
+              panel.style.display =
+                panel.style.display === "none" ? "flex" : "none";
           }
           break;
         case "0":
@@ -4224,7 +4345,7 @@ export class MoviElement extends HTMLElement {
       }
     });
 
-    // NYUMATFLIX: skip tabindex on custom element (focus trap in embed shells)
+    // TVTVME: skip tabindex on custom element (focus trap in embed shells)
     void 0;
 
     // Record every touch on the player so the synthetic mouse events the
@@ -4365,10 +4486,9 @@ export class MoviElement extends HTMLElement {
       // Refined gate: allow context menu unless the click is on a real
       // button, the progress bar, or the menu itself.
       const inStripMode = this.classList.contains("movi-audio-strip");
-      const isOnInteractive =
-        !!shadowTarget?.closest(
-          ".movi-btn, .movi-progress-container, .movi-volume-slider, .movi-context-menu",
-        );
+      const isOnInteractive = !!shadowTarget?.closest(
+        ".movi-btn, .movi-progress-container, .movi-volume-slider, .movi-context-menu",
+      );
       const blockMenu = inStripMode
         ? isOnInteractive
         : shadowTarget &&
@@ -4445,9 +4565,11 @@ export class MoviElement extends HTMLElement {
           contextMenu.style.visibility = "visible";
           let fx = e.clientX;
           let fy = e.clientY;
-          if (fx + menuWidth > window.innerWidth) fx = window.innerWidth - menuWidth - 10;
+          if (fx + menuWidth > window.innerWidth)
+            fx = window.innerWidth - menuWidth - 10;
           if (fx < 10) fx = 10;
-          if (fy + menuHeight > window.innerHeight) fy = window.innerHeight - menuHeight - 10;
+          if (fy + menuHeight > window.innerHeight)
+            fy = window.innerHeight - menuHeight - 10;
           if (fy < 10) fy = 10;
           contextMenu.style.left = `${fx}px`;
           contextMenu.style.top = `${fy}px`;
@@ -4842,7 +4964,9 @@ export class MoviElement extends HTMLElement {
           submenu.classList.add("movi-context-menu-submenu-visible");
         }
       } else if (action === "fit") {
-        const submenu = shadowRoot.querySelector('.movi-context-menu-submenu[data-submenu="fit"]') as HTMLElement;
+        const submenu = shadowRoot.querySelector(
+          '.movi-context-menu-submenu[data-submenu="fit"]',
+        ) as HTMLElement;
         if (submenu) {
           this.syncFitSubmenuActive(submenu); // touch: reflect current fit
           contextMenu.scrollTop = 0;
@@ -4860,13 +4984,12 @@ export class MoviElement extends HTMLElement {
       } else if (audioLang !== undefined) {
         // Select native audio language track
         if (this.player) {
-          const langTrack = this.player.getAudioLangs().find(t => t.lang === audioLang);
+          const langTrack = this.player
+            .getAudioLangs()
+            .find((t) => t.lang === audioLang);
           this.player.selectAudioLang(audioLang);
           this.updateAudioTrackMenu();
-          this.showOSD(
-            OSD.audio,
-            langTrack?.label || audioLang,
-          );
+          this.showOSD(OSD.audio, langTrack?.label || audioLang);
         }
         hideContextMenu();
       } else if (audioTrackId !== undefined) {
@@ -4878,7 +5001,9 @@ export class MoviElement extends HTMLElement {
           }
           this.player.selectAudioTrack(trackId);
           this.updateAudioTrackMenu();
-          const trk = this.player.getAudioTracks().find(t => t.id === trackId);
+          const trk = this.player
+            .getAudioTracks()
+            .find((t) => t.id === trackId);
           this.showOSD(
             OSD.audio,
             trk?.label || trk?.language || `Audio ${trackId}`,
@@ -4951,7 +5076,8 @@ export class MoviElement extends HTMLElement {
                 .getSubtitleTracks()
                 .find((t) => t.id === trackId);
               const ctxSubLang = trk?.language?.toUpperCase() || "";
-              const ctxSubLabel = trk?.label || ctxSubLang || `Subtitle ${trackId}`;
+              const ctxSubLabel =
+                trk?.label || ctxSubLang || `Subtitle ${trackId}`;
               const ctxSubOsd =
                 ctxSubLang && ctxSubLabel !== ctxSubLang
                   ? `${ctxSubLabel} [${ctxSubLang}]`
@@ -4982,13 +5108,14 @@ export class MoviElement extends HTMLElement {
           .forEach((el) => el.classList.remove("movi-context-menu-active"));
         item.classList.add("movi-context-menu-active");
 
-        this.showOSD(
-          OSD.speed,
-          `Speed ${playbackSpeed}x`,
-        );
+        this.showOSD(OSD.speed, `Speed ${playbackSpeed}x`);
         hideContextMenu();
       } else if (item.dataset.fit) {
-        const fitMode = item.dataset.fit as "contain" | "cover" | "fill" | "zoom";
+        const fitMode = item.dataset.fit as
+          | "contain"
+          | "cover"
+          | "fill"
+          | "zoom";
         if (this._objectFit === "control") {
           this._currentFit = fitMode;
         } else {
@@ -5007,7 +5134,12 @@ export class MoviElement extends HTMLElement {
         item.classList.add("movi-context-menu-active");
         // Update the new context menu status too
         const aspectStatus = shadowRoot.querySelector(".movi-aspect-status");
-        const fitLabels: Record<string, string> = { contain: "Fit", cover: "Fill", fill: "Stretch", zoom: "Zoom" };
+        const fitLabels: Record<string, string> = {
+          contain: "Fit",
+          cover: "Fill",
+          fill: "Stretch",
+          zoom: "Zoom",
+        };
         if (aspectStatus) {
           aspectStatus.textContent = fitLabels[fitMode] || fitMode;
         }
@@ -5020,29 +5152,22 @@ export class MoviElement extends HTMLElement {
         hideContextMenu();
       } else if (action === "hdr-toggle") {
         this.hdr = !this.hdr;
-        this.showOSD(
-          OSD.hdr,
-          this.hdr ? "HDR On" : "HDR Off",
-        );
+        this.showOSD(OSD.hdr, this.hdr ? "HDR On" : "HDR Off");
         hideContextMenu();
       } else if (action === "rotate-video") {
         if (this.player && !this._pipWindow) {
           const deg = this.player.rotateVideo();
-          const statusEl = this.contextMenuRoot().querySelector(".movi-rotate-status");
+          const statusEl = this.contextMenuRoot().querySelector(
+            ".movi-rotate-status",
+          );
           if (statusEl) statusEl.textContent = `${deg}°`;
           this.syncThumbnailRotation(deg);
-          this.showOSD(
-            OSD.rotate,
-            `Rotate ${deg}°`,
-          );
+          this.showOSD(OSD.rotate, `Rotate ${deg}°`);
         }
         hideContextMenu();
       } else if (action === "loop-toggle") {
         this.loop = !this.loop;
-        this.showOSD(
-          OSD.loop,
-          this.loop ? "Loop On" : "Loop Off",
-        );
+        this.showOSD(OSD.loop, this.loop ? "Loop On" : "Loop Off");
         hideContextMenu();
       } else if (action === "stable-audio-toggle") {
         if (this.player) {
@@ -5069,7 +5194,8 @@ export class MoviElement extends HTMLElement {
           ".movi-shortcuts-panel",
         ) as HTMLElement;
         if (panel) {
-          panel.style.display = panel.style.display === "none" ? "flex" : "none";
+          panel.style.display =
+            panel.style.display === "none" ? "flex" : "none";
         }
         hideContextMenu();
       } else if (action === "timeline") {
@@ -5083,10 +5209,7 @@ export class MoviElement extends HTMLElement {
         hideContextMenu();
       } else if (action === "snapshot") {
         this.takeSnapshot();
-        this.showOSD(
-          OSD.snapshot,
-          "Snapshot",
-        );
+        this.showOSD(OSD.snapshot, "Snapshot");
         hideContextMenu();
       }
     };
@@ -5182,17 +5305,20 @@ export class MoviElement extends HTMLElement {
       if (audioTracks.length > 0) {
         html += audioTracks
           .map((track) => {
-            const isActive = !ctxIsNativeActive && activeAudioTrack?.id === track.id;
+            const isActive =
+              !ctxIsNativeActive && activeAudioTrack?.id === track.id;
             const label = track.label || `Audio ${track.id}`;
             const infoParts: string[] = [];
             if (track.language) {
-              const langCode = track.language.length >= 2
-                ? track.language.substring(0, 3).toUpperCase()
-                : track.language.toUpperCase();
+              const langCode =
+                track.language.length >= 2
+                  ? track.language.substring(0, 3).toUpperCase()
+                  : track.language.toUpperCase();
               infoParts.push(langCode);
             }
             if (track.channels) infoParts.push(`${track.channels}ch`);
-            const info = infoParts.length > 0 ? ` (${infoParts.join(" • ")})` : "";
+            const info =
+              infoParts.length > 0 ? ` (${infoParts.join(" • ")})` : "";
             const activeClass = isActive ? " movi-context-menu-active" : "";
             return `<div class="movi-context-menu-item${activeClass}" data-audio-track-id="${track.id}">${label}${info}</div>`;
           })
@@ -5257,13 +5383,18 @@ export class MoviElement extends HTMLElement {
         ".movi-context-menu-subtitle-filled",
       ) as HTMLElement;
 
-      const ctxSubActive = activeSubtitleTrack !== null || ctxAnyExternalSubActive;
+      const ctxSubActive =
+        activeSubtitleTrack !== null || ctxAnyExternalSubActive;
       if (ctxSubActive) {
-        if (contextMenuSubtitleIcon) contextMenuSubtitleIcon.style.display = "none";
-        if (contextMenuSubtitleFilledIcon) contextMenuSubtitleFilledIcon.style.display = "block";
+        if (contextMenuSubtitleIcon)
+          contextMenuSubtitleIcon.style.display = "none";
+        if (contextMenuSubtitleFilledIcon)
+          contextMenuSubtitleFilledIcon.style.display = "block";
       } else {
-        if (contextMenuSubtitleIcon) contextMenuSubtitleIcon.style.display = "block";
-        if (contextMenuSubtitleFilledIcon) contextMenuSubtitleFilledIcon.style.display = "none";
+        if (contextMenuSubtitleIcon)
+          contextMenuSubtitleIcon.style.display = "block";
+        if (contextMenuSubtitleFilledIcon)
+          contextMenuSubtitleFilledIcon.style.display = "none";
       }
 
       const ctxOffActive = !activeSubtitleTrack && !ctxAnyExternalSubActive;
@@ -5340,9 +5471,14 @@ export class MoviElement extends HTMLElement {
     });
 
     // Disable rotate during PiP
-    const rotateItem = contextMenu.querySelector('.movi-context-menu-item[data-action="rotate-video"]');
+    const rotateItem = contextMenu.querySelector(
+      '.movi-context-menu-item[data-action="rotate-video"]',
+    );
     if (rotateItem) {
-      rotateItem.classList.toggle("movi-context-menu-disabled", !!this._pipWindow);
+      rotateItem.classList.toggle(
+        "movi-context-menu-disabled",
+        !!this._pipWindow,
+      );
     }
   }
 
@@ -5415,7 +5551,9 @@ export class MoviElement extends HTMLElement {
         const originTop = useViewport ? 0 : playerRect.top;
         const boundsLeft = useViewport ? 0 : playerRect.left;
         const boundsRight = useViewport ? window.innerWidth : playerRect.right;
-        const boundsBottom = useViewport ? window.innerHeight : playerRect.bottom;
+        const boundsBottom = useViewport
+          ? window.innerHeight
+          : playerRect.bottom;
 
         const spaceOnRight = boundsRight - menuRect.right;
         const spaceOnLeft = menuRect.left - boundsLeft;
@@ -5580,7 +5718,10 @@ export class MoviElement extends HTMLElement {
   private _pipWindow: Window | null = null;
 
   private restorePiPCanvas(): void {
-    Logger.info(TAG, `restorePiPCanvas called — _pipWindow: ${!!this._pipWindow}, canvas: ${!!this.canvas}, shadowRoot: ${!!this.shadowRoot}`);
+    Logger.info(
+      TAG,
+      `restorePiPCanvas called — _pipWindow: ${!!this._pipWindow}, canvas: ${!!this.canvas}, shadowRoot: ${!!this.shadowRoot}`,
+    );
     if (!this._pipWindow) {
       Logger.info(TAG, "restorePiPCanvas: already restored, skipping");
       return;
@@ -5591,7 +5732,10 @@ export class MoviElement extends HTMLElement {
     const canvas = this.canvas;
     const sr = this.shadowRoot;
     if (!canvas || !sr) {
-      Logger.warn(TAG, `restorePiPCanvas: missing canvas=${!!canvas} shadowRoot=${!!sr}`);
+      Logger.warn(
+        TAG,
+        `restorePiPCanvas: missing canvas=${!!canvas} shadowRoot=${!!sr}`,
+      );
       return;
     }
 
@@ -5603,7 +5747,10 @@ export class MoviElement extends HTMLElement {
       Logger.info(TAG, "restorePiPCanvas: canvas already in shadowRoot");
     }
 
-    Logger.info(TAG, `restorePiPCanvas: canvas isConnected=${canvas.isConnected}`);
+    Logger.info(
+      TAG,
+      `restorePiPCanvas: canvas isConnected=${canvas.isConnected}`,
+    );
 
     // Invalidate the cached host dimensions so updateCanvasSize() actually
     // re-runs the resize. While in PiP, resizeInPiP() set canvas.width to
@@ -5618,7 +5765,10 @@ export class MoviElement extends HTMLElement {
     // Restore original size
     requestAnimationFrame(() => {
       this.updateCanvasSize();
-      Logger.info(TAG, `restorePiPCanvas: after resize — ${this.canvas?.width}x${this.canvas?.height}`);
+      Logger.info(
+        TAG,
+        `restorePiPCanvas: after resize — ${this.canvas?.width}x${this.canvas?.height}`,
+      );
     });
     Logger.info(TAG, "PiP closed, canvas restored");
   }
@@ -5634,9 +5784,13 @@ export class MoviElement extends HTMLElement {
       Logger.info(TAG, "togglePiP: closing PiP, restoring canvas first");
       const win = this._pipWindow;
       this.restorePiPCanvas();
-      try { win.close(); } catch (_) {}
+      try {
+        win.close();
+      } catch (_) {}
       Logger.info(TAG, "togglePiP: PiP window closed");
-      this.dispatchEvent(new CustomEvent("pipchange", { detail: { pip: false } }));
+      this.dispatchEvent(
+        new CustomEvent("pipchange", { detail: { pip: false } }),
+      );
       return;
     }
 
@@ -5667,14 +5821,19 @@ export class MoviElement extends HTMLElement {
         height: Math.round(pipHeight),
       });
       this._pipWindow = pipWindow;
-      this.dispatchEvent(new CustomEvent("pipchange", { detail: { pip: true } }));
+      this.dispatchEvent(
+        new CustomEvent("pipchange", { detail: { pip: true } }),
+      );
 
       // Chrome may ignore requestWindow size (remembers last PiP size), force resize
       try {
         const chromeW = pipWindow.outerWidth - pipWindow.innerWidth;
         const chromeH = pipWindow.outerHeight - pipWindow.innerHeight;
-        pipWindow.resizeTo(Math.round(pipWidth) + chromeW, Math.round(pipHeight) + chromeH);
-      } catch {};
+        pipWindow.resizeTo(
+          Math.round(pipWidth) + chromeW,
+          Math.round(pipHeight) + chromeH,
+        );
+      } catch {}
 
       // Style the PiP window
       const style = pipWindow.document.createElement("style");
@@ -5721,7 +5880,10 @@ export class MoviElement extends HTMLElement {
       // Clear any leftover cursor:none (from a hidden-controls state before
       // entering PiP) so the pointer is visible in the PiP window immediately.
       this.canvas.style.cursor = "default";
-      Logger.info(TAG, `PiP: canvas moved to PiP window, isConnected=${this.canvas.isConnected}`);
+      Logger.info(
+        TAG,
+        `PiP: canvas moved to PiP window, isConnected=${this.canvas.isConnected}`,
+      );
 
       // Build PiP controls
       const controls = pipWindow.document.createElement("div");
@@ -5759,16 +5921,31 @@ export class MoviElement extends HTMLElement {
         return btn;
       };
 
-      const seekBackBtn = makeBtn("seek-back", `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.5 3C7.81 3 4.01 6.54 3.58 11H1l3.5 4L8 11H5.59c.42-3.35 3.33-6 6.91-6 3.87 0 7 3.13 7 7s-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.96 8.96 0 0012.5 21c4.97 0 9-4.03 9-9s-4.03-9-9-9z"/><text x="12.5" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" font-family="-apple-system,sans-serif">10</text></svg>`);
-      const playPauseBtn = makeBtn("play-pause", this.player.getState() === "playing"
-        ? `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`
-        : `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`);
-      const seekFwdBtn = makeBtn("seek-fwd", `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11.5 3c4.69 0 8.49 3.54 8.92 8H23l-3.5 4L16 11h2.41c-.42-3.35-3.33-6-6.91-6-3.87 0-7 3.13-7 7s3.13 7 7 7c1.93 0 3.68-.79 4.94-2.06l1.42 1.42A8.96 8.96 0 0111.5 21c-4.97 0-9-4.03-9-9s4.03-9 9-9z"/><text x="11.5" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" font-family="-apple-system,sans-serif">10</text></svg>`);
-      const backToTabBtn = makeBtn("back-to-tab", `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`);
+      const seekBackBtn = makeBtn(
+        "seek-back",
+        `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.5 3C7.81 3 4.01 6.54 3.58 11H1l3.5 4L8 11H5.59c.42-3.35 3.33-6 6.91-6 3.87 0 7 3.13 7 7s-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.96 8.96 0 0012.5 21c4.97 0 9-4.03 9-9s-4.03-9-9-9z"/><text x="12.5" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" font-family="-apple-system,sans-serif">10</text></svg>`,
+      );
+      const playPauseBtn = makeBtn(
+        "play-pause",
+        this.player.getState() === "playing"
+          ? `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>`
+          : `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>`,
+      );
+      const seekFwdBtn = makeBtn(
+        "seek-fwd",
+        `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11.5 3c4.69 0 8.49 3.54 8.92 8H23l-3.5 4L16 11h2.41c-.42-3.35-3.33-6-6.91-6-3.87 0-7 3.13-7 7s3.13 7 7 7c1.93 0 3.68-.79 4.94-2.06l1.42 1.42A8.96 8.96 0 0111.5 21c-4.97 0-9-4.03-9-9s4.03-9 9-9z"/><text x="11.5" y="15.5" text-anchor="middle" font-size="7.5" font-weight="700" font-family="-apple-system,sans-serif">10</text></svg>`,
+      );
+      const backToTabBtn = makeBtn(
+        "back-to-tab",
+        `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
+      );
       const isMuted = this._muted;
-      const muteBtn = makeBtn("mute-toggle", isMuted
-        ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`
-        : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`);
+      const muteBtn = makeBtn(
+        "mute-toggle",
+        isMuted
+          ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`
+          : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`,
+      );
 
       btnRow.appendChild(muteBtn);
       btnRow.appendChild(seekBackBtn);
@@ -5792,7 +5969,8 @@ export class MoviElement extends HTMLElement {
       playPauseBtn.addEventListener("click", () => {
         if (!this.player) return;
         const pipPlayState = this.player.getState();
-        if (pipPlayState === "playing" || pipPlayState === "buffering") this.pause();
+        if (pipPlayState === "playing" || pipPlayState === "buffering")
+          this.pause();
         else this.play();
       });
 
@@ -5824,13 +6002,19 @@ export class MoviElement extends HTMLElement {
       progressBar.addEventListener("click", (e: MouseEvent) => {
         if (!this.player || !this.duration) return;
         const rect = progressBar.getBoundingClientRect();
-        const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        const pct = Math.max(
+          0,
+          Math.min(1, (e.clientX - rect.left) / rect.width),
+        );
         this.currentTime = this.barFractionToTime(pct);
       });
 
       // Update progress + time on interval
       const pipUpdateInterval = setInterval(() => {
-        if (!this._pipWindow || !this.player) { clearInterval(pipUpdateInterval); return; }
+        if (!this._pipWindow || !this.player) {
+          clearInterval(pipUpdateInterval);
+          return;
+        }
         const cur = this.currentTime;
         const dur = this.duration || 0;
         const pct = dur > 0 ? (cur / dur) * 100 : 0;
@@ -5846,7 +6030,10 @@ export class MoviElement extends HTMLElement {
 
       // Show controls briefly on open
       pipWindow.document.body.classList.add("show-controls");
-      setTimeout(() => pipWindow.document.body.classList.remove("show-controls"), 2000);
+      setTimeout(
+        () => pipWindow.document.body.classList.remove("show-controls"),
+        2000,
+      );
 
       // Keyboard shortcuts in PiP window
       pipWindow.document.addEventListener("keydown", (e: KeyboardEvent) => {
@@ -5886,7 +6073,9 @@ export class MoviElement extends HTMLElement {
         this.restorePiPCanvas();
         // Restore rotation
         if (savedRotation !== 0 && this.player) {
-          requestAnimationFrame(() => this.player?.setVideoRotation(savedRotation));
+          requestAnimationFrame(() =>
+            this.player?.setVideoRotation(savedRotation),
+          );
         }
       };
       pipWindow.addEventListener("pagehide", restore);
@@ -5944,7 +6133,8 @@ export class MoviElement extends HTMLElement {
       if (typeof v.webkitEnterFullscreen === "function") return true;
     }
     return (
-      typeof this.requestFullscreen === "function" && !!document.fullscreenEnabled
+      typeof this.requestFullscreen === "function" &&
+      !!document.fullscreenEnabled
     );
   }
 
@@ -6026,7 +6216,8 @@ export class MoviElement extends HTMLElement {
     const label = this.shadowRoot?.querySelector(
       '.movi-context-menu-item[data-action="fullscreen"] .movi-context-menu-label',
     ) as HTMLElement | null;
-    if (label) label.textContent = isFullscreen ? "Exit Fullscreen" : "Fullscreen";
+    if (label)
+      label.textContent = isFullscreen ? "Exit Fullscreen" : "Fullscreen";
   }
 
   /**
@@ -6098,18 +6289,42 @@ export class MoviElement extends HTMLElement {
   };
 
   private updateAspectRatioIcon(): void {
-    const icon = this.shadowRoot?.querySelector(".movi-icon-aspect-ratio") as SVGElement;
+    const icon = this.shadowRoot?.querySelector(
+      ".movi-icon-aspect-ratio",
+    ) as SVGElement;
     if (!icon) return;
 
-    const fit = this._objectFit === "control" ? this._currentFit : (this._objectFit as any);
-    const svg = MoviElement.ASPECT_ICONS[fit] || MoviElement.ASPECT_ICONS.contain;
+    const fit =
+      this._objectFit === "control"
+        ? this._currentFit
+        : (this._objectFit as any);
+    const svg =
+      MoviElement.ASPECT_ICONS[fit] || MoviElement.ASPECT_ICONS.contain;
     icon.innerHTML = svg;
   }
 
-  private static readonly TRACK_ICON_AUDIO = `<svg class="movi-track-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
-  private static readonly TRACK_ICON_SUBTITLE = `<svg class="movi-track-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2" ry="2"/><path d="M10 8.5H8a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h2 M18 8.5h-2a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h2"/></svg>`;
-  private static readonly TRACK_ICON_OFF = `<svg class="movi-track-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="6" y1="12" x2="18" y2="12"/></svg>`;
-  private static readonly TRACK_ICON_CHECK = `<svg class="movi-track-item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+  private static readonly TRACK_ICON_AUDIO =
+    `<svg class="movi-track-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+  private static readonly TRACK_ICON_SUBTITLE =
+    `<svg class="movi-track-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2" ry="2"/><path d="M10 8.5H8a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h2 M18 8.5h-2a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h2"/></svg>`;
+  private static readonly TRACK_ICON_OFF =
+    `<svg class="movi-track-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="6" y1="12" x2="18" y2="12"/></svg>`;
+  private static readonly TRACK_ICON_CHECK =
+    `<svg class="movi-track-item-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+
+  private spokenLanguageName(language: string | undefined): string {
+    const code = (language ?? "").trim().toLowerCase();
+    if (code === "en" || code === "eng" || code === "english") return "English";
+    if (
+      code === "es" ||
+      code === "spa" ||
+      code === "es-419" ||
+      code === "es-es"
+    ) {
+      return "Español";
+    }
+    return (language ?? "").trim();
+  }
 
   private formatAudioBadge(track: AudioTrack): string {
     const codec = (track.codec || "").toUpperCase();
@@ -6143,9 +6358,10 @@ export class MoviElement extends HTMLElement {
   private formatSubtitleBadge(track: SubtitleTrack): string {
     const parts: string[] = [];
     if (track.language) {
-      const lang = track.language.length >= 2
-        ? track.language.substring(0, 3).toUpperCase()
-        : track.language.toUpperCase();
+      const lang =
+        track.language.length >= 2
+          ? track.language.substring(0, 3).toUpperCase()
+          : track.language.toUpperCase();
       parts.push(lang);
     }
     if (track.subtitleType) {
@@ -6209,7 +6425,10 @@ export class MoviElement extends HTMLElement {
       .map((track) => {
         // Muxed track is active only when native audio is NOT active
         const isActive = !isNativeActive && activeTrack?.id === track.id;
-        const label = track.label || `Audio ${track.id}`;
+        const label =
+          track.label ||
+          this.spokenLanguageName(track.language) ||
+          `Audio ${track.id}`;
         const badge = this.formatAudioBadge(track);
 
         return `
@@ -6225,14 +6444,16 @@ export class MoviElement extends HTMLElement {
 
     // External audio tracks (native <audio> element)
     menuHTML += nativeLangs
-      .map((t) => `
+      .map(
+        (t) => `
         <div class="movi-audio-track-item ${t.active ? "movi-audio-track-active" : ""}"
              data-audio-lang="${t.lang}">
           ${ICON}
           <span class="movi-audio-track-label">${t.label}</span>
           <span class="movi-audio-track-info">${t.lang.toUpperCase()}</span>
           ${CHECK}
-        </div>`)
+        </div>`,
+      )
       .join("");
 
     audioTrackList.innerHTML = menuHTML;
@@ -6263,8 +6484,12 @@ export class MoviElement extends HTMLElement {
             if (lang) {
               // External audio track — switch to native <audio>
               this.player.selectAudioLang(lang);
-              const t = this.player.getAudioLangs().find(a => a.lang === lang);
-              const extAudioOsd = t ? `${t.label} [${lang.toUpperCase()}]` : lang.toUpperCase();
+              const t = this.player
+                .getAudioLangs()
+                .find((a) => a.lang === lang);
+              const extAudioOsd = t
+                ? `${t.label} [${lang.toUpperCase()}]`
+                : lang.toUpperCase();
               this.showOSD(audioIcon, extAudioOsd);
             } else if (trackIdStr) {
               // Muxed audio track — switch back to WASM if needed
@@ -6273,10 +6498,16 @@ export class MoviElement extends HTMLElement {
               }
               const tid = parseInt(trackIdStr);
               this.player.selectAudioTrack(tid);
-              const trk = this.player.getAudioTracks().find(a => a.id === tid);
+              const trk = this.player
+                .getAudioTracks()
+                .find((a) => a.id === tid);
               const muxAudioLang = trk?.language?.toUpperCase() || "";
-              const muxAudioLabel = trk?.label || muxAudioLang || `Audio ${tid}`;
-              const muxAudioOsd = muxAudioLang && muxAudioLabel !== muxAudioLang ? `${muxAudioLabel} [${muxAudioLang}]` : muxAudioLabel;
+              const muxAudioLabel =
+                trk?.label || muxAudioLang || `Audio ${tid}`;
+              const muxAudioOsd =
+                muxAudioLang && muxAudioLabel !== muxAudioLang
+                  ? `${muxAudioLabel} [${muxAudioLang}]`
+                  : muxAudioLabel;
               this.showOSD(audioIcon, muxAudioOsd);
             }
             this.updateAudioTrackMenu();
@@ -6324,10 +6555,7 @@ export class MoviElement extends HTMLElement {
     // Pre-muxed multi-quality path: build a virtual track list from the
     // declarative <source> tags so the picker works without an adaptive stream.
     if (!isAdaptive && this._videoQualities.length > 1) {
-      this.renderPremuxedQualityMenu(
-        qualityList,
-        qualityContainer,
-      );
+      this.renderPremuxedQualityMenu(qualityList, qualityContainer);
       return;
     }
 
@@ -6428,8 +6656,7 @@ export class MoviElement extends HTMLElement {
     qualityList.innerHTML = uniqueTracks
       .map((track) => {
         const isActive = activeTrack?.id === track.id;
-        let label =
-          track.label || (track.height ? `${track.height}p` : "Auto");
+        let label = track.label || (track.height ? `${track.height}p` : "Auto");
         // In Auto mode, show the currently-playing rendition in brackets —
         // e.g. "Auto (720p)" — so the user sees what ABR is actually serving.
         if (track.id === -1 && activeTrack?.id === -1 && activeHeight > 0) {
@@ -6437,7 +6664,7 @@ export class MoviElement extends HTMLElement {
         }
         const h = track.height || 0;
         const w = (track as any).width || 0;
-        const eff = w > 0 ? Math.max(h, Math.round(w * 9 / 16)) : h;
+        const eff = w > 0 ? Math.max(h, Math.round((w * 9) / 16)) : h;
         let badge = "";
         if (eff >= 4320) badge = "8K";
         else if (eff >= 2160) badge = "4K";
@@ -6482,7 +6709,9 @@ export class MoviElement extends HTMLElement {
           ) as HTMLElement;
           if (menu) menu.style.display = "none";
           this.updateQualityMenu();
-          this.dispatchEvent(new CustomEvent("qualitychange", { detail: { trackId } }));
+          this.dispatchEvent(
+            new CustomEvent("qualitychange", { detail: { trackId } }),
+          );
         }
       });
     });
@@ -6495,7 +6724,8 @@ export class MoviElement extends HTMLElement {
   private _heightBadge(height: number, width: number = 0): string {
     // Use the 16:9-normalised height when a width is known so ultrawide /
     // letterboxed tracks (e.g. 3840×2080) still tier as 4K rather than HD.
-    const eff = width > 0 ? Math.max(height, Math.round(width * 9 / 16)) : height;
+    const eff =
+      width > 0 ? Math.max(height, Math.round((width * 9) / 16)) : height;
     if (eff >= 4320) return "8K";
     if (eff >= 2160) return "4K";
     if (eff >= 1080) return "HD";
@@ -6536,7 +6766,9 @@ export class MoviElement extends HTMLElement {
 
     const activeSrc = typeof this._src === "string" ? this._src : "";
     const activeQuality = this._videoQualities.find((q) => q.src === activeSrc);
-    this._updateQualityBtnBadge(activeQuality?.badge || this._heightBadge(activeQuality?.height || 0));
+    this._updateQualityBtnBadge(
+      activeQuality?.badge || this._heightBadge(activeQuality?.height || 0),
+    );
 
     qualityList.innerHTML = this._videoQualities
       .map((q) => {
@@ -6609,10 +6841,14 @@ export class MoviElement extends HTMLElement {
    * is available on the new instance.
    */
   private switchPremuxedQuality(newSrc: string): void {
-    const wasPaused = this.player ? (this.player as any).getState?.() === "paused" : true;
+    const wasPaused = this.player
+      ? (this.player as any).getState?.() === "paused"
+      : true;
     let resumeTime = 0;
     try {
-      resumeTime = this.player ? (this.player as any).getCurrentTime?.() || 0 : 0;
+      resumeTime = this.player
+        ? (this.player as any).getCurrentTime?.() || 0
+        : 0;
     } catch {}
 
     const target = this._videoQualities.find((q) => q.src === newSrc);
@@ -6620,8 +6856,7 @@ export class MoviElement extends HTMLElement {
     // Detach the currently-playing native audio element so it survives the
     // teardown unmolested, then re-adopt it on the next player instance.
     try {
-      this._carryAudioEl =
-        (this.player as any)?.releaseNativeAudio?.() || null;
+      this._carryAudioEl = (this.player as any)?.releaseNativeAudio?.() || null;
     } catch {
       this._carryAudioEl = null;
     }
@@ -6631,7 +6866,9 @@ export class MoviElement extends HTMLElement {
     this._qualitySwitchInProgress = true;
     this._switchResumeTime = resumeTime;
     try {
-      this._switchResumeDuration = this.player ? (this.player as any).getDuration?.() || 0 : 0;
+      this._switchResumeDuration = this.player
+        ? (this.player as any).getDuration?.() || 0
+        : 0;
     } catch {
       this._switchResumeDuration = 0;
     }
@@ -6777,7 +7014,10 @@ export class MoviElement extends HTMLElement {
     const h = this.player?.getRenderHealth?.();
     this._stutterLastPresented = h ? h.framesPresented : 0;
     this._stutterSeconds = 0;
-    this._stutterInterval = window.setInterval(() => this.sampleStutter(), 1000);
+    this._stutterInterval = window.setInterval(
+      () => this.sampleStutter(),
+      1000,
+    );
   }
 
   private stopStutterMonitor(): void {
@@ -6900,13 +7140,10 @@ export class MoviElement extends HTMLElement {
   }
 
   // ── Subtitle appearance customization ──────────────────────────────
-  // YouTube-style settings panel. Settings are persisted under
-  // localStorage["movi.subtitleSettings"] and pushed onto the host
+  // Subtitle appearance stays on this element and is pushed onto the host
   // element as CSS variables (--movi-sub-size-mult, --movi-sub-color,
   // --movi-sub-bg-alpha, --movi-sub-edge) which the subtitle styles
   // in the shadow DOM consume.
-
-  private static readonly SUBTITLE_SETTINGS_STORAGE_KEY = "movi.subtitleSettings";
 
   /**
    * Returns the kind of subtitle currently active so the customize
@@ -6922,10 +7159,7 @@ export class MoviElement extends HTMLElement {
    *               into the bitmap.
    *   - null    → no subtitle selected → no customize gear shown.
    */
-  private resolveExternalSubtitleId(sub: {
-    src: string;
-    id?: string;
-  }): string {
+  private resolveExternalSubtitleId(sub: { src: string; id?: string }): string {
     return sub.id ?? sub.src;
   }
 
@@ -6956,8 +7190,7 @@ export class MoviElement extends HTMLElement {
     shadow: "0 0 4px rgba(0, 0, 0, 0.85)",
     outline:
       "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 0 2px rgba(0,0,0,0.9)",
-    raised:
-      "1px 1px 0 rgba(255,255,255,0.35), 2px 2px 4px rgba(0,0,0,0.85)",
+    raised: "1px 1px 0 rgba(255,255,255,0.35), 2px 2px 4px rgba(0,0,0,0.85)",
   };
 
   private static readonly SUBTITLE_COLOR_PALETTE: {
@@ -6973,51 +7206,6 @@ export class MoviElement extends HTMLElement {
     { label: "Red", value: "#FF5252" },
     { label: "Black", value: "#000000" },
   ];
-
-  private loadSubtitleSettings(): void {
-    try {
-      const raw = localStorage.getItem(
-        MoviElement.SUBTITLE_SETTINGS_STORAGE_KEY,
-      );
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") {
-        if (typeof parsed.sizeMult === "number" && parsed.sizeMult > 0) {
-          this._subtitleSettings.sizeMult = parsed.sizeMult;
-        }
-        if (typeof parsed.color === "string") {
-          this._subtitleSettings.color = parsed.color;
-        }
-        if (typeof parsed.bgAlpha === "number") {
-          this._subtitleSettings.bgAlpha = Math.min(
-            1,
-            Math.max(0, parsed.bgAlpha),
-          );
-        }
-        if (
-          parsed.edge === "none" ||
-          parsed.edge === "shadow" ||
-          parsed.edge === "outline" ||
-          parsed.edge === "raised"
-        ) {
-          this._subtitleSettings.edge = parsed.edge;
-        }
-      }
-    } catch {
-      /* ignore — fall back to defaults */
-    }
-  }
-
-  private saveSubtitleSettings(): void {
-    try {
-      localStorage.setItem(
-        MoviElement.SUBTITLE_SETTINGS_STORAGE_KEY,
-        JSON.stringify(this._subtitleSettings),
-      );
-    } catch {
-      /* localStorage may be disabled — apply still works */
-    }
-  }
 
   private applySubtitleSettings(): void {
     const s = this._subtitleSettings;
@@ -7066,13 +7254,21 @@ export class MoviElement extends HTMLElement {
         const parsed = parseFloat(raw);
         if (!Number.isFinite(parsed)) return true;
         // > 1 → percentage (e.g. 75). Else treat as 0–1 alpha.
-        s.bgAlpha = Math.max(0, Math.min(1, parsed > 1 ? parsed / 100 : parsed));
+        s.bgAlpha = Math.max(
+          0,
+          Math.min(1, parsed > 1 ? parsed / 100 : parsed),
+        );
         return true;
       }
       case "subtitleedge": {
         if (raw === null) return true;
         const v = raw.trim().toLowerCase();
-        if (v === "none" || v === "shadow" || v === "outline" || v === "raised") {
+        if (
+          v === "none" ||
+          v === "shadow" ||
+          v === "outline" ||
+          v === "raised"
+        ) {
           s.edge = v;
         }
         return true;
@@ -7309,9 +7505,8 @@ export class MoviElement extends HTMLElement {
     `;
   }
 
-
   private wireSubtitleCustomizePanel(root: HTMLElement): void {
-    // Update the preview, the live in-video subtitle, and persist —
+    // Update the preview and the live in-video subtitle —
     // without re-rendering the whole panel so a slider drag stays
     // smooth (no DOM rebuild on every input event).
     const refreshPreview = () => {
@@ -7339,17 +7534,14 @@ export class MoviElement extends HTMLElement {
       }
     };
     const refreshReadout = (group: "size" | "bg") => {
-      const r = root.querySelector<HTMLElement>(
-        `[data-readout="${group}"]`,
-      );
+      const r = root.querySelector<HTMLElement>(`[data-readout="${group}"]`);
       if (!r) return;
       r.textContent =
         group === "size"
           ? `${Math.round(this._subtitleSettings.sizeMult * 100)}%`
           : `${Math.round(this._subtitleSettings.bgAlpha * 100)}%`;
     };
-    const persistAndApply = () => {
-      this.saveSubtitleSettings();
+    const applyChanges = () => {
       this.applySubtitleSettings();
     };
 
@@ -7366,7 +7558,7 @@ export class MoviElement extends HTMLElement {
           else this._subtitleSettings.bgAlpha = pct / 100;
           refreshReadout(group);
           refreshPreview();
-          persistAndApply();
+          applyChanges();
         });
       });
 
@@ -7384,7 +7576,7 @@ export class MoviElement extends HTMLElement {
             .forEach((el) => el.classList.remove("is-active"));
           btn.classList.add("is-active");
           refreshPreview();
-          persistAndApply();
+          applyChanges();
         });
       });
 
@@ -7407,7 +7599,7 @@ export class MoviElement extends HTMLElement {
             .forEach((el) => el.classList.remove("is-active"));
           tile.classList.add("is-active");
           refreshPreview();
-          persistAndApply();
+          applyChanges();
         });
       });
 
@@ -7526,10 +7718,9 @@ export class MoviElement extends HTMLElement {
       this._subtitleSettings = {
         sizeMult: 1,
         color: "#FFFFFF",
-        bgAlpha: 0.75,
+        bgAlpha: 0,
         edge: "shadow",
       };
-      this.saveSubtitleSettings();
       this.applySubtitleSettings();
       this.updateSubtitleTrackMenu(); // full redraw — slider/swatch/tile state all need to flip
     });
@@ -7539,7 +7730,8 @@ export class MoviElement extends HTMLElement {
 
   // Cues browser state
   private _cuesPanelCues: { start: number; end: number; text: string }[] = [];
-  private _cuesPanelFiltered: { start: number; end: number; text: string }[] = [];
+  private _cuesPanelFiltered: { start: number; end: number; text: string }[] =
+    [];
   private _cuesPanelQuery: string = "";
   private _cuesPanelActiveIdx: number = -1;
   private _cuesPanelTimeUpdateUnsub: (() => void) | null = null;
@@ -7549,9 +7741,7 @@ export class MoviElement extends HTMLElement {
     const panel = this.shadowRoot?.querySelector(
       ".movi-cues-panel",
     ) as HTMLElement | null;
-    const list = panel?.querySelector(
-      ".movi-cues-list",
-    ) as HTMLElement | null;
+    const list = panel?.querySelector(".movi-cues-list") as HTMLElement | null;
     const meta = panel?.querySelector(
       ".movi-cues-meta-count",
     ) as HTMLElement | null;
@@ -7861,7 +8051,8 @@ export class MoviElement extends HTMLElement {
         const viewTop = list.scrollTop;
         const viewBot = viewTop + list.clientHeight;
         if (rowTop < viewTop || rowBot > viewBot) {
-          list.scrollTop = rowTop - list.clientHeight / 2 + row.offsetHeight / 2;
+          list.scrollTop =
+            rowTop - list.clientHeight / 2 + row.offsetHeight / 2;
         }
       }
     }
@@ -7888,10 +8079,7 @@ export class MoviElement extends HTMLElement {
       external: externalSubs.map((track) => [track.id, track.active]),
       off: activeTrack === null && !externalSubs.some((t) => t.active),
     });
-    if (
-      menuSignature === this.subtitleMenuSignature &&
-      renderToken !== 1
-    ) {
+    if (menuSignature === this.subtitleMenuSignature && renderToken !== 1) {
       return;
     }
     this.subtitleMenuSignature = menuSignature;
@@ -7905,11 +8093,7 @@ export class MoviElement extends HTMLElement {
     const subtitleTrackContainer = this.shadowRoot?.querySelector(
       ".movi-subtitle-track-container",
     ) as HTMLElement | null;
-    if (
-      !subtitleTrackList ||
-      !subtitleTrackBtn ||
-      !subtitleTrackContainer
-    ) {
+    if (!subtitleTrackList || !subtitleTrackBtn || !subtitleTrackContainer) {
       this.subtitleMenuSignature = null;
       return;
     }
@@ -8011,7 +8195,10 @@ export class MoviElement extends HTMLElement {
     menuHTML += subtitleTracks
       .map((track) => {
         const isActive = activeTrack?.id === track.id;
-        const label = track.label || `Subtitle ${track.id}`;
+        const label =
+          track.label ||
+          this.spokenLanguageName(track.language) ||
+          `Subtitle ${track.id}`;
         const badge = this.formatSubtitleBadge(track);
 
         return `
@@ -8028,7 +8215,8 @@ export class MoviElement extends HTMLElement {
 
     // Add external subtitle tracks
     menuHTML += externalSubs
-      .map((t) => `
+      .map(
+        (t) => `
         <div class="movi-subtitle-track-item ${t.active ? "movi-subtitle-track-active" : ""}"
              data-subtitle-id="${t.id}">
           ${ICON}
@@ -8036,7 +8224,8 @@ export class MoviElement extends HTMLElement {
           <span class="movi-subtitle-track-info">${t.lang.toUpperCase()}</span>
           ${CHECK}
         </div>
-      `)
+      `,
+      )
       .join("");
 
     subtitleTrackList.innerHTML = menuHTML;
@@ -8149,8 +8338,10 @@ export class MoviElement extends HTMLElement {
     // Backward edge: getSeekableStartTime already bakes in a byte safety margin
     // so the seek's keyframe lands inside the window (the linear time→byte
     // estimate alone is too optimistic — GOP + VBR push the keyframe lower).
-    const lo = this.player.getSeekableStartTime?.()
-      ?? (this.player.getBufferStartTime?.() ?? 0);
+    const lo =
+      this.player.getSeekableStartTime?.() ??
+      this.player.getBufferStartTime?.() ??
+      0;
     const end = this.player.getBufferEndTime?.() ?? this.duration;
     if (!(end > lo)) return time;
     const hi = Math.max(lo, end - Math.max(1, (end - lo) * 0.02));
@@ -8304,10 +8495,14 @@ export class MoviElement extends HTMLElement {
     }
 
     // Shift timeline panel up above controls
-    const bar = this.shadowRoot?.querySelector(".movi-controls-bar") as HTMLElement;
+    const bar = this.shadowRoot?.querySelector(
+      ".movi-controls-bar",
+    ) as HTMLElement;
     const barHeight = bar?.offsetHeight ?? 80;
-    const timelinePanel = this.shadowRoot?.querySelector(".movi-timeline-panel") as HTMLElement;
-    let subtitlePadding = barHeight + 10;
+    const timelinePanel = this.shadowRoot?.querySelector(
+      ".movi-timeline-panel",
+    ) as HTMLElement;
+    const subtitlePadding = barHeight + 10;
 
     if (timelinePanel && timelinePanel.style.display !== "none") {
       timelinePanel.style.bottom = `${barHeight + 20}px`;
@@ -8324,7 +8519,9 @@ export class MoviElement extends HTMLElement {
 
     // Show title bar if showtitle is enabled
     if (this._showTitle && this.shadowRoot) {
-      const titleBar = this.shadowRoot.querySelector(".movi-title-bar") as HTMLElement;
+      const titleBar = this.shadowRoot.querySelector(
+        ".movi-title-bar",
+      ) as HTMLElement;
       if (titleBar && titleBar.style.display !== "none") {
         titleBar.classList.add("movi-title-visible");
       }
@@ -8430,10 +8627,7 @@ export class MoviElement extends HTMLElement {
    * it on open, run the CSS transition, and restore it once the exit
    * transition finishes.
    */
-  private setBottomMenuOpen(
-    el: HTMLElement | null,
-    open: boolean,
-  ): void {
+  private setBottomMenuOpen(el: HTMLElement | null, open: boolean): void {
     if (!el) return;
     if (open) {
       if (el.classList.contains("is-open")) return;
@@ -8625,8 +8819,7 @@ export class MoviElement extends HTMLElement {
     // RAM window, so skipping stays within what's seekable.
     const now = Date.now();
     const continuing =
-      this.lastSeekSide === direction &&
-      now - this.lastSeekTime < 1000;
+      this.lastSeekSide === direction && now - this.lastSeekTime < 1000;
     const dur = this.duration;
     // Sanitise the dur cap. Infinity (live) and NaN/0 (not yet loaded)
     // both leave Math.min producing values that bypass clamping; pin
@@ -8648,18 +8841,16 @@ export class MoviElement extends HTMLElement {
       0,
       Math.min(safeDur, Number.isFinite(rawBefore) ? rawBefore : 0),
     );
-    const target = direction === "left"
-      ? Math.max(0, before - step)
-      : Math.min(safeDur, before + step);
+    const target =
+      direction === "left"
+        ? Math.max(0, before - step)
+        : Math.min(safeDur, before + step);
     this.currentTime = target;
     this._seekChainTarget = target;
-    const delta =
-      direction === "left" ? before - target : target - before;
+    const delta = direction === "left" ? before - target : target - before;
 
     const nextCum =
-      continuing && delta > 0
-        ? this.cumulativeSeekAmount + delta
-        : delta;
+      continuing && delta > 0 ? this.cumulativeSeekAmount + delta : delta;
     // cum should be ≥ 0 by construction, but Math.max guards against
     // any weird state (NaN, transient float negatives) leaking into
     // the display.
@@ -8732,9 +8923,11 @@ export class MoviElement extends HTMLElement {
    * browser that wouldn't expose the capability regardless.
    */
   private featureAllowed(feature: string): boolean {
-    const fp = (document as unknown as {
-      featurePolicy?: { allowsFeature?: (f: string) => boolean };
-    }).featurePolicy;
+    const fp = (
+      document as unknown as {
+        featurePolicy?: { allowsFeature?: (f: string) => boolean };
+      }
+    ).featurePolicy;
     if (fp && typeof fp.allowsFeature === "function") {
       try {
         return fp.allowsFeature(feature);
@@ -8897,7 +9090,8 @@ export class MoviElement extends HTMLElement {
     // so gate on the Permissions Policy.
     const speakerAllowed = this.featureAllowed("speaker-selection");
     const canUnlock =
-      !!navigator.mediaDevices?.getUserMedia && this.featureAllowed("microphone");
+      !!navigator.mediaDevices?.getUserMedia &&
+      this.featureAllowed("microphone");
     if (
       !MoviElement.audioSinkSupported() ||
       !speakerAllowed ||
@@ -8965,18 +9159,30 @@ export class MoviElement extends HTMLElement {
   private isAnyMenuOpen(): boolean {
     if (!this.shadowRoot) return false;
 
-    const speedMenu = this.shadowRoot.querySelector(".movi-speed-menu") as HTMLElement;
-    const audioMenu = this.shadowRoot.querySelector(".movi-audio-track-menu") as HTMLElement;
-    const subtitleMenu = this.shadowRoot.querySelector(".movi-subtitle-track-menu") as HTMLElement;
-    const qualityMenu = this.shadowRoot.querySelector(".movi-quality-menu") as HTMLElement;
-    const contextMenu = this.shadowRoot.querySelector(".movi-context-menu") as HTMLElement;
+    const speedMenu = this.shadowRoot.querySelector(
+      ".movi-speed-menu",
+    ) as HTMLElement;
+    const audioMenu = this.shadowRoot.querySelector(
+      ".movi-audio-track-menu",
+    ) as HTMLElement;
+    const subtitleMenu = this.shadowRoot.querySelector(
+      ".movi-subtitle-track-menu",
+    ) as HTMLElement;
+    const qualityMenu = this.shadowRoot.querySelector(
+      ".movi-quality-menu",
+    ) as HTMLElement;
+    const contextMenu = this.shadowRoot.querySelector(
+      ".movi-context-menu",
+    ) as HTMLElement;
 
     return (
       this.isBottomMenuOpen(speedMenu) ||
       this.isBottomMenuOpen(audioMenu) ||
       this.isBottomMenuOpen(subtitleMenu) ||
       this.isBottomMenuOpen(qualityMenu) ||
-      (contextMenu && (contextMenu.style.display === "block" || contextMenu.style.display === "flex"))
+      (contextMenu &&
+        (contextMenu.style.display === "block" ||
+          contextMenu.style.display === "flex"))
     );
   }
 
@@ -9045,7 +9251,9 @@ export class MoviElement extends HTMLElement {
     this.classList.remove("movi-bar-visible");
 
     // Shift timeline panel down when controls hide
-    const timelinePanel = this.shadowRoot?.querySelector(".movi-timeline-panel") as HTMLElement;
+    const timelinePanel = this.shadowRoot?.querySelector(
+      ".movi-timeline-panel",
+    ) as HTMLElement;
     if (timelinePanel) {
       timelinePanel.style.bottom = "12px";
     }
@@ -9064,7 +9272,9 @@ export class MoviElement extends HTMLElement {
 
     // Hide title bar when controls are hidden
     if (this.shadowRoot) {
-      const titleBar = this.shadowRoot.querySelector(".movi-title-bar") as HTMLElement;
+      const titleBar = this.shadowRoot.querySelector(
+        ".movi-title-bar",
+      ) as HTMLElement;
       if (titleBar) {
         titleBar.classList.remove("movi-title-visible");
       }
@@ -9100,7 +9310,8 @@ export class MoviElement extends HTMLElement {
       container.classList.add("movi-controls-hidden");
     } else {
       container.style.display = "none";
-      if (centerPlayPause) centerPlayPause.classList.remove("movi-center-visible");
+      if (centerPlayPause)
+        centerPlayPause.classList.remove("movi-center-visible");
     }
     this.syncBarCollapsedClass();
   }
@@ -9134,9 +9345,9 @@ export class MoviElement extends HTMLElement {
         // the time / progress / volume icon updates against an empty
         // class on the controls-container. Force the updates through.
         const inStripMode = this.classList.contains("movi-audio-strip");
-        const controlsHidden = !inStripMode && this.controlsContainer?.classList.contains(
-          "movi-controls-hidden",
-        );
+        const controlsHidden =
+          !inStripMode &&
+          this.controlsContainer?.classList.contains("movi-controls-hidden");
         this.updatePlayPauseIcon();
         this.updateLoadingIndicator();
         this.updateTitle();
@@ -13058,7 +13269,7 @@ export class MoviElement extends HTMLElement {
       .movi-subtitle-overlay.movi-subtitle-format-vtt .movi-subtitle-block {
         background: rgba(
           var(--movi-sub-bg-rgb, 8, 8, 8),
-          var(--movi-sub-bg-alpha, 0.75)
+          var(--movi-sub-bg-alpha, 0)
         );
       }
 
@@ -14884,12 +15095,7 @@ export class MoviElement extends HTMLElement {
     };
     publishPlayerWidth();
 
-    // Hydrate persisted subtitle appearance settings, then let any
-    // explicit attributes override (precedence: attribute >
-    // localStorage > built-in defaults). Finally push the resulting
-    // values onto the host element as CSS variables so the shadow-DOM
-    // subtitle styles pick them up immediately.
-    this.loadSubtitleSettings();
+    // Host attributes override this element's built-in subtitle defaults.
     for (const attr of [
       "subtitlesize",
       "subtitlecolor",
@@ -14939,17 +15145,22 @@ export class MoviElement extends HTMLElement {
     if (!this._src && !this._encrypted) {
       const sourceEls = this.querySelectorAll("source");
       if (sourceEls.length > 0) {
-        const allSources = Array.from(sourceEls).map((el) => ({
-          src: el.getAttribute("src") || "",
-          type: el.getAttribute("type") || undefined,
-          kind: el.getAttribute("kind") || undefined,
-          height: parseInt(el.getAttribute("data-height") || "", 10) || 0,
-          label: el.getAttribute("data-label") || el.getAttribute("label") || "",
-          fps: parseInt(el.getAttribute("data-fps") || "", 10) || 0,
-          badge: el.getAttribute("data-badge") || "",
-          srclang: el.getAttribute("srclang") || el.getAttribute("lang") || "",
-          isDefault: el.hasAttribute("data-default") || el.hasAttribute("default"),
-        })).filter((s) => s.src);
+        const allSources = Array.from(sourceEls)
+          .map((el) => ({
+            src: el.getAttribute("src") || "",
+            type: el.getAttribute("type") || undefined,
+            kind: el.getAttribute("kind") || undefined,
+            height: parseInt(el.getAttribute("data-height") || "", 10) || 0,
+            label:
+              el.getAttribute("data-label") || el.getAttribute("label") || "",
+            fps: parseInt(el.getAttribute("data-fps") || "", 10) || 0,
+            badge: el.getAttribute("data-badge") || "",
+            srclang:
+              el.getAttribute("srclang") || el.getAttribute("lang") || "",
+            isDefault:
+              el.hasAttribute("data-default") || el.hasAttribute("default"),
+          }))
+          .filter((s) => s.src);
 
         // Separate audio sources (kind="audio") from video sources
         const audioSources = allSources.filter((s) => s.kind === "audio");
@@ -14996,9 +15207,12 @@ export class MoviElement extends HTMLElement {
             // `data-default` attributes; otherwise prefer the first track
             // matching the page locale, else the first one.
             const explicitDefault = audioSources.findIndex((s) => s.isDefault);
-            const localePrefix = (navigator.language || "en").slice(0, 2).toLowerCase();
+            const localePrefix = (navigator.language || "en")
+              .slice(0, 2)
+              .toLowerCase();
             const localeMatch = audioSources.findIndex(
-              (s) => s.srclang && s.srclang.toLowerCase().startsWith(localePrefix),
+              (s) =>
+                s.srclang && s.srclang.toLowerCase().startsWith(localePrefix),
             );
             const idx =
               explicitDefault >= 0
@@ -15029,10 +15243,9 @@ export class MoviElement extends HTMLElement {
             el.getAttribute("label") ||
             el.getAttribute("srclang") ||
             "Subtitle",
-          format: (el.getAttribute("data-format") as
-            | "vtt"
-            | "srt"
-            | undefined) || "vtt",
+          format:
+            (el.getAttribute("data-format") as "vtt" | "srt" | undefined) ||
+            "vtt",
         }))
         .filter((t) => t.src);
     }
@@ -15434,7 +15647,7 @@ export class MoviElement extends HTMLElement {
       case "subtitleedge":
         // Mutate _subtitleSettings via the shared parser, then push the
         // resulting CSS variables onto the host. Attributes win over
-        // localStorage values for the lifetime of this element.
+        // built-in defaults for the lifetime of this element.
         this.applySubtitleAttribute(name, newValue);
         this.applySubtitleSettings();
         break;
@@ -15503,7 +15716,7 @@ export class MoviElement extends HTMLElement {
         this.updateAmbientWrapperElement();
         this.updateAmbientMode();
         break;
-      case "renderer":
+      case "renderer": {
         // Default to canvas if invalid or null
         const validRenderers: RendererType[] = ["canvas"];
         const newRenderer: RendererType = validRenderers.includes(
@@ -15519,7 +15732,8 @@ export class MoviElement extends HTMLElement {
           }
         }
         break;
-      case "objectfit":
+      }
+      case "objectfit": {
         const validFitModes: (
           | "contain"
           | "cover"
@@ -15541,6 +15755,7 @@ export class MoviElement extends HTMLElement {
           this.updateFitMode();
         }
         break;
+      }
       case "sw":
         if (newValue === "auto") {
           this._sw = "auto";
@@ -15671,7 +15886,9 @@ export class MoviElement extends HTMLElement {
     if (!url) {
       // No longer applicable — drop any loaded poster-cover bitmap.
       if (this._posterCoverBitmap) {
-        try { this._posterCoverBitmap.close(); } catch {}
+        try {
+          this._posterCoverBitmap.close();
+        } catch {}
         this._posterCoverBitmap = null;
       }
       this._posterCoverUrl = "";
@@ -15692,8 +15909,17 @@ export class MoviElement extends HTMLElement {
       if (this._posterCoverUrl !== url) return; // superseded mid-load
       createImageBitmap(img)
         .then((bmp) => {
-          if (this._posterCoverUrl !== url) { try { bmp.close(); } catch {}; return; }
-          if (this._posterCoverBitmap) { try { this._posterCoverBitmap.close(); } catch {} }
+          if (this._posterCoverUrl !== url) {
+            try {
+              bmp.close();
+            } catch {}
+            return;
+          }
+          if (this._posterCoverBitmap) {
+            try {
+              this._posterCoverBitmap.close();
+            } catch {}
+          }
           this._posterCoverBitmap = bmp;
           this._posterCoverLoading = false;
           this.updateCoverArtOverlay();
@@ -15743,7 +15969,9 @@ export class MoviElement extends HTMLElement {
     const nativeVideo = this.player?.getNativeVideoElement() ?? null;
     const hasVideoTrack =
       (this.player?.trackManager.getVideoTracks().length ?? 0) > 0 ||
-      (!!nativeVideo && nativeVideo.videoWidth > 0 && nativeVideo.videoHeight > 0);
+      (!!nativeVideo &&
+        nativeVideo.videoWidth > 0 &&
+        nativeVideo.videoHeight > 0);
     const hasAudio = !!this.player?.hasAudibleSource?.();
 
     // Two related-but-distinct host states for an audio source (audio
@@ -15764,7 +15992,8 @@ export class MoviElement extends HTMLElement {
     const state = this.player?.getState?.();
     const errored = state === "error" || this._isUnsupported;
     const tracksUnresolved =
-      errored || !this._mediaMetadataReady ||
+      errored ||
+      !this._mediaMetadataReady ||
       (!!nativeVideo && nativeVideo.readyState < 2);
     const srcIsAudio =
       typeof this._src === "string" &&
@@ -15790,11 +16019,14 @@ export class MoviElement extends HTMLElement {
     const hasArtTrack =
       (this.player?.trackManager?.getAttachedPicTracks?.()?.length ?? 0) > 0;
     const coverArtPending =
-      audioMode && !bitmap && this._thumb && hasArtTrack && !this._coverArtResolved;
+      audioMode &&
+      !bitmap &&
+      this._thumb &&
+      hasArtTrack &&
+      !this._coverArtResolved;
     // Same idea for a poster acting as album art: while its bitmap is still
     // loading, hold the strip off so we don't flash strip → album-art.
-    const posterCoverPending =
-      audioMode && !bitmap && this._posterCoverLoading;
+    const posterCoverPending = audioMode && !bitmap && this._posterCoverLoading;
     const stripMode =
       audioMode && !bitmap && !coverArtPending && !posterCoverPending;
     this.classList.toggle("movi-audio-mode", audioMode);
@@ -15837,7 +16069,9 @@ export class MoviElement extends HTMLElement {
     // src swaps and doesn't thrash the DOM on resize.
     const loopBtn = this.shadowRoot?.querySelector(".movi-loop-btn");
     const moreBtn = this.shadowRoot?.querySelector(".movi-more-btn");
-    const expandable = this.shadowRoot?.querySelector(".movi-mobile-expandable");
+    const expandable = this.shadowRoot?.querySelector(
+      ".movi-mobile-expandable",
+    );
     if (loopBtn && moreBtn && expandable) {
       if (audioMode && loopBtn.previousElementSibling !== moreBtn) {
         moreBtn.after(loopBtn);
@@ -15879,7 +16113,9 @@ export class MoviElement extends HTMLElement {
     // of its own), so both cover-art sources get the same blurred surround. The
     // canvas paints only the sharp art.
     if (this._coverArtBgEl) {
-      const bgUrl = this.coverArtBitmap ? this._coverArtBgUrl : this._posterCoverUrl;
+      const bgUrl = this.coverArtBitmap
+        ? this._coverArtBgUrl
+        : this._posterCoverUrl;
       this._coverArtBgEl.style.backgroundImage = bgUrl
         ? `url("${bgUrl.replace(/"/g, '\\"')}")`
         : "none";
@@ -15948,7 +16184,9 @@ export class MoviElement extends HTMLElement {
     // concluding the context is genuinely blocked rather than mid-wakeup.
     if (!this.player.isAudioBlockedSuspended()) {
       if (attempt < 5) {
-        requestAnimationFrame(() => this.maybeFallbackToMutedAutoplay(attempt + 1));
+        requestAnimationFrame(() =>
+          this.maybeFallbackToMutedAutoplay(attempt + 1),
+        );
       }
       return;
     }
@@ -16003,7 +16241,9 @@ export class MoviElement extends HTMLElement {
     //      user never asked to mute, so the pill is their only route back to
     //      audio and must show even without a `controls` attribute.
     const shouldShow =
-      this._muted && hasAudio && !this._userHasUnmuted &&
+      this._muted &&
+      hasAudio &&
+      !this._userHasUnmuted &&
       ((this._controls && this._autoplay) || this._autoMutedForAutoplay);
     overlay.style.display = shouldShow ? "flex" : "none";
   }
@@ -16123,7 +16363,8 @@ export class MoviElement extends HTMLElement {
   // custom modes (zoom, control) to the closest visual match for the poster
   // overlay, since the canvas-side custom math doesn't apply to a plain <img>.
   private posterObjectFit(): string {
-    const fit = this._objectFit === "control" ? this._currentFit : this._objectFit;
+    const fit =
+      this._objectFit === "control" ? this._currentFit : this._objectFit;
     if (fit === "zoom") return "cover";
     if (fit === "fill") return "fill";
     if (fit === "cover") return "cover";
@@ -16146,7 +16387,13 @@ export class MoviElement extends HTMLElement {
     if (this._isUnsupported) return;
 
     // If encrypted mode, use loadEncrypted instead
-    if (this._encrypted && this._tokenUrl && this._videoUrl && !this.isLoading && !this.player) {
+    if (
+      this._encrypted &&
+      this._tokenUrl &&
+      this._videoUrl &&
+      !this.isLoading &&
+      !this.player
+    ) {
       try {
         const { generateFingerprint } = await import("../utils/Fingerprint");
         const fingerprint = await generateFingerprint();
@@ -16163,7 +16410,12 @@ export class MoviElement extends HTMLElement {
       return;
     }
 
-    if ((!this._src && !this._sourceAdapter) || this.isLoading || this.player || this._isUnsupported) {
+    if (
+      (!this._src && !this._sourceAdapter) ||
+      this.isLoading ||
+      this.player ||
+      this._isUnsupported
+    ) {
       return;
     }
 
@@ -16246,7 +16498,9 @@ export class MoviElement extends HTMLElement {
           ? presentationAttr
           : undefined;
       const sourceForPresentation: SourceConfig | undefined =
-        source?.type === "url" || source?.type === "file" || source?.type === "encrypted"
+        source?.type === "url" ||
+        source?.type === "file" ||
+        source?.type === "encrypted"
           ? source
           : undefined;
       const presentation = resolvePresentationMode({
@@ -16268,7 +16522,10 @@ export class MoviElement extends HTMLElement {
           label: t.label,
         }));
       } else if (this._audioSrc) {
-        playerConfig.audioSource = { type: "url", url: this._audioSrc } as SourceConfig;
+        playerConfig.audioSource = {
+          type: "url",
+          url: this._audioSrc,
+        } as SourceConfig;
       }
 
       // External subtitle tracks
@@ -16277,7 +16534,7 @@ export class MoviElement extends HTMLElement {
           url: t.src,
           lang: t.lang,
           label: t.label,
-          format: (t.format as "vtt" | "srt" | undefined),
+          format: t.format as "vtt" | "srt" | undefined,
           id: t.id ?? t.src,
         }));
       }
@@ -16316,7 +16573,11 @@ export class MoviElement extends HTMLElement {
       }
 
       const mode =
-        presentation === "native" ? "Native Video" : playerConfig.drm ? "DRM/Native Video" : "Canvas Renderer";
+        presentation === "native"
+          ? "Native Video"
+          : playerConfig.drm
+            ? "DRM/Native Video"
+            : "Canvas Renderer";
       Logger.info(TAG, `Initializing MoviPlayer (${mode} Mode)`);
       this.player = new MoviPlayer(playerConfig);
 
@@ -16427,7 +16688,9 @@ export class MoviElement extends HTMLElement {
       // Mobile 4K+ FileSource: hold the spinner and defer play() until the
       // initial preload settles. Reads height from the active video track.
       if (this.player) {
-        const activeVideoTrack = (this.player as any)?.trackManager?.getActiveVideoTrack?.();
+        const activeVideoTrack = (
+          this.player as any
+        )?.trackManager?.getActiveVideoTrack?.();
         const videoHeight = activeVideoTrack?.height ?? 0;
         if (
           MoviPlayer.isMobileDevice() &&
@@ -16475,9 +16738,15 @@ export class MoviElement extends HTMLElement {
       // it via _startAutoplay() once shown. The center play button stays visible
       // meanwhile (autoplayStarting unset), so a manual start works too.
       if (this._autoplay && this.player) {
-        if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        if (
+          typeof document !== "undefined" &&
+          document.visibilityState !== "visible"
+        ) {
           this._autoplayPendingVisible = true;
-          Logger.info(TAG, "Autoplay deferred — tab hidden; will start when visible");
+          Logger.info(
+            TAG,
+            "Autoplay deferred — tab hidden; will start when visible",
+          );
         } else {
           await this._startAutoplay();
         }
@@ -16509,11 +16778,9 @@ export class MoviElement extends HTMLElement {
             // Poster frame is now on the canvas — snapshot it for lock-screen art.
             this.captureMediaSessionArtwork();
           });
-          this.player
-            .seek(posterTime, { suppressSpinner: true })
-            .catch(() => {
-              this._posterSeekActive = false;
-            });
+          this.player.seek(posterTime, { suppressSpinner: true }).catch(() => {
+            this._posterSeekActive = false;
+          });
         } else {
           // Frame 0 lands on the canvas when "seeked" fires (the seek promise
           // resolves earlier, before paint) — snapshot it there for artwork.
@@ -16555,7 +16822,9 @@ export class MoviElement extends HTMLElement {
           message =
             "Failed to fetch video resource. Check your connection or try again.";
         } else if (
-          /out of bounds memory access|memory access out of bounds|RuntimeError|Aborted\(\)/i.test(message)
+          /out of bounds memory access|memory access out of bounds|RuntimeError|Aborted\(\)/i.test(
+            message,
+          )
         ) {
           // Emscripten WASM crash (FFmpeg ran out of memory or hit an
           // OOB in a codec path). The "Try Software Decoding" button on
@@ -16565,7 +16834,9 @@ export class MoviElement extends HTMLElement {
             "The decoder ran out of memory while parsing this file. Try software decoding — it uses a different path that handles this case.";
         } else if (message.includes("decode")) {
           title = "Playback Error";
-        } else if (/\(HTTP \d|was denied|could not be found|video server/i.test(message)) {
+        } else if (
+          /\(HTTP \d|was denied|could not be found|video server/i.test(message)
+        ) {
           // The stream wrapper already produced a precise HTTP reason (403/404/
           // 5xx/…); "Initialization Failed" reads like a player bug, so use a
           // neutral title and let the specific message carry the detail.
@@ -16613,7 +16884,14 @@ export class MoviElement extends HTMLElement {
       streamVideo.style.display = "block";
       streamVideo.style.objectFit = this.video.style.objectFit || "contain";
       streamVideo.className = this.video.className;
-      this.video.replaceWith(streamVideo);
+      // A failed engine removes its element. replaceWith on that detached
+      // node would not insert the next engine's video.
+      if (this.video.isConnected === false) {
+        if (this.canvas?.isConnected) this.canvas.after(streamVideo);
+        else this.shadowRoot?.appendChild(streamVideo);
+      } else {
+        this.video.replaceWith(streamVideo);
+      }
       this.video = streamVideo;
       Logger.info(TAG, "Mounted native stream video element in light DOM");
     }
@@ -16632,10 +16910,17 @@ export class MoviElement extends HTMLElement {
       }
     };
     // Intrinsic video dimensions can arrive without a host ResizeObserver tick.
-    const events = ["loadedmetadata", "loadeddata", "resize", "emptied"] as const;
-    for (const event of events) streamVideo.addEventListener(event, updateLayout);
+    const events = [
+      "loadedmetadata",
+      "loadeddata",
+      "resize",
+      "emptied",
+    ] as const;
+    for (const event of events)
+      streamVideo.addEventListener(event, updateLayout);
     this.eventHandlers.set("nativeVideoLayout", () => {
-      for (const event of events) streamVideo.removeEventListener(event, updateLayout);
+      for (const event of events)
+        streamVideo.removeEventListener(event, updateLayout);
     });
     updateLayout();
   }
@@ -16651,9 +16936,12 @@ export class MoviElement extends HTMLElement {
     this._remotePlayback = new RemotePlaybackController({
       video: this.video,
       getSourceUrl: () =>
-        typeof this._src === "string" ? this._src : this.video.currentSrc || null,
+        typeof this._src === "string"
+          ? this._src
+          : this.video.currentSrc || null,
       getContentType: () => {
-        const src = typeof this._src === "string" ? this._src.toLowerCase() : "";
+        const src =
+          typeof this._src === "string" ? this._src.toLowerCase() : "";
         if (src.includes(".m3u8")) return "application/vnd.apple.mpegurl";
         if (src.includes(".mpd")) return "application/dash+xml";
         if (src.includes(".webm")) return "video/webm";
@@ -16723,7 +17011,7 @@ export class MoviElement extends HTMLElement {
     if (castBtn) castBtn.style.display = showCast ? "" : "none";
     if (airplayBtn) {
       airplayBtn.style.display =
-        canAirPlay ?? this._remotePlayback?.canAirPlay ?? false ? "" : "none";
+        (canAirPlay ?? this._remotePlayback?.canAirPlay ?? false) ? "" : "none";
     }
   }
 
@@ -16735,7 +17023,7 @@ export class MoviElement extends HTMLElement {
         "video::cue{" +
         "font-size:calc(clamp(20px,calc(var(--movi-player-width,100vw)*0.032),40px)*var(--movi-sub-size-mult,1));" +
         "color:var(--movi-sub-color,#fff);" +
-        "background-color:rgba(var(--movi-sub-bg-rgb,0,0,0),var(--movi-sub-bg-alpha,0.75));" +
+        "background-color:rgba(var(--movi-sub-bg-rgb,0,0,0),var(--movi-sub-bg-alpha,0));" +
         "text-shadow:var(--movi-sub-edge,none);" +
         "line-height:1.3;}";
       this.shadowRoot.appendChild(style);
@@ -16793,7 +17081,6 @@ export class MoviElement extends HTMLElement {
       track.remove();
     }
     let appended = 0;
-    let restoreTrackElement: HTMLTrackElement | null = null;
     for (const sub of this._subtitleTracks) {
       const src = this.resolveNativeSubtitleSrc(sub.src);
       if (!src) continue;
@@ -16803,13 +17090,11 @@ export class MoviElement extends HTMLElement {
       track.srclang = sub.lang;
       track.src = src;
       track.dataset.subtitleId = this.resolveExternalSubtitleId(sub);
+      track.id = this.resolveExternalSubtitleId(sub);
       if (sub.default) {
         track.default = true;
       }
       video.appendChild(track);
-      if (restoreId === this.resolveExternalSubtitleId(sub)) {
-        restoreTrackElement = track;
-      }
       appended += 1;
     }
     if (appended === 0) {
@@ -16830,43 +17115,6 @@ export class MoviElement extends HTMLElement {
       void this.player.selectExternalSubtitle(restoreId);
     }
     this.updateNativeSubtitleOverlayRendering();
-
-    // Native TextTracks are populated asynchronously after the <track>
-    // element is appended. Re-apply the selection once the browser has
-    // finished loading the selected sidecar; otherwise the menu can show an
-    // active subtitle while the overlay still resolves no usable TextTrack.
-    if (restoreTrackElement && restoreId && this.player) {
-      const activateLoadedTrack = () => {
-        if (!this.player || this._presentation !== "native") return;
-        void this.player.selectExternalSubtitle(restoreId).then((ok) => {
-          if (ok) {
-            this.updateSubtitleTrackMenu();
-            this.updateNativeSubtitleOverlayRendering();
-          }
-        });
-      };
-
-      restoreTrackElement.addEventListener("load", activateLoadedTrack, {
-        once: true,
-      });
-      restoreTrackElement.addEventListener(
-        "error",
-        () =>
-          Logger.warn(
-            TAG,
-            `Failed to load native subtitle track: ${restoreTrackElement?.src}`,
-          ),
-        { once: true },
-      );
-
-      // If the track completed before the listener was attached, activate it
-      // on the next task after the browser updates TextTrackList/cues.
-      window.setTimeout(() => {
-        if (restoreTrackElement?.readyState === 2) {
-          activateLoadedTrack();
-        }
-      }, 0);
-    }
   }
 
   private resolveNativeActiveTextTrack(): TextTrack | null {
@@ -17024,6 +17272,16 @@ export class MoviElement extends HTMLElement {
     this.eventHandlers.forEach((unsubscribe) => unsubscribe());
     this.eventHandlers.clear();
 
+    // Fires from MoviPlayer before the stream engine attaches, so the
+    // media element is in the document when hls.js parses the manifest.
+    const mountNativeVideo = () => {
+      if (this._presentation === "native") this.mountNativeStreamVideo();
+    };
+    this.player.on("nativeVideo", mountNativeVideo);
+    this.eventHandlers.set("nativeVideo", () =>
+      this.player?.off("nativeVideo", mountNativeVideo),
+    );
+
     // Handle loop
     if (this._loop) {
       const loopHandler = () => {
@@ -17051,6 +17309,20 @@ export class MoviElement extends HTMLElement {
         "audioTrackChange",
         audioTrackChangeHandler,
       ),
+    );
+
+    const subtitleLoadStateHandler = (detail: {
+      id: string | null;
+      state: "loading" | "ready" | "failed" | "off";
+    }) => {
+      this.updateNativeSubtitleOverlayRendering();
+      this.dispatchEvent(
+        new CustomEvent("subtitleloadstatechange", { detail }),
+      );
+    };
+    this.player.on("subtitleLoadState", subtitleLoadStateHandler);
+    this.eventHandlers.set("subtitleLoadState", () =>
+      this.player?.off("subtitleLoadState", subtitleLoadStateHandler),
     );
 
     // Handle subtitle track changes
@@ -17081,14 +17353,16 @@ export class MoviElement extends HTMLElement {
       this.updateSubtitleTrackMenu();
       this.updateQualityMenu();
       this.renderChapterMarkers();
-      this.dispatchEvent(new CustomEvent("trackschange", {
-        detail: {
-          audio: this.player?.getAudioTracks() || [],
-          video: this.player?.getVideoTracks() || [],
-          subtitle: this.player?.getSubtitleTracks() || [],
-          chapters: this.player?.getChapters() || [],
-        },
-      }));
+      this.dispatchEvent(
+        new CustomEvent("trackschange", {
+          detail: {
+            audio: this.player?.getAudioTracks() || [],
+            video: this.player?.getVideoTracks() || [],
+            subtitle: this.player?.getSubtitleTracks() || [],
+            chapters: this.player?.getChapters() || [],
+          },
+        }),
+      );
     };
     this.player.trackManager.on("tracksChange", tracksChangeHandler);
     this.eventHandlers.set("tracksChange", () =>
@@ -17373,8 +17647,18 @@ export class MoviElement extends HTMLElement {
       this.player?.off("timeUpdate", timeUpdateHandler),
     );
 
-    const fileRevokedHandler = (info: { offset: number; length: number; reason: string }) => {
-      this.dispatchEvent(new CustomEvent("filerevoked", { detail: info, bubbles: true, composed: true }));
+    const fileRevokedHandler = (info: {
+      offset: number;
+      length: number;
+      reason: string;
+    }) => {
+      this.dispatchEvent(
+        new CustomEvent("filerevoked", {
+          detail: info,
+          bubbles: true,
+          composed: true,
+        }),
+      );
     };
     this.player.on("filerevoked", fileRevokedHandler);
     this.eventHandlers.set("filerevoked", () =>
@@ -17410,9 +17694,12 @@ export class MoviElement extends HTMLElement {
         const code = httpMatch[1];
         title = "Network Error";
         if (code === "404") message = "Video not found (HTTP 404).";
-        else if (code === "403") message = "Access denied (HTTP 403). Check video permissions.";
-        else if (code === "401") message = "Authentication required (HTTP 401).";
-        else if (code.startsWith("5")) message = `Server error (HTTP ${code}). Try again later.`;
+        else if (code === "403")
+          message = "Access denied (HTTP 403). Check video permissions.";
+        else if (code === "401")
+          message = "Authentication required (HTTP 401).";
+        else if (code.startsWith("5"))
+          message = `Server error (HTTP ${code}). Try again later.`;
         else message = `Network error (HTTP ${code}).`;
       } else if (message.includes("Stream failed after")) {
         title = "Network Error";
@@ -17431,7 +17718,9 @@ export class MoviElement extends HTMLElement {
         // emscripten/JS-engine text with something useful and steer the
         // user to the software-decode fallback that already handles the
         // codec variants where the hardware path explodes.
-        /out of bounds memory access|memory access out of bounds|RuntimeError|Aborted\(\)/i.test(message)
+        /out of bounds memory access|memory access out of bounds|RuntimeError|Aborted\(\)/i.test(
+          message,
+        )
       ) {
         title = "Playback Error";
         message =
@@ -17499,7 +17788,11 @@ export class MoviElement extends HTMLElement {
     this._coverArtBgUrl = "";
     this._coverArtResolved = false;
     // Drop the poster-as-album-art bitmap too — we own it, so close to free it.
-    if (this._posterCoverBitmap) { try { this._posterCoverBitmap.close(); } catch {} }
+    if (this._posterCoverBitmap) {
+      try {
+        this._posterCoverBitmap.close();
+      } catch {}
+    }
     this._posterCoverBitmap = null;
     this._posterCoverUrl = "";
     this._posterCoverLoading = false;
@@ -17512,7 +17805,9 @@ export class MoviElement extends HTMLElement {
 
     // Clear chapter markers
     if (this.shadowRoot) {
-      const markers = this.shadowRoot.querySelector(".movi-chapter-markers") as HTMLElement;
+      const markers = this.shadowRoot.querySelector(
+        ".movi-chapter-markers",
+      ) as HTMLElement;
       if (markers) markers.innerHTML = "";
     }
 
@@ -17686,7 +17981,9 @@ export class MoviElement extends HTMLElement {
     // genuinely dark/audio-only canvas can't spin forever; "playing" re-arms it.
     if (this.isCanvasBlank()) {
       if (attempt < 30) {
-        requestAnimationFrame(() => this.captureMediaSessionArtwork(attempt + 1));
+        requestAnimationFrame(() =>
+          this.captureMediaSessionArtwork(attempt + 1),
+        );
       }
       return;
     }
@@ -17897,7 +18194,11 @@ export class MoviElement extends HTMLElement {
     // audio-mode/strip layout leak into the next track. The classes are
     // re-decided once the new source's tracks land (updateCoverArtOverlay).
     this.coverArtBitmap = null;
-    if (this._posterCoverBitmap) { try { this._posterCoverBitmap.close(); } catch {} }
+    if (this._posterCoverBitmap) {
+      try {
+        this._posterCoverBitmap.close();
+      } catch {}
+    }
     this._posterCoverBitmap = null;
     this._posterCoverUrl = "";
     this._posterCoverLoading = false;
@@ -17927,16 +18228,22 @@ export class MoviElement extends HTMLElement {
       // Hide any resume dialog left over from the previous source — the next
       // source re-shows it only if it has its own saved position, otherwise
       // the stale "Resume from X?" prompt would linger.
-      const resumeDialog = sr.querySelector(".movi-resume-dialog") as HTMLElement | null;
+      const resumeDialog = sr.querySelector(
+        ".movi-resume-dialog",
+      ) as HTMLElement | null;
       if (resumeDialog) {
         resumeDialog.style.display = "none";
         resumeDialog.style.animation = "";
       }
       if (!this._title) {
-        const titleText = sr.querySelector(".movi-title-text") as HTMLElement | null;
+        const titleText = sr.querySelector(
+          ".movi-title-text",
+        ) as HTMLElement | null;
         if (titleText) titleText.textContent = "";
       }
-      const rotateStatus = sr.querySelector(".movi-rotate-status") as HTMLElement | null;
+      const rotateStatus = sr.querySelector(
+        ".movi-rotate-status",
+      ) as HTMLElement | null;
       if (rotateStatus) rotateStatus.textContent = "0°";
     }
 
@@ -18268,7 +18575,9 @@ export class MoviElement extends HTMLElement {
     const shadowRoot = this.shadowRoot;
     if (!shadowRoot || !this.player) return;
 
-    const container = shadowRoot.querySelector(".movi-chapter-markers") as HTMLElement;
+    const container = shadowRoot.querySelector(
+      ".movi-chapter-markers",
+    ) as HTMLElement;
     if (!container) return;
 
     container.innerHTML = "";
@@ -18398,7 +18707,10 @@ export class MoviElement extends HTMLElement {
           const bufferStart = this._linearMode
             ? Math.max(0, this.player.getBufferStartTime?.() ?? 0)
             : 0;
-          const startPercent = Math.min(100, (bufferStart / this.duration) * 100);
+          const startPercent = Math.min(
+            100,
+            (bufferStart / this.duration) * 100,
+          );
           const endPercent = Math.min(100, (bufferEnd / this.duration) * 100);
           progressBuffer.style.left = `${startPercent}%`;
           progressBuffer.style.width = `${Math.max(0, endPercent - startPercent)}%`;
@@ -18534,15 +18846,19 @@ export class MoviElement extends HTMLElement {
 
   private handleUnsupportedVideo(title?: string, message?: string): void {
     const msgLower = message?.toLowerCase() || "";
-    const isNetworkError = msgLower.includes("http 4") || msgLower.includes("http 5") ||
-      msgLower.includes("stream unavailable") || msgLower.includes("network error") ||
+    const isNetworkError =
+      msgLower.includes("http 4") ||
+      msgLower.includes("http 5") ||
+      msgLower.includes("stream unavailable") ||
+      msgLower.includes("network error") ||
       msgLower.includes("hls error");
-    const isDecoderError = !isNetworkError && (
-      title === "Format Unsupported" ||
-      title === "Codec Unsupported" ||
-      title === "Playback Error" ||
-      msgLower.includes("decoder") ||
-      msgLower.includes("codec"));
+    const isDecoderError =
+      !isNetworkError &&
+      (title === "Format Unsupported" ||
+        title === "Codec Unsupported" ||
+        title === "Playback Error" ||
+        msgLower.includes("decoder") ||
+        msgLower.includes("codec"));
 
     // Silent fallback if sw="auto" is set
     if (
@@ -18649,7 +18965,10 @@ export class MoviElement extends HTMLElement {
     // provide it — surface a clear "unsupported browser" message rather than a
     // cryptic decode failure, and skip player init.
     if (typeof WebAssembly === "undefined") {
-      Logger.warn(TAG, "WebAssembly unavailable — this browser can't run the player");
+      Logger.warn(
+        TAG,
+        "WebAssembly unavailable — this browser can't run the player",
+      );
       if (this.brokenIndicator) {
         this.brokenIndicator.style.display = "flex";
         if (this.emptyStateIndicator) {
@@ -18882,7 +19201,8 @@ export class MoviElement extends HTMLElement {
       // Also skip during seek/buffering — the renderer is recovering and any
       // canvas readback contends with frame presentation, magnifying stutter.
       const playerState = this.player?.getState();
-      const isRecovering = playerState === "seeking" || playerState === "buffering";
+      const isRecovering =
+        playerState === "seeking" || playerState === "buffering";
       // Skip for a short window after a playback-rate change so audio refill
       // isn't fighting the GPU readback for main-thread time.
       const sinceRateChange = timestamp - this._lastRateChangeTime;
@@ -19124,6 +19444,7 @@ export class MoviElement extends HTMLElement {
    * Select an external subtitle track by stable id (null to disable)
    */
   async selectExternalSubtitle(id: string | null): Promise<boolean> {
+    this._subtitleUserWantsOff = id === null;
     if (this.player) return this.player.selectExternalSubtitle(id);
     return false;
   }
@@ -19175,11 +19496,15 @@ export class MoviElement extends HTMLElement {
           id: track.id ?? track.src,
         })),
       );
-    }
-
-    if (this._presentation === "native" && this.player) {
-      this.syncNativeSubtitleTracks();
+      if (this._presentation === "native") {
+        this.syncNativeSubtitleTracks();
+      }
       this.updateSubtitleTrackMenu();
+      this.dispatchEvent(
+        new CustomEvent("trackschange", {
+          detail: { subtitle: this.getSubtitleTracks() },
+        }),
+      );
     }
   }
 
@@ -19198,10 +19523,23 @@ export class MoviElement extends HTMLElement {
     return this.player?.getSubtitleTracks() ?? [];
   }
 
+  getAudioTracks(): ReturnType<MoviPlayer["getAudioTracks"]> {
+    return this.player?.getAudioTracks() ?? [];
+  }
+
+  selectAudioTrack(trackId: number): boolean {
+    if (!this.player) return false;
+    if (this.player.isNativeAudioActive()) {
+      this.player.useMuxedAudio();
+    }
+    return this.player.selectAudioTrack(trackId);
+  }
+
   /**
    * Select a manifest / muxed subtitle track (null to disable)
    */
   async selectSubtitleTrack(trackId: number | null): Promise<boolean> {
+    this._subtitleUserWantsOff = trackId === null;
     if (!this.player) return false;
     return this.player.selectSubtitleTrack(trackId);
   }
@@ -19210,7 +19548,9 @@ export class MoviElement extends HTMLElement {
    * Active subtitle language for preference persistence ("off" when disabled)
    */
   getActiveSubtitlePreference(): string {
-    const external = this.player?.getSubtitleLangs().find((track) => track.active);
+    const external = this.player
+      ?.getSubtitleLangs()
+      .find((track) => track.active);
     if (external) {
       return external.lang || external.label || "unknown";
     }
@@ -19241,11 +19581,7 @@ export class MoviElement extends HTMLElement {
   }
 
   getPresentationMode(): PresentationMode {
-    return (
-      this.player?.getPresentationMode() ??
-      this._presentation ??
-      "canvas"
-    );
+    return this.player?.getPresentationMode() ?? this._presentation ?? "canvas";
   }
 
   canCast(): boolean {
@@ -19266,7 +19602,11 @@ export class MoviElement extends HTMLElement {
     // Switching to a URL/File source supersedes any custom adapter.
     this._sourceAdapter = null;
 
-    this.dispatchEvent(new CustomEvent("loadstart", { detail: { src: value instanceof File ? value.name : value } }));
+    this.dispatchEvent(
+      new CustomEvent("loadstart", {
+        detail: { src: value instanceof File ? value.name : value },
+      }),
+    );
 
     if (value instanceof File) {
       // For File objects, store in memory (can't store in attributes)
@@ -19352,7 +19692,9 @@ export class MoviElement extends HTMLElement {
     this.dispose();
 
     this.dispatchEvent(
-      new CustomEvent("loadstart", { detail: { src: adapter ? adapter.getKey() : null } }),
+      new CustomEvent("loadstart", {
+        detail: { src: adapter ? adapter.getKey() : null },
+      }),
     );
 
     this._sourceAdapter = adapter;
@@ -19531,14 +19873,27 @@ export class MoviElement extends HTMLElement {
             format?: string;
             id?: string;
           }[];
-        }
-  ): { src: string | File | null; type: string; audioSrc?: string | null } | void {
+        },
+  ): {
+    src: string | File | null;
+    type: string;
+    audioSrc?: string | null;
+  } | void {
     // Getter
     if (value === undefined) {
       const currentSrc = this._src;
       if (!currentSrc) return { src: null, type: "", audioSrc: this._audioSrc };
-      if (currentSrc instanceof File) return { src: currentSrc, type: currentSrc.type, audioSrc: this._audioSrc };
-      return { src: currentSrc, type: this.guessMediaType(currentSrc), audioSrc: this._audioSrc };
+      if (currentSrc instanceof File)
+        return {
+          src: currentSrc,
+          type: currentSrc.type,
+          audioSrc: this._audioSrc,
+        };
+      return {
+        src: currentSrc,
+        type: this.guessMediaType(currentSrc),
+        audioSrc: this._audioSrc,
+      };
     }
 
     // Setter — string
@@ -19589,7 +19944,7 @@ export class MoviElement extends HTMLElement {
    * Falls back to null if none are supported.
    */
   private pickSource(
-    sources: { src: string; type?: string }[]
+    sources: { src: string; type?: string }[],
   ): { src: string; type?: string } | null {
     const testVideo = document.createElement("video");
     for (const s of sources) {
@@ -19840,8 +20195,12 @@ export class MoviElement extends HTMLElement {
     const loopStatus = menuRoot.querySelector(".movi-loop-status");
 
     // Context menu icons
-    const ctxOutline = menuRoot.querySelector(".movi-context-menu-loop-outline") as HTMLElement;
-    const ctxFilled = menuRoot.querySelector(".movi-context-menu-loop-filled") as HTMLElement;
+    const ctxOutline = menuRoot.querySelector(
+      ".movi-context-menu-loop-outline",
+    ) as HTMLElement;
+    const ctxFilled = menuRoot.querySelector(
+      ".movi-context-menu-loop-filled",
+    ) as HTMLElement;
 
     if (this._loop) {
       loopBtn?.classList.add("active");
@@ -19863,10 +20222,16 @@ export class MoviElement extends HTMLElement {
     if (!shadowRoot) return;
     const menuRoot = this.contextMenuRoot();
 
-    const menuItem = menuRoot.querySelector('.movi-context-menu-item[data-action="ambient-toggle"]');
+    const menuItem = menuRoot.querySelector(
+      '.movi-context-menu-item[data-action="ambient-toggle"]',
+    );
     const status = menuRoot.querySelector(".movi-ambient-status");
-    const ctxOutline = menuRoot.querySelector(".movi-context-menu-ambient-outline") as HTMLElement;
-    const ctxFilled = menuRoot.querySelector(".movi-context-menu-ambient-filled") as HTMLElement;
+    const ctxOutline = menuRoot.querySelector(
+      ".movi-context-menu-ambient-outline",
+    ) as HTMLElement;
+    const ctxFilled = menuRoot.querySelector(
+      ".movi-context-menu-ambient-filled",
+    ) as HTMLElement;
 
     if (this._ambientMode) {
       menuItem?.classList.add("movi-context-menu-active");
@@ -19881,7 +20246,9 @@ export class MoviElement extends HTMLElement {
     }
   }
 
-  private updateStableAudioUI(shadowRoot: ShadowRoot | null = this.shadowRoot): void {
+  private updateStableAudioUI(
+    shadowRoot: ShadowRoot | null = this.shadowRoot,
+  ): void {
     if (!shadowRoot) return;
     const isEnabled = this.player?.getStableAudio() ?? true;
     const menuRoot = this.contextMenuRoot();
@@ -19893,8 +20260,12 @@ export class MoviElement extends HTMLElement {
     const stableStatus = menuRoot.querySelector(".movi-stable-audio-status");
 
     // Context menu icons
-    const ctxOutline = menuRoot.querySelector(".movi-context-menu-stable-outline") as HTMLElement;
-    const ctxFilled = menuRoot.querySelector(".movi-context-menu-stable-filled") as HTMLElement;
+    const ctxOutline = menuRoot.querySelector(
+      ".movi-context-menu-stable-outline",
+    ) as HTMLElement;
+    const ctxFilled = menuRoot.querySelector(
+      ".movi-context-menu-stable-filled",
+    ) as HTMLElement;
 
     if (isEnabled) {
       stableBtn?.classList.add("active");
@@ -19914,7 +20285,9 @@ export class MoviElement extends HTMLElement {
   /**
    * Toggle nerd stats overlay
    */
-  private toggleNerdStats(shadowRoot: ShadowRoot | null = this.shadowRoot): void {
+  private toggleNerdStats(
+    shadowRoot: ShadowRoot | null = this.shadowRoot,
+  ): void {
     if (!shadowRoot) return;
     const overlay = shadowRoot.querySelector(".movi-nerd-stats") as HTMLElement;
     if (!overlay) return;
@@ -19967,7 +20340,10 @@ export class MoviElement extends HTMLElement {
     if (!body || !overlay) return;
 
     // Recalculate max-height every update (fullscreen/resize)
-    const hostHeight = (this as HTMLElement).offsetHeight || (this as HTMLElement).clientHeight || 400;
+    const hostHeight =
+      (this as HTMLElement).offsetHeight ||
+      (this as HTMLElement).clientHeight ||
+      400;
     const bar = shadowRoot.querySelector(".movi-controls-bar") as HTMLElement;
     const controlsHeight = (bar?.offsetHeight ?? 60) + 8;
     const topGap = hostHeight < 400 ? 4 : 12;
@@ -19988,12 +20364,15 @@ export class MoviElement extends HTMLElement {
       this.networkSpeedHistory.shift();
     }
 
-    const graphLabel = this.player.isFileSource() ? "Disk Activity" : "Network Activity";
-    const speedText = speed > 1048576
-      ? `${(speed / 1048576).toFixed(1)} MB/s`
-      : speed > 0
-        ? `${(speed / 1024).toFixed(0)} KB/s`
-        : "—";
+    const graphLabel = this.player.isFileSource()
+      ? "Disk Activity"
+      : "Network Activity";
+    const speedText =
+      speed > 1048576
+        ? `${(speed / 1048576).toFixed(1)} MB/s`
+        : speed > 0
+          ? `${(speed / 1024).toFixed(0)} KB/s`
+          : "—";
 
     html += `<div class="movi-nerd-stats-graph-section">
       <div class="movi-nerd-stats-graph-header">
@@ -20014,7 +20393,9 @@ export class MoviElement extends HTMLElement {
    */
   private drawNetworkGraph(shadowRoot: ShadowRoot): void {
     const body = shadowRoot.querySelector(".movi-nerd-stats-body");
-    const canvas = body?.querySelector(".movi-nerd-stats-graph") as HTMLCanvasElement;
+    const canvas = body?.querySelector(
+      ".movi-nerd-stats-graph",
+    ) as HTMLCanvasElement;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -20173,7 +20554,9 @@ export class MoviElement extends HTMLElement {
     const resultIsPortrait = is90 ? !isPortraitVideo : isPortraitVideo;
 
     // Seek thumbnail
-    const thumbImg = this.shadowRoot.querySelector(".movi-thumbnail-img") as HTMLImageElement;
+    const thumbImg = this.shadowRoot.querySelector(
+      ".movi-thumbnail-img",
+    ) as HTMLImageElement;
     if (thumbImg) {
       this.applyThumbnailRotation(thumbImg);
     }
@@ -20189,7 +20572,9 @@ export class MoviElement extends HTMLElement {
     }
 
     // Timeline items — apply rotation + margin fix
-    const timelineImgs = this.shadowRoot.querySelectorAll(".movi-timeline-item img") as NodeListOf<HTMLImageElement>;
+    const timelineImgs = this.shadowRoot.querySelectorAll(
+      ".movi-timeline-item img",
+    ) as NodeListOf<HTMLImageElement>;
     timelineImgs.forEach((el) => {
       if (deg === 0) {
         el.style.transform = "none";
@@ -20260,7 +20645,9 @@ export class MoviElement extends HTMLElement {
     const currentTime = this.player ? this.player.getCurrentTime() : 0;
     if (Math.abs(savedTime - currentTime) < 3) return;
 
-    const dialog = shadowRoot.querySelector(".movi-resume-dialog") as HTMLElement;
+    const dialog = shadowRoot.querySelector(
+      ".movi-resume-dialog",
+    ) as HTMLElement;
     if (!dialog) return;
 
     const timeEl = dialog.querySelector(".movi-resume-time");
@@ -20269,7 +20656,9 @@ export class MoviElement extends HTMLElement {
     dialog.style.display = "flex";
 
     // Highlight Resume button for keyboard navigation
-    dialog.querySelectorAll(".movi-resume-btn").forEach(b => b.classList.remove("movi-resume-focused"));
+    dialog
+      .querySelectorAll(".movi-resume-btn")
+      .forEach((b) => b.classList.remove("movi-resume-focused"));
     const yesBtn = dialog.querySelector(".movi-resume-yes") as HTMLElement;
     yesBtn?.classList.add("movi-resume-focused");
 
@@ -20371,9 +20760,15 @@ export class MoviElement extends HTMLElement {
     this._timelineCancelled = true;
     this._timelineComplete = false;
     this._timelineNextIndex = 0;
-    const strip = this.shadowRoot.querySelector(".movi-timeline-strip") as HTMLElement;
-    const status = this.shadowRoot.querySelector(".movi-timeline-status") as HTMLElement;
-    const panel = this.shadowRoot.querySelector(".movi-timeline-panel") as HTMLElement;
+    const strip = this.shadowRoot.querySelector(
+      ".movi-timeline-strip",
+    ) as HTMLElement;
+    const status = this.shadowRoot.querySelector(
+      ".movi-timeline-status",
+    ) as HTMLElement;
+    const panel = this.shadowRoot.querySelector(
+      ".movi-timeline-panel",
+    ) as HTMLElement;
     if (strip) strip.innerHTML = "";
     if (status) status.textContent = "";
     if (panel) panel.style.display = "none";
@@ -20388,15 +20783,21 @@ export class MoviElement extends HTMLElement {
     if (this._linearMode) return;
     const shadowRoot = this.shadowRoot;
     if (!shadowRoot) return;
-    const panel = shadowRoot.querySelector(".movi-timeline-panel") as HTMLElement;
+    const panel = shadowRoot.querySelector(
+      ".movi-timeline-panel",
+    ) as HTMLElement;
     if (!panel) return;
 
     if (panel.style.display === "none") {
       panel.style.display = "flex";
       // Auto-generate if strip is empty, previous attempt failed, or generation
       // was paused mid-way (resumes from _timelineNextIndex)
-      const strip = shadowRoot.querySelector(".movi-timeline-strip") as HTMLElement;
-      const status = shadowRoot.querySelector(".movi-timeline-status") as HTMLElement;
+      const strip = shadowRoot.querySelector(
+        ".movi-timeline-strip",
+      ) as HTMLElement;
+      const status = shadowRoot.querySelector(
+        ".movi-timeline-status",
+      ) as HTMLElement;
       const failed = status?.textContent?.includes("Failed");
       if (failed) {
         this._timelineNextIndex = 0;
@@ -20433,9 +20834,15 @@ export class MoviElement extends HTMLElement {
     // is off; turning it on here never triggers seek-bar previews on its own.
     this.player.setPreviewsEnabled(true);
 
-    const strip = shadowRoot.querySelector(".movi-timeline-strip") as HTMLElement;
-    const status = shadowRoot.querySelector(".movi-timeline-status") as HTMLElement;
-    const titleEl = shadowRoot.querySelector(".movi-timeline-title") as HTMLElement;
+    const strip = shadowRoot.querySelector(
+      ".movi-timeline-strip",
+    ) as HTMLElement;
+    const status = shadowRoot.querySelector(
+      ".movi-timeline-status",
+    ) as HTMLElement;
+    const titleEl = shadowRoot.querySelector(
+      ".movi-timeline-title",
+    ) as HTMLElement;
     if (!strip || !status) return;
 
     // Only clear when starting fresh; on resume we keep already-generated items
@@ -20451,7 +20858,9 @@ export class MoviElement extends HTMLElement {
     const metaIs90 = metadataRotation % 180 !== 0;
     // After metadata rotation, is the video portrait?
     const isPortraitAfterMeta = videoTrack
-      ? (metaIs90 ? videoTrack.width > videoTrack.height : videoTrack.height > videoTrack.width)
+      ? metaIs90
+        ? videoTrack.width > videoTrack.height
+        : videoTrack.height > videoTrack.width
       : false;
     const deg = this._currentManualRotation;
     const is90 = deg % 180 !== 0;
@@ -20594,15 +21003,15 @@ export class MoviElement extends HTMLElement {
           status.textContent = `${strip.children.length} / ${count}`;
         }
 
-        status.textContent = strip.children.length > 0
-          ? `${strip.children.length} thumbnails`
-          : "Failed to generate — try again";
+        status.textContent =
+          strip.children.length > 0
+            ? `${strip.children.length} thumbnails`
+            : "Failed to generate — try again";
         if (strip.children.length > 0) this._timelineComplete = true;
       }
     } finally {
       this._timelineGenerating = false;
     }
-
   }
 
   get muted(): boolean {
@@ -20632,7 +21041,11 @@ export class MoviElement extends HTMLElement {
     }
     this.updateMuted();
     SettingsStorage.getInstance().save({ muted: this._muted });
-    this.dispatchEvent(new CustomEvent("volumechange", { detail: { volume: this._volume, muted: this._muted } }));
+    this.dispatchEvent(
+      new CustomEvent("volumechange", {
+        detail: { volume: this._volume, muted: this._muted },
+      }),
+    );
   }
 
   get playsInline(): boolean {
@@ -20693,9 +21106,15 @@ export class MoviElement extends HTMLElement {
     // holds the last muted=true write from whenever the user first
     // muted via M-key or the volume button.
     SettingsStorage.getInstance().save(
-      autoUnmuted ? { volume: this._volume, muted: false } : { volume: this._volume },
+      autoUnmuted
+        ? { volume: this._volume, muted: false }
+        : { volume: this._volume },
     );
-    this.dispatchEvent(new CustomEvent("volumechange", { detail: { volume: this._volume, muted: this._muted } }));
+    this.dispatchEvent(
+      new CustomEvent("volumechange", {
+        detail: { volume: this._volume, muted: this._muted },
+      }),
+    );
   }
 
   get playbackRate(): number {
@@ -20703,16 +21122,18 @@ export class MoviElement extends HTMLElement {
   }
 
   set playbackRate(value: number) {
-    // Clamp to the source's allowed ceiling — 8K+ sources can't sustain >1.5x
-    // decode in any browser today, so even programmatic callers are clamped
-    // to prevent decoder errors / stalls. getMaxAllowedRate returns 2 when
-    // no track is active yet, so attribute init / settings restore still work.
+    // Clamp to getMaxAllowedRate(). That ceiling is 2 for every source; the
+    // old 8K 1.5x cap was removed. agent-policy.test.ts locks the return.
     const ceiling = this.getMaxAllowedRate();
     this._playbackRate = Math.max(0.25, Math.min(ceiling, value));
     this.setAttribute("playbackrate", this._playbackRate.toString());
     this.updatePlaybackRate();
     SettingsStorage.getInstance().save({ playbackRate: this._playbackRate });
-    this.dispatchEvent(new CustomEvent("ratechange", { detail: { playbackRate: this._playbackRate } }));
+    this.dispatchEvent(
+      new CustomEvent("ratechange", {
+        detail: { playbackRate: this._playbackRate },
+      }),
+    );
     // Keep the OS lock-screen scrubber's speed indicator in sync.
     this.updateMediaSessionPosition();
     // Each new speed gets a fresh stutter warning if it can't keep up.
@@ -20805,7 +21226,10 @@ export class MoviElement extends HTMLElement {
     // jumping somewhere that was discarded / not yet downloaded.
     value = this.clampToBufferedWindow(value);
     const state = this.player.getState();
-    Logger.info(TAG, `currentTime setter: value=${value.toFixed(2)}, state=${state}, isSeeking=${this.isSeeking}`);
+    Logger.info(
+      TAG,
+      `currentTime setter: value=${value.toFixed(2)}, state=${state}, isSeeking=${this.isSeeking}`,
+    );
     if (
       state !== "ready" &&
       state !== "playing" &&
@@ -20836,7 +21260,10 @@ export class MoviElement extends HTMLElement {
     this.player
       .seek(value)
       .then(() => {
-        Logger.info(TAG, `Seek resolved: value=${value.toFixed(2)}, newState=${this.player?.getState()}`);
+        Logger.info(
+          TAG,
+          `Seek resolved: value=${value.toFixed(2)}, newState=${this.player?.getState()}`,
+        );
       })
       .catch((error) => {
         Logger.error(TAG, `Seek error: value=${value.toFixed(2)}`, error);
@@ -21031,7 +21458,8 @@ export class MoviElement extends HTMLElement {
       if (parts.some((p) => !isFinite(p))) return null;
       let seconds = 0;
       if (parts.length === 2) seconds = parts[0] * 60 + parts[1];
-      else if (parts.length === 3) seconds = parts[0] * 3600 + parts[1] * 60 + parts[2];
+      else if (parts.length === 3)
+        seconds = parts[0] * 3600 + parts[1] * 60 + parts[2];
       else return null;
       return Math.max(0, Math.min(duration, seconds));
     }
@@ -21041,7 +21469,6 @@ export class MoviElement extends HTMLElement {
     if (!isFinite(num)) return null;
     return Math.max(0, Math.min(duration, num));
   }
-
 
   get doubletap(): boolean {
     return this._doubleTap;
@@ -21125,8 +21552,7 @@ export class MoviElement extends HTMLElement {
       // Encrypted mode doesn't set `_src` (URL lives in `videoid`), so
       // allow the block to run there too.
       const haveTitleSource =
-        !!this._src ||
-        (this._encrypted && !!this._videoId);
+        !!this._src || (this._encrypted && !!this._videoId);
       if (haveTitleSource) {
         let filename = "";
 
@@ -21142,7 +21568,7 @@ export class MoviElement extends HTMLElement {
         if (!filename && this.player) {
           const dispositionName = this.player.getContentDispositionFilename();
           if (dispositionName) {
-            const nameNoExt = dispositionName.replace(/\.[^.\/]+$/, "");
+            const nameNoExt = dispositionName.replace(/\.[^./]+$/, "");
             if (!/download/i.test(nameNoExt)) {
               filename = nameNoExt;
             }
@@ -21168,7 +21594,10 @@ export class MoviElement extends HTMLElement {
           } else if (typeof srcForTitle === "string") {
             try {
               let srcUrl = new URL(srcForTitle, window.location.href);
-              if (srcUrl.pathname === "/proxy" && srcUrl.searchParams.get("url")) {
+              if (
+                srcUrl.pathname === "/proxy" &&
+                srcUrl.searchParams.get("url")
+              ) {
                 srcUrl = new URL(srcUrl.searchParams.get("url")!);
               }
               const pathname = srcUrl.pathname;
@@ -21184,16 +21613,27 @@ export class MoviElement extends HTMLElement {
 
         // Remove file extension from filename
         if (filename) {
-          filename = filename.replace(/\.[^.\/]+$/, "");
+          filename = filename.replace(/\.[^./]+$/, "");
           // If filename is empty or non-descriptive, try parent path segment
-          if (!filename || filename === "index" || filename === "master" || filename === "playlist") {
+          if (
+            !filename ||
+            filename === "index" ||
+            filename === "master" ||
+            filename === "playlist"
+          ) {
             try {
               const url = new URL(this._src as string, window.location.href);
-              const segments = url.pathname.split("/").filter(s => s && !s.includes("."));
+              const segments = url.pathname
+                .split("/")
+                .filter((s) => s && !s.includes("."));
               if (segments.length > 0) {
-                filename = decodeURIComponent(segments[segments.length - 1]).replace(/[-_]/g, " ");
+                filename = decodeURIComponent(
+                  segments[segments.length - 1],
+                ).replace(/[-_]/g, " ");
               }
-            } catch { /* ignore */ }
+            } catch {
+              /* ignore */
+            }
           }
           if (filename) {
             this._title = this.cleanVideoTitle(filename);
@@ -21201,7 +21641,9 @@ export class MoviElement extends HTMLElement {
         }
         this._titleAutoLoaded = true;
         if (this._title) {
-          this.dispatchEvent(new CustomEvent("titlechange", { detail: { title: this._title } }));
+          this.dispatchEvent(
+            new CustomEvent("titlechange", { detail: { title: this._title } }),
+          );
           // Re-check resume now that title is available (resume key depends on _title)
           if (this._resume && this.player && !this._resumeCheckedWithTitle) {
             this._resumeCheckedWithTitle = true;
@@ -21298,17 +21740,25 @@ export class MoviElement extends HTMLElement {
 
     // Remove common release group / site suffixes (e.g., "-4kHdHub Com", "-YIFY", "-HDHub4u Ms")
     // Only strip if the part after dash looks like a release group (contains digits, dots, or known groups)
-    title = title.replace(/\s*-\s*(?:\w*\d\w*[\w ]*|YIFY|RARBG|YTS|ETRG|SPARKS|GECKOS|EVO|FGT|CMRG|NTb|SiGMA|FLUX|ION10|PECULATE|PSA|QxR|TiGOLE|MeGusta|PAHE|HDHub\w*)\s*$/i, "");
+    title = title.replace(
+      /\s*-\s*(?:\w*\d\w*[\w ]*|YIFY|RARBG|YTS|ETRG|SPARKS|GECKOS|EVO|FGT|CMRG|NTb|SiGMA|FLUX|ION10|PECULATE|PSA|QxR|TiGOLE|MeGusta|PAHE|HDHub\w*)\s*$/i,
+      "",
+    );
 
     // Truncate at quality/codec markers
-    const cutPatterns = /\b(2160p|1080p|720p|480p|4K|UHD|HD|HQ|WEB[ -]?DL|WEB[ -]?Rip|BluRay|BDRip|BRRip|HDRip|DVDRip|HDTV|AMZN|NF|DSNP|HMAX|ATVP|PCOK|PMTP|MA |DDP?\d|AAC|AC3|FLAC|Atmos|TrueHD|DTS|HEVC|H[ .]?26[45]|x26[45]|AV1|VP9|HDR|HDR10|DV|DoVi|Dolby|REMUX|PROPER|REPACK|iNTERNAL|EXTENDED|UNRATED|DC |10bit|8bit)\b/i;
+    const cutPatterns =
+      /\b(2160p|1080p|720p|480p|4K|UHD|HD|HQ|WEB[ -]?DL|WEB[ -]?Rip|BluRay|BDRip|BRRip|HDRip|DVDRip|HDTV|AMZN|NF|DSNP|HMAX|ATVP|PCOK|PMTP|MA |DDP?\d|AAC|AC3|FLAC|Atmos|TrueHD|DTS|HEVC|H[ .]?26[45]|x26[45]|AV1|VP9|HDR|HDR10|DV|DoVi|Dolby|REMUX|PROPER|REPACK|iNTERNAL|EXTENDED|UNRATED|DC |10bit|8bit)\b/i;
     const match = title.match(cutPatterns);
     if (match && match.index && match.index > 5) {
       title = title.substring(0, match.index);
     }
 
     // Clean up orphan trailing brackets, hyphens, and extra spaces
-    title = title.replace(/\s*[\(\[]\s*$/, "").replace(/\s*[-–—]\s*$/, "").replace(/\s+/g, " ").trim();
+    title = title
+      .replace(/\s*[([]\s*$/, "")
+      .replace(/\s*[-–—]\s*$/, "")
+      .replace(/\s+/g, " ")
+      .trim();
 
     // Convert any remaining internal hyphens into spaces. Done AFTER the
     // release-group strip above (which keys off `-` as the separator
@@ -21318,13 +21768,19 @@ export class MoviElement extends HTMLElement {
     // (`Sintel.2010.1080p.mkv` → "Sintel 2010") that picker-dropped
     // files produce. Normalising both styles keeps the overlay
     // consistent regardless of how the source was named.
-    title = title.replace(/[-–—]+/g, " ").replace(/\s+/g, " ").trim();
+    title = title
+      .replace(/[-–—]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
 
     // Title-case words that arrived all-lowercase (e.g. URL filenames
     // are usually `sintel`, not `Sintel`). Mixed-case tokens like
     // `iPhone` or `MoviePlayer` are intentional capitalisation — the
     // `\b[a-z]+\b` guard skips them. Numbers and ALLCAPS stay as-is.
-    title = title.replace(/\b[a-z]+\b/g, (w) => w.charAt(0).toUpperCase() + w.slice(1));
+    title = title.replace(
+      /\b[a-z]+\b/g,
+      (w) => w.charAt(0).toUpperCase() + w.slice(1),
+    );
 
     return title || filename;
   }
@@ -21339,7 +21795,11 @@ export class MoviElement extends HTMLElement {
     // populated yet so getDuration() returns 0 — fall back to the cached
     // pre-switch duration. (Quality variants share the same length, so this
     // is always correct.)
-    if (this._qualitySwitchInProgress && this._switchResumeDuration > 0 && live <= 0) {
+    if (
+      this._qualitySwitchInProgress &&
+      this._switchResumeDuration > 0 &&
+      live <= 0
+    ) {
       return this._switchResumeDuration;
     }
     return live;
@@ -21493,7 +21953,10 @@ export class MoviElement extends HTMLElement {
               if (ctx) {
                 ctx.drawImage(frame, 0, 0);
                 dataUrl = c.toDataURL("image/png");
-                Logger.info(TAG, "Snapshot: WebGL readback was blank, used decoded VideoFrame");
+                Logger.info(
+                  TAG,
+                  "Snapshot: WebGL readback was blank, used decoded VideoFrame",
+                );
               }
             } catch (e) {
               Logger.warn(TAG, "VideoFrame snapshot fallback failed", e);
@@ -21695,7 +22158,8 @@ export class MoviElement extends HTMLElement {
     let dy = 0;
     if (r.right > window.innerWidth - m) dx = window.innerWidth - m - r.right;
     if (r.left + dx < m) dx = m - r.left;
-    if (r.bottom > window.innerHeight - m) dy = window.innerHeight - m - r.bottom;
+    if (r.bottom > window.innerHeight - m)
+      dy = window.innerHeight - m - r.bottom;
     if (r.top + dy < m) dy = m - r.top;
     if (dx) menu.style.left = `${curLeft + dx}px`;
     if (dy) menu.style.top = `${curTop + dy}px`;

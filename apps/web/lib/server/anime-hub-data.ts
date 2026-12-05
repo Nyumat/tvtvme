@@ -1,22 +1,28 @@
 import "server-only";
 
-import { getAnimeSeasonContext } from "@/lib/anime-season";
+import type { AnimeSeasonContext } from "@/lib/anime-season";
 import {
   ANILIST_ENDPOINT,
   buildAniListUrl,
   type AniListMedia,
   type AniListSearchParams,
 } from "@/lib/anilist-shared";
+import { getRequestAnimeSeasonContext } from "@/lib/server/anime-season-request";
 import {
   enrichAniListHubRow,
-  enrichAniListSearchCatalogItems,
+  enrichAniListMediaItemsFast,
   enrichAniListMediaItemsLightweight,
 } from "@/lib/anilist-tmdb";
+import { isHiddenAniListListing } from "@/lib/catalog/hidden-catalog-listing";
+import { isoDateToAniListFuzzyDateInt } from "@/lib/released-media";
+import { fetchEffect, readJson, runEffect } from "@/lib/effect";
 import {
-  getRollingYearDateRangeUtc,
-  isoDateToAniListFuzzyDateInt,
-} from "@/lib/released-media";
+  getCachedRollingYearDateRangeUtc,
+  getCachedTodayIsoDateUtc,
+} from "@/lib/server/cached-catalog-calendar";
+import { connection } from "next/server";
 import { withDevelopmentDataCache } from "@/lib/server/development-data-cache";
+import { getCachedTmdbResponse } from "@/lib/server/tmdb-response-cache";
 import { cache } from "react";
 
 export const ANIME_HOME_REVALIDATE_SECONDS = 3600;
@@ -24,7 +30,7 @@ const ANIME_ROW_PAGE_SIZE = 24;
 const SEASON_ROW_TARGET = 24;
 const ANIME_HUB_FETCH_TIMEOUT_MS = 12_000;
 const ANIME_HUB_GENRE_BATCH_SIZE = 4;
-const ANIME_HUB_CACHE_VERSION = "v21";
+const ANIME_HUB_CACHE_VERSION = "v22";
 
 /** Genre rows on the anime hub — AniList genre names, display order. */
 export const ANIME_HUB_GENRES = [
@@ -40,17 +46,14 @@ export const ANIME_HUB_GENRES = [
   "Drama",
   "Mystery",
   "Sports",
-  "Hentai",
 ] as const;
 
 export type AnimeHubLinks = {
   trending: string;
   popular: string;
-  seasonPopular: string;
   airing: string;
   topRated: string;
   movies: string;
-  hentai: string;
   genre: (name: string, format?: string) => string;
 };
 
@@ -78,6 +81,7 @@ const ANILIST_HUB_MEDIA_FIELDS = `
   genres
   averageScore
   popularity
+  isAdult
   startDate {
     year
     month
@@ -98,7 +102,9 @@ const hubPageField = (alias: string, args: string, isAdult = false) => `
 `;
 
 const filterHubRow = (items: AniListMedia[]) =>
-  items.slice(0, SEASON_ROW_TARGET);
+  items
+    .filter((item) => !isHiddenAniListListing(item))
+    .slice(0, SEASON_ROW_TARGET);
 
 const buildHubRowQuery = (mediaArgs: string, isAdult: boolean) => {
   const variableDefs = ["$perPage: Int!"];
@@ -130,16 +136,45 @@ const fetchAniListHubBatch = async (
   query: string,
   variables: Record<string, unknown>,
 ): Promise<AnimeHubBatchResponse> => {
-  const response = await fetch(ANILIST_ENDPOINT, {
-    method: "POST",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(ANIME_HUB_FETCH_TIMEOUT_MS),
-    next: { revalidate: ANIME_HOME_REVALIDATE_SECONDS },
+  const aliases = Array.from(
+    query.matchAll(/(\w+): Page\(/g),
+    (match) => match[1],
+  );
+  return getCachedTmdbResponse({
+    cacheKey: `anime-hub:${ANIME_HUB_CACHE_VERSION}:${query}:${JSON.stringify(variables)}`,
+    tags: ["anilist:anime-hub"],
+    revalidateSeconds: ANIME_HOME_REVALIDATE_SECONDS,
+    cacheResult: (payload) =>
+      aliases.length > 0 &&
+      aliases.every((alias) => {
+        const media = payload.data?.[alias]?.media;
+        return Array.isArray(media) && media.length > 0;
+      }),
+    load: () => fetchAniListHubBatchUncached(query, variables),
   });
+};
+
+const fetchAniListHubBatchUncached = async (
+  query: string,
+  variables: Record<string, unknown>,
+): Promise<AnimeHubBatchResponse> => {
+  const response = await runEffect(
+    fetchEffect({
+      service: "anilist",
+      input: ANILIST_ENDPOINT,
+      timeoutMs: ANIME_HUB_FETCH_TIMEOUT_MS,
+      init: {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ query, variables }),
+        // GraphQL failures can have HTTP 200. Cache only after checking the body.
+        cache: "no-store",
+      },
+    }),
+  );
 
   if (!response.ok) {
     throw new Error(
@@ -147,7 +182,9 @@ const fetchAniListHubBatch = async (
     );
   }
 
-  const payload = (await response.json()) as AnimeHubBatchResponse;
+  const payload = await runEffect(
+    readJson<AnimeHubBatchResponse>("anilist", response),
+  );
   if (payload.errors?.length) {
     throw new Error(payload.errors.map((error) => error.message).join("; "));
   }
@@ -192,41 +229,67 @@ const safeFetchHubRowRaw = async (
   }
 };
 
-const seasonVariables = () => {
-  const season = getAnimeSeasonContext();
-  return {
-    season: season.featuredSeason,
-    seasonYear: season.featuredYear,
-  };
-};
+const seasonQueryVariables = (season: AnimeSeasonContext) => ({
+  season: season.featuredSeason,
+  seasonYear: season.featuredYear,
+});
 
 const hasHubMedia = (items: AniListMedia[]) => items.length > 0;
 
 const hasHubGenreBatch = (rows: AniListMedia[][]) =>
-  rows.some((row) => row.length > 0);
+  rows.length > 0 && rows.every((row) => row.length > 0);
 
-const withHubRowCache = (key: string, load: () => Promise<AniListMedia[]>) =>
-  cache(() => {
-    const season = getAnimeSeasonContext();
+const withStableHubRowCache = (
+  key: string,
+  load: () => Promise<AniListMedia[]>,
+) =>
+  cache(() =>
+    withDevelopmentDataCache({
+      key,
+      load,
+      cacheResult: hasHubMedia,
+    }),
+  );
+
+const withSeasonHubRowCache = (
+  key: string,
+  load: (season: AnimeSeasonContext) => Promise<AniListMedia[]>,
+) =>
+  cache(async () => {
+    const season = await getRequestAnimeSeasonContext();
     return withDevelopmentDataCache({
       key: `${key}:${season.featuredSeason}:${season.featuredYear}`,
+      load: () => load(season),
+      cacheResult: hasHubMedia,
+    });
+  });
+
+/** Rolling-window rows keyed by UTC day — opts in at request time. */
+const withDailyHubRowCache = (
+  key: string,
+  load: () => Promise<AniListMedia[]>,
+) =>
+  cache(async () => {
+    await connection();
+    const day = await getCachedTodayIsoDateUtc();
+    return withDevelopmentDataCache({
+      key: `${key}:${day}`,
       load,
       cacheResult: hasHubMedia,
     });
   });
 
-const withHubGenreBatchCache = (
+const withStableHubGenreBatchCache = (
   key: string,
   load: () => Promise<AniListMedia[][]>,
 ) =>
-  cache(() => {
-    const season = getAnimeSeasonContext();
-    return withDevelopmentDataCache({
-      key: `${key}:${season.featuredSeason}:${season.featuredYear}`,
+  cache(() =>
+    withDevelopmentDataCache({
+      key,
       load,
       cacheResult: hasHubGenreBatch,
-    });
-  });
+    }),
+  );
 
 export type AnimeHubGenreFormat = "series" | "movie";
 
@@ -248,7 +311,6 @@ const fetchGenreBatchRaw = async (
       hubPageField(
         `genre${index}`,
         `sort: POPULARITY_DESC, genre_in: $genre${index}${formatArgs}`,
-        genre === "Hentai",
       ),
     )
     .join("\n");
@@ -301,7 +363,7 @@ const makeGenreBatchFetcher = (
   format: AnimeHubGenreFormat,
   startIndex: number,
 ) =>
-  withHubGenreBatchCache(
+  withStableHubGenreBatchCache(
     `anime-hub-genres-${format}-${startIndex}-${ANIME_HUB_CACHE_VERSION}`,
     () =>
       safeFetchGenreBatchRaw(startIndex, ANIME_HUB_GENRE_BATCH_SIZE, format),
@@ -311,14 +373,12 @@ const seriesGenreBatches = [
   makeGenreBatchFetcher("series", 0),
   makeGenreBatchFetcher("series", 4),
   makeGenreBatchFetcher("series", 8),
-  makeGenreBatchFetcher("series", 12),
 ] as const;
 
 const movieGenreBatches = [
   makeGenreBatchFetcher("movie", 0),
   makeGenreBatchFetcher("movie", 4),
   makeGenreBatchFetcher("movie", 8),
-  makeGenreBatchFetcher("movie", 12),
 ] as const;
 
 export const fetchAnimeHubAllGenreRows = async (
@@ -327,6 +387,9 @@ export const fetchAnimeHubAllGenreRows = async (
   const batches = format === "movie" ? movieGenreBatches : seriesGenreBatches;
   const rows: AniListMedia[][] = [];
 
+  // Sequential on purpose: AniList rate-limits by request count, so avoid
+  // bursting all genre batches at once. The Next fetch cache (revalidate 1h)
+  // dedupes repeat calls; this path only runs on a cold cache.
   for (const fetchBatch of batches) {
     const batch = await fetchBatch();
     rows.push(...batch);
@@ -335,20 +398,48 @@ export const fetchAnimeHubAllGenreRows = async (
   return rows;
 };
 
-export const fetchAnimeHubTrendingRaw = withHubRowCache(
+/**
+ * Fetch a single genre row. Reuses the same batched AniList request (the whole
+ * 4-genre batch is cached) so a one-genre showcase request costs one upstream
+ * call instead of every genre — and repeat selections within the same batch
+ * are free hits on the 1h Next fetch cache.
+ */
+export const fetchAnimeHubGenreRow = async (
+  format: AnimeHubGenreFormat,
+  genre: string,
+): Promise<AniListMedia[]> => {
+  const index = (ANIME_HUB_GENRES as readonly string[]).indexOf(genre);
+  if (index < 0) return [];
+
+  const batchIndex = Math.floor(index / ANIME_HUB_GENRE_BATCH_SIZE);
+  const withinBatch = index % ANIME_HUB_GENRE_BATCH_SIZE;
+  const batches = format === "movie" ? movieGenreBatches : seriesGenreBatches;
+  const batch = await batches[batchIndex]?.();
+  const row = batch?.[withinBatch];
+  if (row?.length) return row;
+
+  // A partial batch can omit one genre while its neighbors succeed. Recover
+  // that genre independently, including when an older partial batch is cached.
+  return safeFetchHubRowRaw(
+    `sort: POPULARITY_DESC, genre_in: $genre${genreFormatClause(format)}`,
+    { variables: { genre: [genre] } },
+  );
+};
+
+export const fetchAnimeHubTrendingRaw = withStableHubRowCache(
   `anime-hub-row-trending-${ANIME_HUB_CACHE_VERSION}`,
   () => safeFetchHubRowRaw("sort: TRENDING_DESC"),
 );
 
-export const fetchAnimeHubPopularRaw = withHubRowCache(
+export const fetchAnimeHubPopularRaw = withStableHubRowCache(
   `anime-hub-row-popular-${ANIME_HUB_CACHE_VERSION}`,
   () => safeFetchHubRowRaw("sort: POPULARITY_DESC"),
 );
 
-export const fetchAnimeHubPastYearPopularRaw = withHubRowCache(
+export const fetchAnimeHubPastYearPopularRaw = withDailyHubRowCache(
   `anime-hub-past-year-popular-${ANIME_HUB_CACHE_VERSION}`,
-  () => {
-    const { gte, lte } = getRollingYearDateRangeUtc();
+  async () => {
+    const { gte, lte } = await getCachedRollingYearDateRangeUtc();
     return safeFetchHubRowRaw(
       "sort: POPULARITY_DESC, startDate_greater: $startDateGreater, startDate_lesser: $startDateLesser",
       {
@@ -361,26 +452,26 @@ export const fetchAnimeHubPastYearPopularRaw = withHubRowCache(
   },
 );
 
-export const fetchAnimeHubSeasonPopularRaw = withHubRowCache(
+export const fetchAnimeHubSeasonPopularRaw = withSeasonHubRowCache(
   `anime-hub-row-season-${ANIME_HUB_CACHE_VERSION}`,
-  () =>
+  (season) =>
     safeFetchHubRowRaw(
       "sort: POPULARITY_DESC, season: $season, seasonYear: $seasonYear",
-      { variables: seasonVariables() },
+      { variables: seasonQueryVariables(season) },
     ),
 );
 
-export const fetchAnimeHubAiringRaw = withHubRowCache(
+export const fetchAnimeHubAiringRaw = withStableHubRowCache(
   `anime-hub-row-airing-${ANIME_HUB_CACHE_VERSION}`,
   () => safeFetchHubRowRaw("sort: POPULARITY_DESC, status: RELEASING"),
 );
 
-export const fetchAnimeHubTopRatedRaw = withHubRowCache(
+export const fetchAnimeHubTopRatedRaw = withStableHubRowCache(
   `anime-hub-row-top-rated-${ANIME_HUB_CACHE_VERSION}`,
   () => safeFetchHubRowRaw("sort: SCORE_DESC"),
 );
 
-export const fetchAnimeHubMoviesRaw = withHubRowCache(
+export const fetchAnimeHubMoviesRaw = withStableHubRowCache(
   `anime-hub-row-movies-${ANIME_HUB_CACHE_VERSION}`,
   () => safeFetchHubRowRaw("sort: POPULARITY_DESC, format: MOVIE"),
 );
@@ -393,41 +484,38 @@ export const enrichAnimeHubTrendingRow = async (items: AniListMedia[]) =>
   });
 
 export const enrichAnimeHubStandardRow = async (items: AniListMedia[]) =>
-  enrichAniListMediaItemsLightweight(items, items.length);
+  enrichAniListMediaItemsLightweight(items, items.length, { skipIdsMoe: true });
 
-/** Adult hub rows: AniList posters only — skip weak TMDB remaps. */
-export const enrichAnimeHubAdultRow = async (items: AniListMedia[]) =>
-  enrichAniListSearchCatalogItems(items, items.length);
+/** Showcase rows opt into the fast path: bundled mappings, no per-item TMDB. */
+export const enrichAnimeHubStandardRowFast = async (items: AniListMedia[]) =>
+  enrichAniListMediaItemsFast(items);
 
-export const getAnimeHubLinks = cache((): AnimeHubLinks => {
-  const season = getAnimeSeasonContext();
-  const seasonLink = (extra: Partial<AniListSearchParams> = {}) =>
-    buildAniListUrl({
-      medium: "ANIME",
-      sort: "POPULARITY_DESC",
-      ...extra,
-    });
+const hubBrowseLink = (extra: Partial<AniListSearchParams> = {}) =>
+  buildAniListUrl({
+    medium: "ANIME",
+    sort: "POPULARITY_DESC",
+    ...extra,
+  });
 
-  return {
-    trending: seasonLink({ sort: "TRENDING_DESC" }),
-    popular: seasonLink({ sort: "POPULARITY_DESC" }),
-    seasonPopular: seasonLink({
-      sort: "POPULARITY_DESC",
-      season: season.featuredSeason,
-      year: season.featuredYear,
-    }),
-    airing: seasonLink({ sort: "POPULARITY_DESC", status: "RELEASING" }),
-    topRated: seasonLink({ sort: "SCORE_DESC" }),
-    movies: seasonLink({ sort: "POPULARITY_DESC", format: "MOVIE" }),
-    hentai: seasonLink({ sort: "POPULARITY_DESC", genres: ["Hentai"] }),
+/** Stable browse links — no request-time season dependency. */
+export const getAnimeHubLinks = cache(
+  (): AnimeHubLinks => ({
+    trending: hubBrowseLink({ sort: "TRENDING_DESC" }),
+    popular: hubBrowseLink({ sort: "POPULARITY_DESC" }),
+    airing: hubBrowseLink({ sort: "POPULARITY_DESC", status: "RELEASING" }),
+    topRated: hubBrowseLink({ sort: "SCORE_DESC" }),
+    movies: hubBrowseLink({ sort: "POPULARITY_DESC", format: "MOVIE" }),
     genre: (genre, format?: string) =>
-      seasonLink({
+      hubBrowseLink({
         genres: [genre],
         ...(format ? { format } : {}),
       }),
-  };
-});
-
-export const getAnimeHubSeasonLabel = cache(
-  () => getAnimeSeasonContext().featuredLabel,
+  }),
 );
+
+export const buildAnimeHubSeasonPopularLink = (season: AnimeSeasonContext) =>
+  hubBrowseLink({
+    sort: "POPULARITY_DESC",
+    season: season.featuredSeason,
+    year: season.featuredYear,
+  });

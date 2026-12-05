@@ -1,15 +1,11 @@
 import { IndexPage } from "@/components/catalog/index-page";
-import { IndexFeatureHeroFallback } from "@/components/catalog/index-feature-hero-fallback";
-import { CatalogResultsLoading } from "@/components/layout/page-loading/catalog-results-loading";
+import { CatalogDiscoverHubLoading } from "@/components/layout/page-loading/catalog-hub-loading";
 import {
   TvDiscoverContent,
-  TvDiscoverHubSections,
+  TvDiscoverHubPage,
   TvListCatalogSection,
 } from "@/components/tv/tv-catalog-sections";
-import { TvHubFeatureHero } from "@/components/tv/tv-hub-feature-hero";
 import { pages } from "@/config/pages";
-import { getTvHubFeature } from "@/lib/server/catalog-hub-feature";
-import { resolveHubIndexPageBackdrops } from "@/lib/server/hub-index-page";
 import { getCatalogLayoutState } from "@/lib/catalog-page-state";
 import { parseTvView, stripCatalogUiParams } from "@/lib/catalog-query";
 import { getTvCatalogListCopy } from "@/lib/catalog-list-copy";
@@ -46,8 +42,20 @@ const toCatalogQueryParams = (
     Object.fromEntries(Object.entries(sp).filter(([key]) => key !== "page")),
   );
 
-export default async function TvShowsCatalogPage(props: PageProps) {
-  const raw = await props.searchParams;
+export default function TvShowsCatalogPage(props: PageProps) {
+  return (
+    <Suspense fallback={<CatalogDiscoverHubLoading mediaType="tv" />}>
+      <TvShowsCatalogContent searchParams={props.searchParams} />
+    </Suspense>
+  );
+}
+
+async function TvShowsCatalogContent({
+  searchParams,
+}: {
+  searchParams: PageProps["searchParams"];
+}) {
+  const raw = await searchParams;
   const sp = normalizeRouteSearchParams(raw);
   const view = parseTvView(sp.view);
   const layoutState = getCatalogLayoutState(sp, view);
@@ -57,50 +65,32 @@ export default async function TvShowsCatalogPage(props: PageProps) {
   const indexHref = Object.keys(sp).length > 0 ? pages.tv.root.link : undefined;
 
   if (view === "discover") {
-    const hubFeature = layoutState.isHubLayout ? await getTvHubFeature() : null;
-    const hubBackdrops = layoutState.isHubLayout
-      ? resolveHubIndexPageBackdrops(hubFeature, "tv")
-      : null;
+    if (layoutState.isHubLayout) {
+      return <TvDiscoverHubPage searchParams={sp} />;
+    }
 
     return (
-      <IndexPage
-        background={layoutState.isHubLayout ? "hub" : "shader"}
-        backdrop={hubBackdrops?.backdrop ?? null}
-        heroBackdrops={hubBackdrops?.heroBackdrops}
-      >
-        {layoutState.isHubLayout ? (
-          <>
-            <Suspense fallback={<IndexFeatureHeroFallback />}>
-              <TvHubFeatureHero />
-            </Suspense>
-            <TvDiscoverHubSections searchParams={sp} />
-          </>
-        ) : (
-          <Suspense fallback={<CatalogResultsLoading />}>
-            <TvDiscoverContent
-              searchParams={sp}
-              title={title}
-              description={description ?? ""}
-              catalogQueryParams={catalogQueryParams}
-              indexHref={indexHref}
-            />
-          </Suspense>
-        )}
-      </IndexPage>
-    );
-  }
-
-  return (
-    <IndexPage>
-      <Suspense fallback={<CatalogResultsLoading />}>
-        <TvListCatalogSection
+      <IndexPage background="shader">
+        <TvDiscoverContent
           searchParams={sp}
           title={title}
           description={description ?? ""}
           catalogQueryParams={catalogQueryParams}
           indexHref={indexHref}
         />
-      </Suspense>
+      </IndexPage>
+    );
+  }
+
+  return (
+    <IndexPage>
+      <TvListCatalogSection
+        searchParams={sp}
+        title={title}
+        description={description ?? ""}
+        catalogQueryParams={catalogQueryParams}
+        indexHref={indexHref}
+      />
     </IndexPage>
   );
 }

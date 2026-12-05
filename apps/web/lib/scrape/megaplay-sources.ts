@@ -1,8 +1,12 @@
+import { createDecipheriv } from "node:crypto";
+
 import { cancelResponseBody, scrapeFetch, scrapeFetchText } from "./fetch";
 import {
   refererForJustanimeStreamUrl,
   wrapJustanimeMegaplayStreamUrl,
 } from "./justanime-momo-proxy";
+import { isSoftSubtitleTrack } from "./linked-config";
+import type { ScrapeSubtitle } from "./types";
 
 const MEGAPLAY_WATCHING_ONL_MASTER = "https://cdn.watching.onl/anime";
 const MEGAPLAY_HASH_MASTER =
@@ -49,8 +53,73 @@ export const megaplayPlaybackCandidateUrls = (sourceUrl: string): string[] => {
 
 export const MEGAPLAY_ORIGIN = "https://megaplay.buzz";
 
+/**
+ * MegaPlay `/stream/getSources` now returns an opaque AES-CBC `enc` blob
+ * instead of `sources.file`. Key/IV are published in the client bundle
+ * (`newclient.min.js`); key is zero-padded to 32 bytes, IV is 16 bytes.
+ */
+const MEGAPLAY_ENC_KEY = "i?LMTAx0Q6,:}50U";
+const MEGAPLAY_ENC_IV = "W0;27ToaUpl_P%'c";
+
+export type MegaplayEncryptedSource = {
+  file?: string;
+  sources?: { file?: string };
+};
+
+export const decryptMegaplayEnc = (
+  enc: string,
+): MegaplayEncryptedSource | null => {
+  try {
+    const key = Buffer.concat([
+      Buffer.from(MEGAPLAY_ENC_KEY, "utf8"),
+      Buffer.alloc(16),
+    ]);
+    const iv = Buffer.from(MEGAPLAY_ENC_IV, "utf8");
+    const normalized = enc.replace(/-/g, "+").replace(/_/g, "/");
+    const data = Buffer.from(normalized, "base64");
+    const decipher = createDecipheriv("aes-256-cbc", key, iv);
+    const plaintext = Buffer.concat([
+      decipher.update(data),
+      decipher.final(),
+    ]).toString("utf8");
+    const parsed = JSON.parse(plaintext) as unknown;
+    return parsed && typeof parsed === "object"
+      ? (parsed as MegaplayEncryptedSource)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const megaplaySourceFromPayload = (
+  payload: MegaplaySourcesResponse,
+): string | null => {
+  const direct = payload.sources?.file?.trim();
+  if (direct && /^https?:\/\//i.test(direct)) {
+    return direct;
+  }
+  if (typeof payload.enc === "string" && payload.enc.length > 0) {
+    const decrypted = decryptMegaplayEnc(payload.enc);
+    const file = decrypted?.file ?? decrypted?.sources?.file;
+    const trimmed = file?.trim();
+    if (trimmed && /^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+type MegaplayTrack = {
+  file?: string;
+  label?: string;
+  kind?: string;
+  default?: boolean;
+};
+
 type MegaplaySourcesResponse = {
   sources?: { file?: string };
+  enc?: string;
+  tracks?: MegaplayTrack[];
 };
 
 /** Numeric getSources ids only — not MAL ids from `/stream/mal/{mal}/{ep}/sub`. */
@@ -66,10 +135,10 @@ export const extractNumericMegaplaySourceId = (
   return pathMatch?.[1] ?? null;
 };
 
-export const resolveMegaplaySourcesById = async (
+export const fetchMegaplaySourcesPayload = async (
   megaplayId: string,
   referer = `${MEGAPLAY_ORIGIN}/`,
-): Promise<string | null> => {
+): Promise<MegaplaySourcesResponse | null> => {
   const response = await scrapeFetchText(
     `${MEGAPLAY_ORIGIN}/stream/getSources?id=${encodeURIComponent(megaplayId)}`,
     {
@@ -84,22 +153,59 @@ export const resolveMegaplaySourcesById = async (
   }
 
   try {
-    const payload = JSON.parse(response.text) as MegaplaySourcesResponse;
-    const file = payload.sources?.file?.trim();
-    return file && /^https?:\/\//i.test(file) ? file : null;
+    return JSON.parse(response.text) as MegaplaySourcesResponse;
   } catch {
     return null;
   }
 };
 
+const mapMegaplaySubtitles = (
+  tracks: MegaplayTrack[] | undefined,
+): ScrapeSubtitle[] | undefined => {
+  const mapped = (tracks ?? [])
+    .filter(
+      (track): track is MegaplayTrack & { file: string } =>
+        typeof track.file === "string" &&
+        /^https?:\/\//i.test(track.file) &&
+        isSoftSubtitleTrack(track),
+    )
+    .map((track) => ({
+      lang: track.label?.trim() || "Unknown",
+      url: track.file,
+      format: /\.srt(?:[?#]|$)/i.test(track.file)
+        ? ("srt" as const)
+        : ("vtt" as const),
+      referer: `${MEGAPLAY_ORIGIN}/`,
+    }));
+
+  return mapped.length > 0 ? mapped : undefined;
+};
+
+export const resolveMegaplaySourcesById = async (
+  megaplayId: string,
+  referer = `${MEGAPLAY_ORIGIN}/`,
+): Promise<string | null> => {
+  const payload = await fetchMegaplaySourcesPayload(megaplayId, referer);
+  return payload ? megaplaySourceFromPayload(payload) : null;
+};
+
 export const resolveMegaplayEmbedStream = async (
   embedUrl: string,
-): Promise<{ streamUrl: string; megaplayId: string } | null> => {
+): Promise<{
+  streamUrl: string;
+  megaplayId: string;
+  subtitles?: ScrapeSubtitle[];
+} | null> => {
   const directId = extractNumericMegaplaySourceId(embedUrl);
   if (directId) {
-    const fromId = await resolveMegaplaySourcesById(directId);
-    if (fromId) {
-      return { streamUrl: fromId, megaplayId: directId };
+    const payload = await fetchMegaplaySourcesPayload(directId);
+    const streamUrl = payload ? megaplaySourceFromPayload(payload) : null;
+    if (streamUrl) {
+      return {
+        streamUrl,
+        megaplayId: directId,
+        subtitles: mapMegaplaySubtitles(payload?.tracks),
+      };
     }
   }
 
@@ -119,12 +225,17 @@ export const resolveMegaplayEmbedStream = async (
     return null;
   }
 
-  const streamUrl = await resolveMegaplaySourcesById(pageId);
+  const payload = await fetchMegaplaySourcesPayload(pageId);
+  const streamUrl = payload ? megaplaySourceFromPayload(payload) : null;
   if (!streamUrl) {
     return null;
   }
 
-  return { streamUrl, megaplayId: pageId };
+  return {
+    streamUrl,
+    megaplayId: pageId,
+    subtitles: mapMegaplaySubtitles(payload?.tracks),
+  };
 };
 
 const JUSTANIME_ORIGIN = "https://justanime.to";

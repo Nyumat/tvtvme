@@ -8,16 +8,12 @@ import { Suspense } from "react";
 export const metadata: Metadata = buildCatalogMetadata({
   title: pages.trending.root.title,
   description:
-    "Explore trending movies, TV shows, and people updated throughout the day on NyumatFlix.",
+    "Explore trending movies, TV shows, and people updated throughout the day on tvtvme.",
   path: pages.trending.root.link,
 });
 
 export const instant = true;
 
 export default function TrendingHub() {
-  return (
-    <Suspense fallback={<TrendingIndexHubLoading withPageContainer={false} />}>
-      <TrendingHubPage />
-    </Suspense>
-  );
+  return <TrendingHubPage />;
 }

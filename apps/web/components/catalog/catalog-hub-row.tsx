@@ -8,46 +8,65 @@ import {
 } from "@/components/ui/carousel";
 import { catalogHubRowTrackMinHeightClassName } from "@/lib/carousel-layout";
 import { cn } from "@/lib/utils";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 export const catalogHubCarouselContentClassName = "-ml-3 lg:-ml-4";
 
 const catalogHubCarouselArrowBaseClassName =
-  "hidden top-1/2 z-20 h-12 w-12 -translate-y-1/2 text-white opacity-0 drop-shadow-lg transition-all duration-300 hover:scale-110 hover:bg-transparent hover:text-white group-hover/row:opacity-100 group-focus-within/row:opacity-100 disabled:pointer-events-none disabled:opacity-0 lg:inline-flex";
+  "hidden top-[var(--catalog-rail-top,0px)] bottom-12 z-20 h-[var(--catalog-rail-height,auto)] w-14 translate-y-0 rounded-sm border-white/15 bg-linear-to-b from-black/15 via-black/50 to-black/15 text-white opacity-0 shadow-[0_4px_16px_#0003] backdrop-blur-sm transition-[opacity,border-color,box-shadow] duration-200 hover:border-white/35 hover:text-white hover:shadow-[0_4px_20px_#0006] dark:hover:border-white/35 group-hover/row:enabled:opacity-100 group-focus-within/row:enabled:opacity-100 disabled:opacity-0 focus-visible:ring-inset focus-visible:ring-white/90 focus-visible:ring-offset-0 motion-reduce:transition-none lg:inline-flex [&>svg]:size-6";
 
-export const catalogHubCarouselArrowClassName = (
-  bleed: boolean,
-  railPadding?: boolean,
-  side: "left" | "right" = "left",
-) => {
-  const useRailPadding = railPadding ?? bleed;
-  return cn(
-    catalogHubCarouselArrowBaseClassName,
-    side === "left"
-      ? useRailPadding
-        ? "left-2"
-        : "left-0"
-      : useRailPadding
-        ? "right-2"
-        : "right-0",
-  );
-};
+type CarouselResizeWatch = (
+  emblaApi: unknown,
+  entries: ResizeObserverEntry[],
+) => boolean;
 
 type CatalogHubRowCarouselProps = {
   bleed?: boolean;
   railPadding?: boolean;
   children: ReactNode;
+  /** Return false while a slide width is animating so Embla does not snap mid-collapse. */
+  watchResize?: CarouselResizeWatch;
 };
 
 export function CatalogHubRowCarousel({
   bleed = false,
   railPadding,
   children,
+  watchResize,
 }: CatalogHubRowCarouselProps) {
   const useRailPadding = railPadding ?? bleed;
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const artwork = row?.querySelector("[data-catalog-card-artwork]");
+    if (!row || !artwork) return;
+
+    const alignRail = () => {
+      const artworkHeight = artwork.getBoundingClientRect().height;
+      const railHeight = artworkHeight * 0.8;
+      row.style.setProperty("--catalog-rail-height", `${railHeight}px`);
+      row.style.setProperty(
+        "--catalog-rail-top",
+        `${(artworkHeight - railHeight) / 2}px`,
+      );
+    };
+
+    alignRail();
+    const observer = new ResizeObserver(alignRail);
+    observer.observe(artwork);
+    return () => {
+      observer.disconnect();
+      row.style.removeProperty("--catalog-rail-height");
+      row.style.removeProperty("--catalog-rail-top");
+    };
+  }, [children]);
 
   return (
-    <div className={cn("relative", catalogHubRowTrackMinHeightClassName)}>
+    <div
+      ref={rowRef}
+      className={cn("relative", catalogHubRowTrackMinHeightClassName)}
+    >
       <Carousel
         className="group/row"
         opts={{
@@ -55,6 +74,7 @@ export function CatalogHubRowCarousel({
           slidesToScroll: "auto",
           dragFree: true,
           containScroll: "trimSnaps",
+          ...(watchResize ? { watchResize } : {}),
         }}
       >
         <CarouselContent
@@ -68,20 +88,12 @@ export function CatalogHubRowCarousel({
         </CarouselContent>
         <CarouselPrevious
           variant="ghost"
-          className={catalogHubCarouselArrowClassName(
-            bleed,
-            railPadding,
-            "left",
-          )}
+          className={cn(catalogHubCarouselArrowBaseClassName, "left-0")}
           aria-label="Scroll left"
         />
         <CarouselNext
           variant="ghost"
-          className={catalogHubCarouselArrowClassName(
-            bleed,
-            railPadding,
-            "right",
-          )}
+          className={cn(catalogHubCarouselArrowBaseClassName, "right-0")}
           aria-label="Scroll right"
         />
       </Carousel>
@@ -98,6 +110,7 @@ type CatalogHubRowProps = {
   header?: ReactNode;
   children: ReactNode;
   className?: string;
+  watchResize?: CarouselResizeWatch;
 };
 
 export function CatalogHubRow({
@@ -109,6 +122,7 @@ export function CatalogHubRow({
   header,
   children,
   className,
+  watchResize,
 }: CatalogHubRowProps) {
   return (
     <section
@@ -122,7 +136,11 @@ export function CatalogHubRow({
       )}
     >
       {header}
-      <CatalogHubRowCarousel bleed={bleed} railPadding={railPadding}>
+      <CatalogHubRowCarousel
+        bleed={bleed}
+        railPadding={railPadding}
+        watchResize={watchResize}
+      >
         {children}
       </CatalogHubRowCarousel>
     </section>

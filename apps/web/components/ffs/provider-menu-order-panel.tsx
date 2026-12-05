@@ -331,8 +331,8 @@ export function ProviderMenuOrderPanel({
             }
           />
           <SortableProviderList
-            sectionLabel="More embed servers"
-            sectionHint='Behind the "More embed servers" submenu.'
+            sectionLabel="More"
+            sectionHint='Behind the "More" submenu in the iframe tab.'
             items={dualEmbedItems}
             onReorder={(next) =>
               onMenuOrderChange({

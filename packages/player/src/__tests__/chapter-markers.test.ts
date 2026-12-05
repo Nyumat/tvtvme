@@ -30,7 +30,9 @@ describe("chapterMarkers", () => {
   });
 
   it("maps introdb segment titles to css classes", () => {
-    expect(introDbSegmentClassName("Intro")).toBe("movi-chapter-segment--intro");
+    expect(introDbSegmentClassName("Intro")).toBe(
+      "movi-chapter-segment--intro",
+    );
     expect(introDbSegmentClassName("credits")).toBe(
       "movi-chapter-segment--credits",
     );

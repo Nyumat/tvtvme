@@ -1,6 +1,13 @@
 import "server-only";
 
-import { Data, Effect, Either } from "effect";
+import {
+  fetchEffect,
+  readJson,
+  requireOk,
+  type HttpFailure,
+} from "@/lib/effect/http";
+import { runEffect } from "@/lib/effect/run";
+import { Data, Effect } from "effect";
 
 export type CatalogProvider = "anilist" | "kitsu" | "tmdb" | "jikan";
 
@@ -36,8 +43,27 @@ type FetchResponseOptions = {
   timeoutMs: number;
 };
 
-const transportMessage = (provider: CatalogProvider) =>
-  `${provider} request failed`;
+const toCatalogError = (
+  provider: CatalogProvider,
+  failure: HttpFailure,
+): CatalogProviderError =>
+  new CatalogProviderError({
+    provider,
+    kind: failure.kind,
+    message: failure.message,
+    status: failure.status,
+    retryAfterMs: failure.retryAfterMs,
+    cause: failure.cause,
+  });
+
+const asCatalog =
+  (provider: CatalogProvider) =>
+  <A>(
+    effect: Effect.Effect<A, HttpFailure>,
+  ): Effect.Effect<A, CatalogProviderError> =>
+    effect.pipe(
+      Effect.mapError((failure) => toCatalogError(provider, failure)),
+    );
 
 export const fetchResponseEffect = ({
   provider,
@@ -45,24 +71,12 @@ export const fetchResponseEffect = ({
   init,
   timeoutMs,
 }: FetchResponseOptions): Effect.Effect<Response, CatalogProviderError> =>
-  Effect.tryPromise({
-    try: (signal) => fetch(input, { ...init, signal }),
-    catch: (cause) =>
-      new CatalogProviderError({
-        provider,
-        kind: "transport",
-        message: transportMessage(provider),
-        cause,
-      }),
-  }).pipe(
-    Effect.timeoutFail({
-      duration: `${timeoutMs} millis`,
-      onTimeout: () =>
-        new CatalogProviderError({
-          provider,
-          kind: "timeout",
-          message: `${provider} request timed out`,
-        }),
+  asCatalog(provider)(
+    fetchEffect({
+      service: provider,
+      input,
+      init,
+      timeoutMs,
     }),
   );
 
@@ -70,36 +84,12 @@ export const requireOkResponse = (
   provider: CatalogProvider,
   response: Response,
 ): Effect.Effect<Response, CatalogProviderError> =>
-  response.ok
-    ? Effect.succeed(response)
-    : Effect.fail(
-        new CatalogProviderError({
-          provider,
-          kind: "http",
-          message: `${provider} request failed with status ${response.status}`,
-          status: response.status,
-        }),
-      );
+  asCatalog(provider)(requireOk(provider, response));
 
 export const readJsonEffect = <T>(
   provider: CatalogProvider,
   response: Response,
 ): Effect.Effect<T, CatalogProviderError> =>
-  Effect.tryPromise({
-    try: () => response.json() as Promise<T>,
-    catch: (cause) =>
-      new CatalogProviderError({
-        provider,
-        kind: "decode",
-        message: `${provider} returned invalid JSON`,
-        cause,
-      }),
-  });
+  asCatalog(provider)(readJson<T>(provider, response));
 
-export const runCatalogEffect = async <A, E>(
-  effect: Effect.Effect<A, E, never>,
-): Promise<A> => {
-  const result = await Effect.runPromise(Effect.either(effect));
-  if (Either.isLeft(result)) throw result.left;
-  return result.right;
-};
+export const runCatalogEffect = runEffect;

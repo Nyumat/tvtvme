@@ -18,7 +18,12 @@ export type QoEEvent =
   /** One rebuffer (stall) that has just ended. */
   | { type: "rebuffer"; ts: number; durationMs: number; count: number }
   /** Rendition/quality changed (premuxed height or HLS/DASH level). */
-  | { type: "bitrate_switch"; ts: number; height: number | null; label: string | null }
+  | {
+      type: "bitrate_switch";
+      ts: number;
+      height: number | null;
+      label: string | null;
+    }
   /** Decode dropped from hardware (WebCodecs) to software (FFmpeg-WASM). */
   | { type: "decode_fallback"; ts: number; codec: string }
   | { type: "error"; ts: number; message: string; fatal: boolean }
@@ -122,7 +127,11 @@ export class QoECollector {
     if (this.firstFrameSent || this.startAt === 0) return;
     this.firstFrameSent = true;
     this.startupMsValue = Math.round(this.nowFn() - this.startAt);
-    this.emit({ type: "startup", ts: this.stamp(), startupMs: this.startupMsValue });
+    this.emit({
+      type: "startup",
+      ts: this.stamp(),
+      startupMs: this.startupMsValue,
+    });
   }
 
   playing(): void {
@@ -238,7 +247,12 @@ export function beaconSink(url: string): QoESink {
       /* fall through */
     }
     try {
-      void fetch(url, { method: "POST", body, keepalive: true, headers: { "content-type": "application/json" } });
+      void fetch(url, {
+        method: "POST",
+        body,
+        keepalive: true,
+        headers: { "content-type": "application/json" },
+      });
     } catch {
       /* best-effort */
     }

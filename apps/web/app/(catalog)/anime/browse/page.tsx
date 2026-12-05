@@ -15,7 +15,7 @@ type PageProps = {
 };
 
 export const metadata: Metadata = {
-  title: "Browse Anime | NyumatFlix",
+  title: "Browse Anime | tvtvme",
   description: "Browse all anime sorted by trending on AniList.",
 };
 
@@ -48,9 +48,7 @@ export default async function AnimeBrowsePage(props: PageProps) {
         </Button>
       }
     >
-      <Suspense fallback={<CatalogGridFallback />}>
-        <AnimeResultsGrid params={params} page={currentPage} />
-      </Suspense>
+      <AnimeResultsGrid params={params} page={currentPage} />
     </CatalogPageShell>
   );
 }

@@ -1,3 +1,4 @@
+import { isHiddenAniListListing } from "@/lib/catalog/hidden-catalog-listing";
 import type { MediaItem } from "@/lib/domain/typings";
 
 /**
@@ -17,7 +18,6 @@ export const ANILIST_GENRES = [
   "Comedy",
   "Drama",
   "Fantasy",
-  "Hentai",
   "Horror",
   "Mahou Shoujo",
   "Mecha",
@@ -270,4 +270,6 @@ export const mapAniListMediaToMediaItem = (item: AniListMedia): MediaItem => {
 };
 
 export const mapAniListPageToMediaItems = (page: AniListPage): MediaItem[] =>
-  page.media.map(mapAniListMediaToMediaItem);
+  page.media
+    .filter((item) => !isHiddenAniListListing(item))
+    .map(mapAniListMediaToMediaItem);

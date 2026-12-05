@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { allowsCapProtectedAccess } from "@/lib/cap/access";
+import { getCachedMovieDetail } from "@/lib/media-detail-cache";
 
 import {
   ANIME_SCRAPE_PROVIDER_LABELS,
@@ -26,7 +27,6 @@ import {
   isVixsrcPlaybackRefresh,
 } from "@/lib/scrape/playback-refresh";
 import { resolveMegaplayStreamAtScrapeTime } from "@/lib/scrape/megaplay-playback";
-import { primeVidKingSession } from "@/lib/scrape/vidking-playback";
 import { primeVidsrcJwtSession } from "@/lib/scrape/vidsrc-playback";
 import { primeVixsrcSession } from "@/lib/scrape/vixsrc-playback";
 import { isVidnestClientOnlyCdn } from "@/lib/scrape/vidnest-shared";
@@ -47,7 +47,11 @@ import {
   scrapeNow,
   type ScrapeStageTimer,
 } from "@/lib/scrape/stage-timing";
-import { fetchScrapeFallbackSubtitles } from "@/lib/scrape/subtitles";
+import { discoverScrapeSubtitles } from "@/lib/scrape/subtitles";
+import {
+  resolveAnimeSubtitleTmdbLookup,
+  type AnimeSubtitleTmdbLookup,
+} from "@/lib/scrape/anime/resolve-subtitle-tmdb-lookup";
 
 const tmdbProviderIds = TMDB_SCRAPE_PROVIDER_ORDER as unknown as [
   TmdbScrapeProviderId,
@@ -68,6 +72,7 @@ const tmdbScrapeBodySchema = z.object({
   episodeNumber: z.number().int().positive().optional(),
   preferMultiTrack: z.boolean().optional(),
   preferredAudioLang: z.string().min(1).optional(),
+  originalAudioLang: z.string().min(1).optional(),
 });
 
 const legacyTmdbScrapeBodySchema = z.object({
@@ -204,6 +209,11 @@ async function handleTmdbScrapePost(
   }
 
   const timing = createScrapeStageTimer();
+  const originalAudioLang =
+    input.originalAudioLang ??
+    (input.providerId === "bingr" && input.mediaType === "movie"
+      ? (await getCachedMovieDetail(String(input.tmdbId)))?.original_language
+      : undefined);
   const result = await scrapeProvider(input.providerId, {
     mediaType: input.mediaType,
     tmdbId: input.tmdbId,
@@ -211,6 +221,7 @@ async function handleTmdbScrapePost(
     episodeNumber: input.episodeNumber,
     preferMultiTrack: input.preferMultiTrack,
     preferredAudioLang: input.preferredAudioLang,
+    originalAudioLang,
     signal,
     timing,
   });
@@ -237,34 +248,12 @@ async function handleTmdbScrapePost(
   const playbackToken: ScrapePlaybackToken = {
     url: result.streamUrl,
     referer: result.referer,
-    ...(result.providerId === "vidking" || result.providerId === "videasy"
-      ? {
-          refresh: {
-            providerId: result.providerId,
-            mediaType: input.mediaType,
-            tmdbId: input.tmdbId,
-            seasonNumber: input.seasonNumber,
-            episodeNumber: input.episodeNumber,
-            seedFetchedAt: Date.now(),
-          },
-        }
-      : isVidsrcPlaybackRefresh(result.playbackRefresh)
+    ...(isVidsrcPlaybackRefresh(result.playbackRefresh)
+      ? { refresh: result.playbackRefresh }
+      : isVixsrcPlaybackRefresh(result.playbackRefresh)
         ? { refresh: result.playbackRefresh }
-        : isVixsrcPlaybackRefresh(result.playbackRefresh)
-          ? { refresh: result.playbackRefresh }
-          : {}),
+        : {}),
   };
-
-  if (
-    playbackToken.refresh?.providerId === "vidking" ||
-    playbackToken.refresh?.providerId === "videasy"
-  ) {
-    primeVidKingSession(
-      playbackToken.refresh,
-      result.streamUrl,
-      result.referer,
-    );
-  }
 
   if (playbackToken.refresh?.providerId === "vixsrc") {
     primeVixsrcSession(playbackToken.refresh, result.streamUrl);
@@ -310,8 +299,11 @@ async function handleTmdbScrapePost(
       subtitles: sealed.subtitles,
       qualities: sealed.qualities,
       audioVersions: sealed.audioVersions,
+      audioLanguages: result.audioLanguages,
       nativeAudioTrackCount: result.nativeAudioTrackCount,
       nativeSubtitleTrackCount: result.nativeSubtitleTrackCount,
+      maxVideoHeight: result.maxVideoHeight,
+      defaultAudioLang: result.defaultAudioLang,
       preferredAudioLang: result.preferredAudioLang,
       subtitlesDeferred: !result.subtitles?.length,
       ...(result.providerId === "direct" && result.directPlayback
@@ -334,12 +326,14 @@ const serverTimingHeaders = (
   return header ? { "Server-Timing": header } : {};
 };
 
-const scrapeSubtitlesBodySchema = z.object({
-  mediaType: z.enum(["movie", "tv"]),
-  tmdbId: z.number().int().positive(),
-  seasonNumber: z.number().int().positive().optional(),
-  episodeNumber: z.number().int().positive().optional(),
-});
+const scrapeSubtitlesBodySchema = z.union([
+  animeTmdbSubtitleLookupSchema,
+  z.object({
+    mediaKind: z.literal("anime"),
+    anilistId: z.number().int().positive(),
+    episodeNumber: z.number().int().positive(),
+  }),
+]);
 
 /** catalog softsubs fetched after a source resolves so they never block startup. */
 export async function handleScrapeSubtitlesPost(request: Request) {
@@ -365,16 +359,57 @@ export async function handleScrapeSubtitlesPost(request: Request) {
     );
   }
 
-  const subtitles = await fetchScrapeFallbackSubtitles({
-    ...parsed.data,
+  if (request.signal.aborted) return new NextResponse(null, { status: 499 });
+  let lookup: AnimeSubtitleTmdbLookup | null;
+  try {
+    lookup =
+      "mediaKind" in parsed.data
+        ? await resolveAnimeSubtitleTmdbLookup(parsed.data)
+        : parsed.data;
+  } catch {
+    if (request.signal.aborted) return new NextResponse(null, { status: 499 });
+    return NextResponse.json(
+      { ok: false, status: "failed", providers: [], subtitles: [] },
+      { status: 503 },
+    );
+  }
+  if (request.signal.aborted) return new NextResponse(null, { status: 499 });
+  if (!lookup) {
+    return NextResponse.json({
+      ok: true,
+      status: "unavailable",
+      providers: [],
+      subtitles: [],
+    });
+  }
+  const discovery = await discoverScrapeSubtitles({
+    ...lookup,
     signal: request.signal,
-  }).catch(() => []);
+  });
+  if (discovery.status === "cancelled")
+    return new NextResponse(null, { status: 499 });
+  if (discovery.status === "failed") {
+    return NextResponse.json(
+      {
+        ok: false,
+        status: discovery.status,
+        providers: discovery.providers,
+        subtitles: [],
+      },
+      { status: 503 },
+    );
+  }
   const sealed = sealScrapePlaybackCatalog({
-    subtitles: stampDonorSubtitles(subtitles, { source: "Catalog" }),
+    subtitles: stampDonorSubtitles(discovery.subtitles, { source: "Catalog" }),
     sealQualities: false,
   });
 
-  return NextResponse.json({ ok: true, subtitles: sealed.subtitles ?? [] });
+  return NextResponse.json({
+    ok: true,
+    status: discovery.status,
+    providers: discovery.providers,
+    subtitles: sealed.subtitles ?? [],
+  });
 }
 
 async function handleAnimeScrapePost(
@@ -477,11 +512,13 @@ async function handleAnimeScrapePost(
     audioVersions: sealed.audioVersions,
     nativeAudioTrackCount: result.nativeAudioTrackCount,
     nativeSubtitleTrackCount: result.nativeSubtitleTrackCount,
+    maxVideoHeight: result.maxVideoHeight,
     defaultAudioLang: result.defaultAudioLang,
     defaultHardSubLang: result.defaultHardSubLang,
     preferredAudioLang:
       result.preferredAudioLang ??
       preferredAudioLangForTranslation(input.translationType),
+    subtitlesDeferred: result.streamKind !== "dash",
     fallbackFrom: result.fallbackFrom,
   });
 }
@@ -533,7 +570,7 @@ export async function handleAnimeScrapeGet() {
       onePiece: {
         anilistId: 21,
         tmdbTvId: 37854,
-        nyumatflix: "http://localhost:3000/tvshows/37854",
+        tvtvme: "http://localhost:3000/tvshows/37854",
         episode1Api: {
           providerId: "kickassanime",
           anilistId: 21,
@@ -543,7 +580,7 @@ export async function handleAnimeScrapeGet() {
       frieren: {
         anilistId: 154587,
         tmdbTvId: 85937,
-        nyumatflix: "http://localhost:3000/tvshows/85937",
+        tvtvme: "http://localhost:3000/tvshows/85937",
         episode1Api: {
           providerId: "anizone",
           anilistId: 154587,
@@ -552,7 +589,7 @@ export async function handleAnimeScrapeGet() {
       },
       naruto: {
         anilistId: 20,
-        nyumatflixApiQuery: {
+        tvtvmeApiQuery: {
           providerId: "animegg",
           anilistId: 20,
           episodeNumber: 1,

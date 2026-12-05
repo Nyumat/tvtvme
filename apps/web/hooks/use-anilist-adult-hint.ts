@@ -6,6 +6,7 @@ import { requiresAdultAniListContent } from "@/lib/anilist-shared";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
 
 type AniListAdultHintResponse = {
+  errors?: unknown[];
   data?: {
     Media?: {
       isAdult?: boolean | null;
@@ -13,6 +14,54 @@ type AniListAdultHintResponse = {
     };
   };
 };
+
+// De-dupe AniList hint requests per id across mounts/effects. Concurrent mounts
+// share one in-flight promise, and a resolved result is cached for the session.
+const adultHintCache = new Map<number, Promise<boolean>>();
+
+function loadAniListAdultHint(anilistId: number): Promise<boolean> {
+  const existing = adultHintCache.get(anilistId);
+  if (existing) {
+    return existing;
+  }
+
+  const request = (async () => {
+    try {
+      const response = await fetch("https://graphql.anilist.co", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: `query { Media(id: ${anilistId}) { isAdult genres } }`,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`AniList adult hint failed: ${response.status}`);
+      }
+
+      const payload = (await response.json()) as AniListAdultHintResponse;
+      const media = payload.data?.Media;
+      if (
+        payload.errors?.length ||
+        typeof media?.isAdult !== "boolean" ||
+        !Array.isArray(media.genres)
+      ) {
+        throw new Error("AniList adult hint response is incomplete");
+      }
+      const genres = media.genres.filter(
+        (genre): genre is string =>
+          typeof genre === "string" && genre.length > 0,
+      );
+      return media?.isAdult === true || requiresAdultAniListContent(genres);
+    } catch {
+      // Don't cache transient failures — allow a later mount to retry.
+      adultHintCache.delete(anilistId);
+      return false;
+    }
+  })();
+
+  adultHintCache.set(anilistId, request);
+  return request;
+}
 
 /**
  * TMDB detail pages often omit the adult flag for hentai OVAs. When we already
@@ -41,39 +90,12 @@ export function useAnilistAdultHint(
 
     let cancelled = false;
 
-    void fetch("https://graphql.anilist.co", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        query: `query { Media(id: ${anilistId}) { isAdult genres } }`,
-      }),
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          return null;
-        }
-        return (await response.json()) as AniListAdultHintResponse;
-      })
-      .then((payload) => {
-        if (cancelled || !payload?.data?.Media) {
-          return;
-        }
-
-        const media = payload.data.Media;
-        const genres = (media.genres ?? []).filter(
-          (genre): genre is string =>
-            typeof genre === "string" && genre.length > 0,
-        );
-        const isAdult =
-          media.isAdult === true || requiresAdultAniListContent(genres);
-
-        if (isAdult) {
-          setDefaultAnilistId(anilistId, true);
-        }
-      })
-      .catch(() => {
-        void 0;
-      });
+    void loadAniListAdultHint(anilistId).then((isAdult) => {
+      if (cancelled || !isAdult) {
+        return;
+      }
+      setDefaultAnilistId(anilistId, true);
+    });
 
     return () => {
       cancelled = true;

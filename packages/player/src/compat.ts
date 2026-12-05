@@ -36,6 +36,9 @@ export {
 
 import { MoviElement } from "./render/MoviElement";
 
-if (typeof customElements !== "undefined" && !customElements.get("movi-player")) {
+if (
+  typeof customElements !== "undefined" &&
+  !customElements.get("movi-player")
+) {
   customElements.define("movi-player", MoviElement);
 }

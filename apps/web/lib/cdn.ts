@@ -1,6 +1,6 @@
 /**
  * Public asset CDN origin. Matches `assetPrefix` in next.config.mjs.
- * Set NEXT_PUBLIC_CDN_ORIGIN in production (e.g. https://cdn.nyumatflix.com).
+ * Set NEXT_PUBLIC_CDN_ORIGIN in production (e.g. https://cdn.tvtvme.com).
  */
 export function getCdnOrigin(): string {
   return (process.env.NEXT_PUBLIC_CDN_ORIGIN ?? "").replace(/\/$/, "");

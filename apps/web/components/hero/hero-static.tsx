@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { Calendar, Clock, DollarSign, Star } from "lucide-react";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
+import { Suspense } from "react";
 import { SilkShaderBackground } from "./silk-shader-background";
 import type { BackgroundImageProps, HeroProps } from "./types";
 
@@ -247,15 +248,33 @@ export function BackgroundImage({
   );
 }
 
-export function StaticHero({
+function StaticHeroFallback({
   imageUrl,
   title,
   route,
   logo,
   hideTitle = false,
 }: HeroProps) {
+  return (
+    <BackgroundImage
+      isFullPage
+      imageUrl={imageUrl}
+      title={route || title}
+      logo={logo}
+      hideTitle={hideTitle}
+      overlayClassName="bg-black/80"
+    />
+  );
+}
+
+function StaticHeroFromRouter(props: HeroProps) {
   const pathname = usePathname();
-  const isSearchPage = pathname === "/search" || !!route;
+  return <StaticHeroResolved {...props} pathname={pathname} />;
+}
+
+function StaticHeroResolved(props: HeroProps & { pathname: string }) {
+  const { pathname } = props;
+  const isSearchPage = pathname === "/search" || !!props.route;
   const isBrowsePage = pathname.includes("/browse");
   const isCatalogPage =
     pathname === "/" ||
@@ -288,19 +307,33 @@ export function StaticHero({
   return (
     <BackgroundImage
       isFullPage={isFullPageBackground}
-      imageUrl={imageUrl}
-      title={route || title}
-      logo={logo}
-      hideTitle={hideTitle}
+      imageUrl={props.imageUrl}
+      title={props.route || props.title}
+      logo={props.logo}
+      hideTitle={props.hideTitle}
       overlayClassName={
         isSettingsPage
-          ? "bg-black/45"
+          ? "bg-black/62"
           : isWatchlistPage || isHistoryPage
             ? "bg-black/90"
             : isCatalogPage
               ? "bg-black/80"
-              : undefined
+              : pathname === "/search"
+                ? "bg-black/80"
+                : undefined
       }
     />
+  );
+}
+
+export function StaticHero(props: HeroProps) {
+  if (props.pathname) {
+    return <StaticHeroResolved {...props} pathname={props.pathname} />;
+  }
+
+  return (
+    <Suspense fallback={<StaticHeroFallback {...props} />}>
+      <StaticHeroFromRouter {...props} />
+    </Suspense>
   );
 }

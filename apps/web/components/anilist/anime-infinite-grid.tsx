@@ -151,6 +151,7 @@ const AnimeInfiniteGridBody = ({
     <div className="space-y-6">
       <MediaContentGrid
         items={items}
+        presentation="catalog"
         showViewModeControls
         gridColumns="auto"
         showDock={false}

@@ -14,6 +14,7 @@ import {
   fetchMovieRecommendationsPageClient,
 } from "@/lib/media-detail-tab-client";
 import { queryKeys } from "@/lib/query-keys";
+import { queryDetailGcTime, queryDetailStaleTime } from "@/lib/cache-policy";
 import { cn } from "@/lib/utils";
 import type { MovieDetails } from "@/tmdb/models";
 import { useQuery } from "@tanstack/react-query";
@@ -70,6 +71,9 @@ const CastSection = ({ movieId }: MovieDetailTabPanelsProps) => {
   const { data: credits, isPending } = useQuery({
     queryKey: queryKeys.movieTabCredits(movieId),
     queryFn: () => fetchMovieCreditsClient(movieId),
+    staleTime: queryDetailStaleTime(60 * 60 * 1000),
+    gcTime: queryDetailGcTime(60 * 60 * 1000),
+    refetchOnMount: false,
   });
 
   if (isPending && !credits) return <CastSectionSkeleton />;

@@ -13,6 +13,8 @@ import {
 } from "@/lib/server/catalog-effect";
 import { Effect } from "effect";
 
+import { isSearchableAnime } from "@/lib/search/is-searchable-anime";
+
 const ANILIST_SEARCH_TIMEOUT_MS = 8000;
 
 const ANILIST_SEARCH_QUERY = `
@@ -131,7 +133,7 @@ const fetchAniListSearchMediaEffect = (
               search: trimmed,
               page,
               perPage,
-              isAdult: true,
+              isAdult: false,
             },
           }),
           cache: "no-store",
@@ -171,13 +173,16 @@ const fetchAniListSearchMediaEffect = (
     }
 
     const pageData = payload.data?.Page;
-    const media = (pageData?.media ?? []).filter(
-      (item): item is AniListMedia => item.type === "ANIME",
+    const media = (pageData?.media ?? []).filter((item): item is AniListMedia =>
+      isSearchableAnime(item),
     );
 
     const enrichedResult = yield* Effect.either(
       Effect.tryPromise({
-        try: () => enrichAniListSearchCatalogItems(media, media.length),
+        try: () =>
+          enrichAniListSearchCatalogItems(media, media.length, {
+            skipIdsMoe: true,
+          }),
         catch: (cause) =>
           new CatalogProviderError({
             provider: "anilist",

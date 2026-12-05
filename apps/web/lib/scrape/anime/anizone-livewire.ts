@@ -1,9 +1,6 @@
 import { decodeHtmlEntities } from "./html-utils";
 import { cancelResponseBody, scrapeFetch } from "../fetch";
-import {
-  SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
-  SCRAPE_PLAY_PROBE_TIMEOUT_MS,
-} from "../playback-probe";
+import { SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS } from "../playback-probe";
 import { isExactAnimeTitleMatch } from "./title-match";
 
 type LivewireUpdateResponse = {
@@ -214,6 +211,45 @@ export const pickAnizoneSlugFromItems = (
   return pool[0]?.slug ?? null;
 };
 
+/** Livewire search round-trips are slow (8-14s); cache resolved slugs. */
+const ANIZONE_SLUG_CACHE_TTL_MS = 30 * 60_000;
+const anizoneSlugCache = new Map<string, { slug: string; expiresAt: number }>();
+
+const anizoneSlugCacheKey = (
+  queries: readonly string[],
+  matchTitles?: readonly string[],
+): string => `${queries.join("|")}::${(matchTitles ?? []).join("|")}`;
+
+const readCachedAnizoneSlug = (key: string): string | null => {
+  const entry = anizoneSlugCache.get(key);
+  if (!entry) {
+    return null;
+  }
+  if (entry.expiresAt <= Date.now()) {
+    anizoneSlugCache.delete(key);
+    return null;
+  }
+  return entry.slug;
+};
+
+const rememberAnizoneSlug = (key: string, slug: string): void => {
+  while (anizoneSlugCache.size >= 256) {
+    const oldest = anizoneSlugCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    anizoneSlugCache.delete(oldest);
+  }
+  anizoneSlugCache.set(key, {
+    slug,
+    expiresAt: Date.now() + ANIZONE_SLUG_CACHE_TTL_MS,
+  });
+};
+
+export const clearAnizoneSlugCache = (): void => {
+  anizoneSlugCache.clear();
+};
+
 /** AniZone search is Livewire-only — query params do not SSR results. */
 type AnizoneSearchSession = {
   csrf: string;
@@ -221,8 +257,10 @@ type AnizoneSearchSession = {
   cookieHeader: string;
 };
 
+const ANIZONE_SEARCH_TIMEOUT_MS = 30_000;
+
 const anizoneFetchOptions = {
-  timeoutMs: SCRAPE_PLAY_PROBE_TIMEOUT_MS,
+  timeoutMs: ANIZONE_SEARCH_TIMEOUT_MS,
   retryAttempts: SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
 };
 
@@ -307,6 +345,12 @@ export const searchAnizoneSlugFromQueries = async (
   queries: readonly string[],
   matchTitles?: readonly string[],
 ): Promise<string | null> => {
+  const cacheKey = anizoneSlugCacheKey(queries, matchTitles);
+  const cached = readCachedAnizoneSlug(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   const session = await loadAnizoneSearchSession();
   if (!session) {
     return null;
@@ -315,6 +359,7 @@ export const searchAnizoneSlugFromQueries = async (
   for (const query of queries) {
     const slug = await queryAnizoneSlug(session, query, matchTitles ?? query);
     if (slug) {
+      rememberAnizoneSlug(cacheKey, slug);
       return slug;
     }
   }

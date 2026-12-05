@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readMemoryCacheClock } from "@/lib/cache/memory-cache-clock";
 import type { ReactElement } from "react";
 import { createOgImageResponse } from "./og-image";
 
@@ -61,7 +62,7 @@ const setPngCache = (cacheKey: string, pngBase64: string) => {
 
   pngCache.set(cacheKey, {
     pngBase64,
-    expiresAt: Date.now() + OG_IMAGE_REVALIDATE_SECONDS * 1000,
+    expiresAt: readMemoryCacheClock() + OG_IMAGE_REVALIDATE_SECONDS * 1000,
   });
   pngCacheBytes += Buffer.byteLength(pngBase64);
 
@@ -96,7 +97,7 @@ export async function renderCachedOgImage(
   renderElement: () => Promise<ReactElement>,
 ): Promise<Response> {
   const cached = pngCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached && cached.expiresAt > readMemoryCacheClock()) {
     return pngBase64ToResponse(cached.pngBase64);
   }
 

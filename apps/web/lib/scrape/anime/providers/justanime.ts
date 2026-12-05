@@ -1,15 +1,17 @@
 import { preferredAudioLangForTranslation } from "../audio-preference";
 import { preferAnimeCdnReferer } from "../cdn-referer";
 import { isPlayableHlsStream } from "../hls-sanity";
+import { firstOrderedOkInBatches } from "../../race-first";
 import type { AnimeScrapeInput, AnimeScrapeResult } from "../types";
-import type { ScrapeQuality, ScrapeSubtitle } from "../../types";
-import type { MegaplayPlaybackRefresh } from "../../megaplay-constants";
+import { cancelResponseBody, scrapeFetch } from "../../fetch";
 import { wrapJustanimeMegaplayStreamUrl } from "../../justanime-momo-proxy";
+import { isSoftSubtitleTrack } from "../../linked-config";
+import type { MegaplayPlaybackRefresh } from "../../megaplay-constants";
 import {
   MEGAPLAY_ORIGIN,
   megaplayPlaybackCandidateUrls,
 } from "../../megaplay-sources";
-import { cancelResponseBody, scrapeFetch } from "../../fetch";
+import type { ScrapeQuality, ScrapeSubtitle } from "../../types";
 
 const JUSTANIME_ORIGIN = "https://justanime.to";
 const JUSTANIME_API = "https://core.justanime.to/api";
@@ -35,6 +37,7 @@ type JustAnimeMegaplayTrack = {
     url?: string;
     label?: string;
     lang?: string;
+    kind?: string;
   }>;
 };
 
@@ -102,6 +105,7 @@ const mapMegaplaySubtitles = (
   subtitles: JustAnimeMegaplayTrack["subtitles"],
 ): ScrapeSubtitle[] | undefined => {
   const mapped = (subtitles ?? [])
+    .filter((track) => isSoftSubtitleTrack(track))
     .map((track) => ({
       lang: track.label ?? track.lang ?? "Unknown",
       url: track.file ?? track.url ?? "",
@@ -144,37 +148,52 @@ const scrapeAnineko = async (
     }
 
     const ranked = rankJustanimeSources(payload.sources);
+    const raced = await firstOrderedOkInBatches(
+      ranked,
+      async (candidate, candidateSignal) => {
+        if (!candidate.url) {
+          return null;
+        }
 
-    for (const candidate of ranked) {
-      if (!candidate.url) {
-        continue;
-      }
+        // vivibebe masters often ship ibyteimg ad segments — skip unless playable.
+        const referer = preferAnimeCdnReferer(
+          candidate.url,
+          payload.headers?.Referer,
+          "https://vivibebe.site/",
+        );
+        if (
+          !(await isPlayableHlsStream(candidate.url, referer, candidateSignal))
+        ) {
+          return null;
+        }
 
-      // vivibebe masters often ship ibyteimg ad segments — skip unless playable.
-      const referer = preferAnimeCdnReferer(
-        candidate.url,
-        payload.headers?.Referer,
-        "https://vivibebe.site/",
-      );
+        return { url: candidate.url, referer };
+      },
+      2,
+      { signal: input.signal },
+    );
 
-      if (!(await isPlayableHlsStream(candidate.url, referer))) {
-        continue;
-      }
-
-      return {
-        ok: true,
-        providerId: "justanime",
-        validated: true,
-        streamUrl: candidate.url,
-        streamKind: "hls",
-        referer,
-        subtitles: mapAninekoSubtitles(payload.subtitles),
-        qualities: mapQualities(payload.sources, candidate.url, referer),
-        preferredAudioLang: preferredAudioLangForTranslation(
-          input.translationType,
-        ),
-      };
+    if (!raced) {
+      continue;
     }
+
+    return {
+      ok: true,
+      providerId: "justanime",
+      validated: true,
+      streamUrl: raced.value.url,
+      streamKind: "hls",
+      referer: raced.value.referer,
+      subtitles: mapAninekoSubtitles(payload.subtitles),
+      qualities: mapQualities(
+        payload.sources,
+        raced.value.url,
+        raced.value.referer,
+      ),
+      preferredAudioLang: preferredAudioLangForTranslation(
+        input.translationType,
+      ),
+    };
   }
 
   return null;
@@ -204,50 +223,60 @@ const scrapeMegaplay = async (
     }
 
     const seedStreamUrl = source.url;
-    for (const streamUrl of megaplayPlaybackCandidateUrls(seedStreamUrl)) {
-      const referer = preferAnimeCdnReferer(
-        streamUrl,
-        track?.headers?.Referer ?? `${MEGAPLAY_ORIGIN}/`,
-        `${MEGAPLAY_ORIGIN}/`,
-      );
+    const raced = await firstOrderedOkInBatches(
+      megaplayPlaybackCandidateUrls(seedStreamUrl),
+      async (streamUrl, candidateSignal) => {
+        const referer = preferAnimeCdnReferer(
+          streamUrl,
+          track?.headers?.Referer ?? `${MEGAPLAY_ORIGIN}/`,
+          `${MEGAPLAY_ORIGIN}/`,
+        );
+        if (!(await isPlayableHlsStream(streamUrl, referer, candidateSignal))) {
+          return null;
+        }
+        return { streamUrl, referer };
+      },
+      2,
+      { signal: input.signal },
+    );
 
-      if (!(await isPlayableHlsStream(streamUrl, referer))) {
-        continue;
-      }
-
-      const playbackRefresh: MegaplayPlaybackRefresh = {
-        providerId: "megaplay",
-        referer,
-        seedStreamUrl: streamUrl,
-        justanime: {
-          anilistId: input.anilistId,
-          episodeNumber: input.episodeNumber,
-          translationType: input.translationType,
-        },
-      };
-
-      return {
-        ok: true,
-        providerId: "justanime",
-        validated: true,
-        streamUrl,
-        streamKind: "hls",
-        referer,
-        playbackRefresh,
-        subtitles: mapMegaplaySubtitles(track?.subtitles),
-        qualities: mapQualities(track?.sources, seedStreamUrl, referer)?.map(
-          (quality) => ({
-            ...quality,
-            url:
-              megaplayPlaybackCandidateUrls(quality.url)[0] ??
-              wrapJustanimeMegaplayStreamUrl(quality.url),
-          }),
-        ),
-        preferredAudioLang: preferredAudioLangForTranslation(
-          input.translationType,
-        ),
-      };
+    if (!raced) {
+      continue;
     }
+
+    const { streamUrl, referer } = raced.value;
+    const playbackRefresh: MegaplayPlaybackRefresh = {
+      providerId: "megaplay",
+      referer,
+      seedStreamUrl: streamUrl,
+      justanime: {
+        anilistId: input.anilistId,
+        episodeNumber: input.episodeNumber,
+        translationType: input.translationType,
+      },
+    };
+
+    return {
+      ok: true,
+      providerId: "justanime",
+      validated: true,
+      streamUrl,
+      streamKind: "hls",
+      referer,
+      playbackRefresh,
+      subtitles: mapMegaplaySubtitles(track?.subtitles),
+      qualities: mapQualities(track?.sources, seedStreamUrl, referer)?.map(
+        (quality) => ({
+          ...quality,
+          url:
+            megaplayPlaybackCandidateUrls(quality.url)[0] ??
+            wrapJustanimeMegaplayStreamUrl(quality.url),
+        }),
+      ),
+      preferredAudioLang: preferredAudioLangForTranslation(
+        input.translationType,
+      ),
+    };
   }
 
   return null;

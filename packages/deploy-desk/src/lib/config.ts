@@ -23,12 +23,12 @@ function findRoot() {
     const manifest = resolve(directory, "package.json");
     if (
       existsSync(manifest) &&
-      JSON.parse(readFileSync(manifest, "utf8")).name === "nyumatflix"
+      JSON.parse(readFileSync(manifest, "utf8")).name === "tvtvme"
     )
       return directory;
     const parent = resolve(directory, "..");
     if (parent === directory)
-      throw new Error("Run Deploy Desk inside the NyumatFlix checkout");
+      throw new Error("Run Deploy Desk inside the tvtvme checkout");
     directory = parent;
   }
 }
@@ -47,14 +47,16 @@ export const sshHost = requireSafeToken(
   /^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$/,
 );
 export const remoteAppDir = requireSafeToken(
-  process.env.REMOTE_APP_DIR ?? "apps/nyumatflix",
+  process.env.REMOTE_APP_DIR ?? "apps/tvtvme",
   "REMOTE_APP_DIR",
   /^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/,
 );
+// Link shown in the desk only (api.ts/main.tsx never fetch it). Set DEPLOY_DESK_PROD_URL=https://tvtvme.com
+// to keep pointing at the old host until tvtvme.com DNS is cut over.
 export const productionUrl =
-  process.env.DEPLOY_DESK_PROD_URL ?? "https://nyumatflix.com";
-export const previewImage = "nyumatflix-preview:local";
-export const previewContainer = "nyumatflix-preview-local";
+  process.env.DEPLOY_DESK_PROD_URL ?? "https://tvtvme.com";
+export const previewImage = "tvtvme-preview:local";
+export const previewContainer = "tvtvme-preview-local";
 export const statePath = resolve(repoRoot, ".deploy-desk/state.json");
 
 if (host !== "127.0.0.1") {

@@ -53,13 +53,13 @@ export const resolveHeroBackgroundImage = (
 
 export const heroBackgroundImageUrl = (
   image: ResolvedHeroBackgroundImage,
-  size: BackdropSize | PosterSize = "original",
+  size?: BackdropSize | PosterSize,
 ): string => {
   if (image.kind === "poster") {
-    return tmdbImage.poster(image.path, size as PosterSize);
+    return tmdbImage.poster(image.path, (size ?? "w780") as PosterSize);
   }
 
-  return tmdbImage.backdrop(image.path, size as BackdropSize);
+  return tmdbImage.backdrop(image.path, (size ?? "w1280") as BackdropSize);
 };
 
 export const isPosterHeroBackground = (

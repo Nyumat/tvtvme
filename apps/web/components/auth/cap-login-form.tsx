@@ -60,8 +60,9 @@ export function CapLoginForm({
       window.location.assign(result.url);
     } catch {
       setPasskeyError(
-        "Could not sign in with a passkey. Try again or use your email backup.",
+        "Could not sign in with a passkey. Try again, or email yourself a sign-in link.",
       );
+      setShowEmailBackup(true);
       setPasskeyBusy(false);
     }
   }
@@ -87,27 +88,12 @@ export function CapLoginForm({
   };
 
   const isBusy = isVerifying || passkeyBusy;
+  const showPasskey = passkeysSupported === true;
+  const showMagicLink = passkeysSupported === false || showEmailBackup;
 
   return (
     <form action={action} onSubmit={handleSubmit} className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor="email" className="text-sm font-medium text-zinc-200">
-          Email
-        </Label>
-        <Input
-          id="email"
-          name="email"
-          autoComplete={
-            passkeysSupported === true ? "username webauthn" : "email"
-          }
-          type="email"
-          placeholder="you@example.com"
-          required
-          disabled={isBusy}
-          className="h-10 rounded-lg border-white/12 bg-black/35 px-4 text-base text-white shadow-none placeholder:text-zinc-500 focus-visible:ring-sky-300/80 focus-visible:ring-offset-0 dark:border-white/12 dark:bg-black/35"
-        />
-      </div>
-      {passkeysSupported === true ? (
+      {showPasskey ? (
         <Button
           type="button"
           size="lg"
@@ -123,15 +109,49 @@ export function CapLoginForm({
           Continue with passkey
         </Button>
       ) : null}
-      {passkeysSupported === true && passkeyError ? (
+      {showPasskey && passkeyError ? (
         <p role="alert" className="text-sm text-red-400">
           {passkeyError}
         </p>
       ) : null}
-      {passkeysSupported === false || showEmailBackup ? (
-        <div className="space-y-3 border-t border-white/10 pt-4">
+      {showPasskey && !showMagicLink ? (
+        <Button
+          type="button"
+          variant="ghost"
+          className="h-10 w-full text-sm text-zinc-400 hover:border-transparent hover:bg-white/[0.04] hover:text-white"
+          onClick={() => setShowEmailBackup(true)}
+        >
+          Email me a sign-in link
+        </Button>
+      ) : null}
+      {showMagicLink ? (
+        <div
+          className={
+            showPasskey
+              ? "space-y-3 border-t border-white/10 pt-4"
+              : "space-y-3"
+          }
+        >
+          <div className="space-y-2">
+            <Label
+              htmlFor="email"
+              className="text-sm font-medium text-zinc-200"
+            >
+              Email
+            </Label>
+            <Input
+              id="email"
+              name="email"
+              autoComplete={showPasskey ? "username webauthn" : "email"}
+              type="email"
+              placeholder="you@example.com"
+              required
+              disabled={isBusy}
+              className="h-10 rounded-lg border-white/12 bg-black/35 px-4 text-base text-white shadow-none placeholder:text-zinc-500 focus-visible:ring-sky-300/80 focus-visible:ring-offset-0 dark:border-white/12 dark:bg-black/35"
+            />
+          </div>
           <p className="text-center text-xs leading-5 text-zinc-500">
-            We’ll email you a one-time sign-in link.
+            We’ll send you a sign-in link.
           </p>
           {devBypass ? null : (
             <div className="cap-login-widget">
@@ -151,7 +171,11 @@ export function CapLoginForm({
             type="submit"
             size="lg"
             disabled={!ready || isBusy}
-            className="h-10 w-full rounded-lg border-white/15 bg-white/[0.06] px-5 text-sm font-semibold text-white shadow-none hover:border-white/25 hover:bg-white/10"
+            className={
+              showPasskey
+                ? "h-10 w-full rounded-lg border-white/15 bg-white/[0.06] px-5 text-sm font-semibold text-white shadow-none hover:border-white/25 hover:bg-white/10"
+                : "h-10 w-full rounded-lg border-white bg-white text-zinc-950 shadow-[0_10px_30px_rgba(255,255,255,0.08)] hover:border-white hover:bg-zinc-200 hover:text-zinc-950 dark:border-white dark:bg-white dark:text-zinc-950 dark:hover:border-white dark:hover:bg-zinc-200 dark:hover:text-zinc-950"
+            }
           >
             {isVerifying ? (
               <>
@@ -159,19 +183,10 @@ export function CapLoginForm({
                 Sending sign-in link…
               </>
             ) : (
-              "Continue with email"
+              "Email me a link"
             )}
           </Button>
         </div>
-      ) : passkeysSupported === true ? (
-        <Button
-          type="button"
-          variant="ghost"
-          className="h-10 w-full text-sm text-zinc-400 hover:border-transparent hover:bg-white/[0.04] hover:text-white"
-          onClick={() => setShowEmailBackup(true)}
-        >
-          Use email backup
-        </Button>
       ) : null}
     </form>
   );

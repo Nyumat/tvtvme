@@ -3,6 +3,11 @@ import "server-only";
 import { resolveTmdbShowToAnilistId } from "@/lib/anime/cross-id-resolver";
 import { resolveAnilistTvTmdbRoute } from "@/lib/anilist-tmdb-route";
 import {
+  contentRefFromWatchlistItem,
+  resolveTmdbTvIdFromIdentity,
+} from "@/lib/content/content-catalog";
+import { resolveContentIdentity } from "@/lib/server/resolve-content-identity";
+import {
   getCachedAnilistTvMedia,
   type AniListTvMedia,
 } from "@/lib/anilist-tv-detail";
@@ -12,6 +17,7 @@ import { runInChunks } from "@/lib/server/chunked-parallel";
 import { enrichLocalizedCatalogBackdrops } from "@/lib/server/enrich-catalog-backdrops";
 import { shouldPreferAnilistWatchlistMedia } from "@/lib/watchlist/anilist-watchlist-id";
 import { isAnime } from "@/utils/anilist-helpers";
+import { isHiddenCatalogRecord } from "@/lib/catalog/hidden-catalog-listing";
 import { tmdb } from "@/tmdb/api";
 import { cache } from "react";
 
@@ -218,39 +224,48 @@ function parseTmdbWatchlistMediaItem(
 async function fetchTvWatchlistMediaDetail(
   item: WatchlistItem,
 ): Promise<WatchlistMediaItem> {
+  const identity = await resolveContentIdentity(
+    contentRefFromWatchlistItem(item),
+  );
+  const anilistProbeId =
+    identity.kind === "anime" ? identity.anilistId : item.contentId;
+  let effectiveTmdbId = resolveTmdbTvIdFromIdentity(identity);
+
   let tmdbData: unknown = null;
   let tmdbTitle: string | null = null;
   let tmdbFetchSucceeded = false;
 
-  try {
-    tmdbData = await tmdb.tv.detail({ id: String(item.contentId) });
-    const detail = tmdbData as { title?: string; name?: string };
-    tmdbTitle = detail.name ?? detail.title ?? null;
-    tmdbFetchSucceeded = Boolean(tmdbTitle);
-  } catch (error) {
-    console.error(
-      `Error fetching TMDB detail for tv ${item.contentId}:`,
-      error,
-    );
-  }
-
-  let anilistMedia: AniListTvMedia | null = null;
-  try {
-    anilistMedia = await getCachedAnilistTvMedia(item.contentId);
-  } catch {
-    anilistMedia = null;
-  }
-
-  let mappedTmdbId: number | null = null;
-  if (anilistMedia) {
+  const loadTmdbDetail = async (tmdbId: number): Promise<void> => {
     try {
-      const mappedRoute = await resolveAnilistTvTmdbRoute(item.contentId);
-      mappedTmdbId =
+      tmdbData = await tmdb.tv.detail({ id: String(tmdbId) });
+      const detail = tmdbData as { title?: string; name?: string };
+      tmdbTitle = detail.name ?? detail.title ?? null;
+      tmdbFetchSucceeded = Boolean(tmdbTitle);
+    } catch (error) {
+      console.error(`Error fetching TMDB detail for tv ${tmdbId}:`, error);
+    }
+  };
+
+  const [anilistMedia] = await Promise.all([
+    getCachedAnilistTvMedia(anilistProbeId).catch(() => null),
+    effectiveTmdbId != null
+      ? loadTmdbDetail(effectiveTmdbId)
+      : Promise.resolve(),
+  ]);
+
+  if (anilistMedia && effectiveTmdbId == null) {
+    try {
+      const mappedRoute = await resolveAnilistTvTmdbRoute(anilistProbeId);
+      const routeTmdbId =
         mappedRoute?.type === "tv" && mappedRoute.id > 0
           ? mappedRoute.id
           : null;
+      if (routeTmdbId != null) {
+        effectiveTmdbId = routeTmdbId;
+        await loadTmdbDetail(routeTmdbId);
+      }
     } catch {
-      mappedTmdbId = null;
+      // Keep AniList-only metadata below.
     }
   }
 
@@ -259,36 +274,29 @@ async function fetchTvWatchlistMediaDetail(
       anilistMedia,
       tmdbTitle,
       tmdbFetchSucceeded,
-      mappedTmdbId,
+      mappedTmdbId: effectiveTmdbId,
       contentId: item.contentId,
     }) &&
     anilistMedia
   ) {
     const anilistItem = buildAnilistWatchlistMediaItem(item, anilistMedia);
 
-    if (mappedTmdbId != null && mappedTmdbId !== item.contentId) {
-      try {
-        const mappedTmdbData = await tmdb.tv.detail({
-          id: String(mappedTmdbId),
-        });
-        const mappedItem = parseTmdbWatchlistMediaItem(mappedTmdbData, item);
-        if (mappedItem) {
-          return withLocalizedWatchlistBackdrop(
-            {
-              ...anilistItem,
-              poster_path: mappedItem.poster_path ?? anilistItem.poster_path,
-              backdrop_path:
-                mappedItem.backdrop_path ?? anilistItem.backdrop_path,
-              vote_average:
-                mappedItem.vote_average > 0
-                  ? mappedItem.vote_average
-                  : anilistItem.vote_average,
-            },
-            mappedTmdbId,
-          );
-        }
-      } catch {
-        // Fall back to pure AniList metadata below.
+    if (effectiveTmdbId != null && tmdbData) {
+      const mappedItem = parseTmdbWatchlistMediaItem(tmdbData, item);
+      if (mappedItem) {
+        return withLocalizedWatchlistBackdrop(
+          {
+            ...anilistItem,
+            poster_path: mappedItem.poster_path ?? anilistItem.poster_path,
+            backdrop_path:
+              mappedItem.backdrop_path ?? anilistItem.backdrop_path,
+            vote_average:
+              mappedItem.vote_average > 0
+                ? mappedItem.vote_average
+                : anilistItem.vote_average,
+          },
+          effectiveTmdbId,
+        );
       }
     }
 
@@ -300,7 +308,7 @@ async function fetchTvWatchlistMediaDetail(
     if (parsed) {
       return withLocalizedWatchlistBackdrop(
         await attachSourceAnilistIdForTmdbTvItem(parsed),
-        item.contentId,
+        effectiveTmdbId ?? item.contentId,
       );
     }
   }
@@ -346,5 +354,8 @@ export async function fetchWatchlistMediaItems(
     fetchWatchlistMediaDetail(item),
   );
 
-  return results.filter((item): item is WatchlistMediaItem => item !== null);
+  return results.filter(
+    (item): item is WatchlistMediaItem =>
+      item !== null && !isHiddenCatalogRecord(item),
+  );
 }

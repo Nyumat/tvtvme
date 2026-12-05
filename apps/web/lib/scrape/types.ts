@@ -15,6 +15,7 @@ export type ScrapeMediaInput = {
   episodeNumber?: number;
   preferMultiTrack?: boolean;
   preferredAudioLang?: string;
+  originalAudioLang?: string;
   signal?: AbortSignal;
   timing?: ScrapeStageTimer;
 };
@@ -28,6 +29,12 @@ export const scrapeMediaKeyFor = (input: ScrapeMediaInput): string =>
   ].join(":");
 
 export type ScrapeSubtitle = {
+  /** Display label is retained independently of normalized language. */
+  label?: string;
+  language?: string;
+  provenance?: "sub1x2" | "vidrock";
+  hearingImpaired?: boolean;
+  timeline?: "unknown" | "verified" | "incompatible";
   lang: string;
   url: string;
   format?: "ass" | "srt" | "vtt";
@@ -38,6 +45,7 @@ export type ScrapeSubtitle = {
 export type ScrapeQuality = {
   label: string;
   url: string;
+  bandwidth?: number;
   subtitles?: ScrapeSubtitle[];
   referer?: string;
 };
@@ -69,8 +77,11 @@ export type ScrapeSuccess = {
   subtitles?: ScrapeSubtitle[];
   qualities?: ScrapeQuality[];
   audioVersions?: ScrapeAudioVersion[];
+  audioLanguages?: string[];
   nativeAudioTrackCount?: number;
   nativeSubtitleTrackCount?: number;
+  /** Highest video rendition height advertised by the HLS master, when known. */
+  maxVideoHeight?: number;
   defaultAudioLang?: string;
   defaultHardSubLang?: string;
   preferredAudioLang?: string;
@@ -102,6 +113,7 @@ export type ScrapeItem = {
   providerId: string;
   name: string;
   status: ScrapeItemStatus;
+  quality?: string;
   error?: string;
 };
 

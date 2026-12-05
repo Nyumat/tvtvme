@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 
 import { getSiteFlags } from "@/lib/flags/site-flags-server";
 import {
+  allowLiveStreamRedirect,
   decodeLiveStreamToken,
   isAllowedLiveStreamUrl,
   liveUpstreamHeaders,
+  registerReachedLiveAssets,
   rewriteLivePlaylist,
 } from "@/lib/live/playback";
 import {
@@ -12,6 +14,10 @@ import {
   proxyLivePlayResponse,
   shouldUseLivePreviewUpstream,
 } from "@/lib/live/preview-upstream";
+import {
+  isTransientLiveNetworkError,
+  liveUpstreamDispatcherInit,
+} from "@/lib/live/upstream-dispatcher";
 
 export const maxDuration = 60;
 
@@ -22,7 +28,7 @@ const isPlaylistResponse = (targetUrl: string, contentType: string | null) =>
   (contentType?.includes("mpegurl") ?? false) ||
   (contentType?.includes("m3u8") ?? false);
 
-const fetchUpstream = async (
+const fetchUpstreamOnce = async (
   upstreamUrl: string,
   rangeHeader: string | null,
 ) => {
@@ -35,7 +41,12 @@ const fetchUpstream = async (
       headers: liveUpstreamHeaders(upstreamUrl, rangeHeader),
       redirect: "follow",
       signal: controller.signal,
+      ...liveUpstreamDispatcherInit(),
     });
+
+    if (response.url) {
+      allowLiveStreamRedirect(upstreamUrl, response.url);
+    }
 
     if (response.url && !isAllowedLiveStreamUrl(response.url)) {
       throw new Error("Disallowed live stream redirect");
@@ -44,6 +55,21 @@ const fetchUpstream = async (
     return response;
   } finally {
     clearTimeout(timeout);
+  }
+};
+
+const fetchUpstream = async (
+  upstreamUrl: string,
+  rangeHeader: string | null,
+) => {
+  try {
+    return await fetchUpstreamOnce(upstreamUrl, rangeHeader);
+  } catch (error) {
+    if (!isTransientLiveNetworkError(error)) {
+      throw error;
+    }
+
+    return fetchUpstreamOnce(upstreamUrl, rangeHeader);
   }
 };
 
@@ -100,6 +126,7 @@ export async function GET(request: Request, context: RouteContext) {
 
     if (isPlaylistResponse(manifestUrl, contentType)) {
       const text = await upstream.text();
+      registerReachedLiveAssets(text, manifestUrl, upstreamUrl);
 
       return new NextResponse(rewriteLivePlaylist(text, manifestUrl), {
         status: 200,
@@ -118,7 +145,8 @@ export async function GET(request: Request, context: RouteContext) {
     }
 
     const contentLength = upstream.headers.get("content-length");
-    if (contentLength) {
+    // Fetch decompresses encoded bodies, so their upstream length no longer applies.
+    if (contentLength && !upstream.headers.get("content-encoding")) {
       headers.set("Content-Length", contentLength);
     }
 
@@ -137,7 +165,13 @@ export async function GET(request: Request, context: RouteContext) {
       headers,
     });
   } catch (error) {
-    console.error("Error proxying live stream:", error);
+    if (isTransientLiveNetworkError(error)) {
+      console.warn(
+        `Live upstream unreachable: ${upstreamUrl} (${error instanceof Error ? error.message : "network"})`,
+      );
+    } else {
+      console.error("Error proxying live stream:", error);
+    }
 
     return NextResponse.json(
       { error: "Failed to proxy live stream" },

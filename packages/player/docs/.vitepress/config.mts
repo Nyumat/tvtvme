@@ -8,11 +8,40 @@ export default defineConfig({
     "Modern, modular video player for the web powered by WebCodecs + FFmpeg WASM",
 
   head: [
-    ["link", { rel: "icon", type: "image/svg+xml", href: "/movi-player/favicon.svg" }],
-    ["link", { rel: "icon", type: "image/png", sizes: "32x32", href: "/movi-player/favicon-32x32.png" }],
-    ["link", { rel: "icon", type: "image/png", sizes: "16x16", href: "/movi-player/favicon-16x16.png" }],
-    ["link", { rel: "icon", type: "image/x-icon", href: "/movi-player/favicon.ico" }],
-    ["link", { rel: "apple-touch-icon", sizes: "180x180", href: "/movi-player/apple-touch-icon.png" }],
+    [
+      "link",
+      { rel: "icon", type: "image/svg+xml", href: "/movi-player/favicon.svg" },
+    ],
+    [
+      "link",
+      {
+        rel: "icon",
+        type: "image/png",
+        sizes: "32x32",
+        href: "/movi-player/favicon-32x32.png",
+      },
+    ],
+    [
+      "link",
+      {
+        rel: "icon",
+        type: "image/png",
+        sizes: "16x16",
+        href: "/movi-player/favicon-16x16.png",
+      },
+    ],
+    [
+      "link",
+      { rel: "icon", type: "image/x-icon", href: "/movi-player/favicon.ico" },
+    ],
+    [
+      "link",
+      {
+        rel: "apple-touch-icon",
+        sizes: "180x180",
+        href: "/movi-player/apple-touch-icon.png",
+      },
+    ],
     ["script", { src: "/movi-player/coi-serviceworker.js" }],
     ["meta", { name: "theme-color", content: "#646cff" }],
     ["meta", { property: "og:type", content: "website" }],
@@ -125,7 +154,8 @@ export default defineConfig({
     ],
 
     footer: {
-      message: 'Released under the Apache-2.0 License. <a href="/movi-player/privacy-policy">Privacy Policy</a>',
+      message:
+        'Released under the Apache-2.0 License. <a href="/movi-player/privacy-policy">Privacy Policy</a>',
       copyright: "Copyright © 2024-present Ujjwal Kashyap",
     },
 

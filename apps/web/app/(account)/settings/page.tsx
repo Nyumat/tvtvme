@@ -6,13 +6,11 @@ import { Suspense } from "react";
 import { SettingsClient } from "./settings-client";
 
 export const metadata: Metadata = {
-  title: "Settings | NyumatFlix",
+  title: "Settings | tvtvme",
   description: "Manage your preferences and account settings",
 };
 
-export default async function SettingsPage() {
-  const session = await auth();
-
+export default function SettingsPage() {
   return (
     <div className="flex min-h-dvh w-full flex-col">
       <StaticHero imageUrl="/movie-banner.webp" title="" route="" />
@@ -21,9 +19,14 @@ export default async function SettingsPage() {
         className="z-10 flex w-full flex-1 flex-col items-center"
       >
         <Suspense fallback={null}>
-          <SettingsClient session={session} />
+          <SettingsContent />
         </Suspense>
       </ContentContainer>
     </div>
   );
+}
+
+async function SettingsContent() {
+  const session = await auth();
+  return <SettingsClient session={session} />;
 }

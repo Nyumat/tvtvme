@@ -1,5 +1,7 @@
 /** Mirrors calluspirates/web/src/lib/playback.ts */
+import { isForeignOnlyReleaseName } from "@calluspirates/shared";
 import type { DirectStream } from "./types";
+export { isForeignOnlyReleaseName };
 export type DirectPlaybackEngine = "movi" | "vidstack-hls" | "vidstack-direct";
 export type DirectEngineSelectionOptions = {
     userPlayerEngine?: "vidstack" | "movi";
@@ -10,10 +12,23 @@ type StreamNameFields = {
     size?: number | string;
 };
 export declare const looksLikeHeavyMoviRemux: (stream: StreamNameFields) => boolean;
+/**
+ * Spoken language written on a release name. `dubbed` with no foreign token
+ * is the English dub. An unlabeled name stays unknown.
+ */
+export declare const releaseSpokenLanguageCode: (value: string) => string | null;
+/** Remux, or UHD plus HDR/HEVC. Size is often 0, so the name is enough. */
+export declare const looksLikeHeavyBrowserFile: (stream: StreamNameFields) => boolean;
 export declare const pickEnglishMoviLang: (tracks: ReadonlyArray<{
     lang: string;
     label: string;
 }>) => string | null;
+/** Muxed MKV/MP4 audio. External `getAudioLangs()` does not see these tracks. */
+export declare function pickMuxedAudioTrackId(tracks: ReadonlyArray<{
+    id: number;
+    language?: string | null;
+    label?: string | null;
+}>, preferredAudioLang?: string | null): number | null;
 export declare const pickMoviTrackPrefs: (audioTracks: ReadonlyArray<{
     lang: string;
     label: string;
@@ -29,7 +44,7 @@ type RankedDirectScrapeStream = StreamNameFields & {
     browserPlayable?: boolean;
     size?: number;
 };
-export declare const orderDirectStreamsForScrape: <T extends RankedDirectScrapeStream>(ranked: readonly T[], preferMultiTrack: boolean) => T[];
+export declare const orderDirectStreamsForScrape: <T extends RankedDirectScrapeStream>(ranked: readonly T[], preferMultiTrack: boolean, preferEnglish?: boolean) => T[];
 export declare function looksLikeMultiTrackStream(stream: StreamNameFields): boolean;
 export declare function shouldRetainMoviEngine(stream: StreamNameFields & {
     playbackHint?: DirectStream["playbackHint"];
@@ -62,4 +77,3 @@ export declare function toDirectStream(input: {
     transcodeProfile?: DirectStream["transcodeProfile"];
     notWebReady?: boolean;
 }): DirectStream;
-export {};

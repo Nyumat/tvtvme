@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import { navigateToHref } from "@/lib/view-transitions";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import AdblockerIcons from "@/components/content/adblocker-icons";
@@ -33,7 +34,7 @@ export const AdblockerAlert = ({
     if (onProceed) {
       onProceed();
     } else {
-      router.push("/");
+      navigateToHref(router, "/");
     }
   };
 
@@ -64,10 +65,10 @@ export const AdblockerAlert = ({
             <div className="space-y-3 text-sm text-muted-foreground">
               <p>
                 <a
-                  href="https://nyumatflix.com"
+                  href="https://tvtvme.com"
                   className="font-bold text-primary hover:underline"
                 >
-                  nyumatflix.com
+                  tvtvme.com
                 </a>{" "}
                 itself is ad-free. However, the embed providers we aggregate
                 from often inject scripts within their iframes to display popups
@@ -76,8 +77,8 @@ export const AdblockerAlert = ({
               <p>
                 If you want no ads <em className="italic">and</em> don&apos;t
                 want to install an ad blocker, use the{" "}
-                <span className="font-semibold text-primary">Scrape</span>{" "}
-                method in the server selector.
+                <span className="font-semibold text-primary">Proxy</span> method
+                in the server selector.
               </p>
             </div>
           </AlertDialogDescription>

@@ -1,3 +1,9 @@
+import {
+  sanitizeCatalogPayload,
+  tmdbListingKind,
+} from "@/lib/catalog/hidden-catalog-listing";
+import { fetchEffect, HttpFailure, readJson, runEffect } from "@/lib/effect";
+import { TmdbHttpError } from "@/lib/tmdb-errors";
 import type {
   Cast,
   CombinedCreditsResponse,
@@ -323,28 +329,45 @@ type FetcherOptions = {
 
 type Fetcher = <T>(options: FetcherOptions, init?: RequestInit) => Promise<T>;
 
-const emptyListResponse = {
-  page: 1,
-  results: [],
-  total_pages: 0,
-  total_results: 0,
-};
-
 const TMDB_MAX_ATTEMPTS = 3;
 const TMDB_RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
-const isNetworkFetchError = (error: unknown): boolean => {
-  if (!(error instanceof TypeError)) {
-    return false;
-  }
+const expectsResultsArray = (endpoint: string): boolean => {
+  const path = endpoint.replace(/^\//, "");
+  return (
+    /^(?:discover|search|trending)\//.test(path) ||
+    /^(?:movie|tv)\/(?:popular|top_rated|now_playing|upcoming|on_the_air|airing_today)$/.test(
+      path,
+    ) ||
+    path === "person/popular" ||
+    /\/(?:recommendations|similar|reviews|videos)$/.test(path) ||
+    /^watch\/providers\/(?:regions|movie|tv)$/.test(path)
+  );
+};
 
-  return error.message === "fetch failed";
+const validateResponse = (data: unknown, endpoint: string): void => {
+  if (
+    !data ||
+    typeof data !== "object" ||
+    ("success" in data && data.success === false) ||
+    (expectsResultsArray(endpoint) &&
+      !("results" in data && Array.isArray(data.results)))
+  ) {
+    throw new Error("Invalid TMDB response");
+  }
 };
 
 const wait = (ms: number) =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+
+const tmdbFetchCause = (error: unknown): unknown =>
+  error instanceof HttpFailure &&
+  (error.kind === "transport" || error.kind === "decode") &&
+  error.cause !== undefined
+    ? error.cause
+    : error;
 
 const retryDelayMs = (response: Response, attempt: number) => {
   const retryAfterSeconds = Number(response.headers.get("retry-after"));
@@ -361,14 +384,6 @@ const fetchAttemptInit = (init: RequestInit, attempt: number): RequestInit => {
   }
   const { next: _cached, ...rest } = init;
   return { ...rest, cache: "no-store" };
-};
-
-const readResponseBody = async (response: Response): Promise<unknown> => {
-  try {
-    return await response.json();
-  } catch {
-    return emptyListResponse;
-  }
 };
 
 const sanitizeParams = (params?: Record<string, string | undefined>) => {
@@ -417,34 +432,50 @@ const fetcher: Fetcher = async <T>(
     for (let attempt = 0; attempt < TMDB_MAX_ATTEMPTS; attempt += 1) {
       let response: Response;
       try {
-        response = await fetch(url, fetchAttemptInit(_init, attempt));
+        response = await runEffect(
+          fetchEffect({
+            service: "tmdb",
+            input: url,
+            init: fetchAttemptInit(_init, attempt),
+          }),
+        );
       } catch (error) {
-        if (isNetworkFetchError(error)) {
-          return { data: emptyListResponse, cacheable: false };
-        }
-        throw error;
+        throw tmdbFetchCause(error);
       }
 
       if (response.ok) {
-        return { data: await response.json(), cacheable: attempt === 0 };
+        try {
+          const data: unknown = await runEffect(readJson("tmdb", response));
+          validateResponse(data, endpoint);
+          return { data, cacheable: attempt === 0 };
+        } catch (error) {
+          // A malformed HTTP 200 can already be in Next's raw fetch cache.
+          // Later attempts bypass it before validated data reaches callers.
+          if (attempt < TMDB_MAX_ATTEMPTS - 1) continue;
+          throw tmdbFetchCause(error);
+        }
       }
 
       const retryable =
         attempt < TMDB_MAX_ATTEMPTS - 1 &&
         TMDB_RETRYABLE_STATUSES.has(response.status);
       if (!retryable) {
-        return { data: await readResponseBody(response), cacheable: false };
+        throw new TmdbHttpError(
+          response.status,
+          `TMDB request failed: ${response.status}`,
+        );
       }
 
       await wait(retryDelayMs(response, attempt));
     }
 
-    return { data: emptyListResponse, cacheable: false };
+    throw new Error("TMDB request attempts exhausted");
   };
 
+  const listingKind = tmdbListingKind(endpoint);
   if (shouldBypassTmdbDataCache(endpoint, sanitizedParams)) {
     const result = await execute();
-    return result.data as T;
+    return sanitizeCatalogPayload(result.data, listingKind) as T;
   }
 
   const result = await withDevelopmentDataCache({
@@ -452,7 +483,7 @@ const fetcher: Fetcher = async <T>(
     load: execute,
     cacheResult: ({ cacheable }) => cacheable,
   });
-  return result.data as T;
+  return sanitizeCatalogPayload(result.data, listingKind) as T;
 };
 
 export const api = {

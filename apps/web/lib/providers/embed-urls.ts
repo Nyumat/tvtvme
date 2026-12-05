@@ -1,3 +1,5 @@
+import { match } from "ts-pattern";
+
 export const EMBED_ACCENT_COLOR = "9146ff";
 
 export type VidsrcApi = "1" | "2" | "3" | "4";
@@ -71,6 +73,15 @@ export const buildVidsrcMirrorEpisodeUrl = (
 ): string =>
   `https://vidsrc.wtf/${prefs.vidsrcApi}/tv/${tmdbId}/${season}/${episode}?color=${EMBED_ACCENT_COLOR}`;
 
+export const buildAnikinoAnimeUrl = (
+  anilistId: number,
+  episode: number,
+  prefs: EmbedUrlPrefs,
+): string => {
+  const audio = prefs.animePreference === "dub" ? "dub" : "sub";
+  return `https://anikino.net/embed/anime/anilist-${anilistId}/${episode}?audio=${audio}`;
+};
+
 export const buildVidnestAnimeUrl = (
   anilistId: number,
   episode: number,
@@ -85,15 +96,6 @@ export const buildVidnestAnimePaheUrl = (
 ): string =>
   `https://vidnest.fun/animepahe/${anilistId}/${episode}/${prefs.animePreference}`;
 
-export const buildVideasyAnimeUrl = (
-  anilistId: number,
-  episode: number,
-  prefs: EmbedUrlPrefs,
-): string => {
-  const dubParam = prefs.animePreference === "dub" ? "?dub=true" : "";
-  return `https://player.videasy.net/anime/${anilistId}/${episode}${dubParam}`;
-};
-
 export const buildVidnestContentUrl = (
   tmdbId: number,
   contentType: "movie" | "tv" | "anime" | "animepahe",
@@ -101,26 +103,22 @@ export const buildVidnestContentUrl = (
   season?: number,
   episode?: number,
   anilistId?: number,
-): string => {
-  switch (contentType) {
-    case "movie":
-      return `https://vidnest.fun/movie/${tmdbId}`;
-    case "tv":
-      if (season && episode) {
-        return `https://vidnest.fun/tv/${tmdbId}/${season}/${episode}`;
-      }
-      return `https://vidnest.fun/tv/${tmdbId}`;
-    case "anime":
-      if (anilistId && episode) {
-        return buildVidnestAnimeUrl(anilistId, episode, prefs);
-      }
-      return "";
-    case "animepahe":
-      if (anilistId && episode) {
-        return buildVidnestAnimePaheUrl(anilistId, episode, prefs);
-      }
-      return "";
-    default:
-      return "";
-  }
-};
+): string =>
+  match(contentType)
+    .with("movie", () => `https://vidnest.fun/movie/${tmdbId}`)
+    .with("tv", () =>
+      season && episode
+        ? `https://vidnest.fun/tv/${tmdbId}/${season}/${episode}`
+        : `https://vidnest.fun/tv/${tmdbId}`,
+    )
+    .with("anime", () =>
+      anilistId && episode
+        ? buildVidnestAnimeUrl(anilistId, episode, prefs)
+        : "",
+    )
+    .with("animepahe", () =>
+      anilistId && episode
+        ? buildVidnestAnimePaheUrl(anilistId, episode, prefs)
+        : "",
+    )
+    .exhaustive();

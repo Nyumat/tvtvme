@@ -42,7 +42,11 @@ export function FeatureFlagsProvider({
       });
     };
 
-    apply(false);
+    // The server already seeded flags, so don't spend a request re-fetching
+    // them on mount; the broadcast channel still refreshes on real changes.
+    if (!initialFlags) {
+      apply(false);
+    }
 
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== "undefined") {
@@ -60,7 +64,7 @@ export function FeatureFlagsProvider({
       cancelled = true;
       channel?.close();
     };
-  }, [flagsOverride]);
+  }, [flagsOverride, initialFlags]);
 
   return (
     <FeatureFlagsContext.Provider value={flags}>

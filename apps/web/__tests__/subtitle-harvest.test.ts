@@ -108,6 +108,42 @@ describe("subtitle harvest", () => {
     expect(payload.qualities?.[0]?.subtitles?.[1]?.source).toBe("AniKuro");
   });
 
+  it("keeps provider sidecars when catalog captions are already sealed", () => {
+    const provider: ScrapeSubtitle = {
+      lang: "English",
+      url: "/api/scrape/play/provider-english/captions.vtt",
+      format: "vtt",
+      source: "JustAnime",
+    };
+    const catalog: ScrapeSubtitle = {
+      lang: "Spanish",
+      url: "/api/scrape/play/catalog-spanish/captions.vtt",
+      format: "vtt",
+      source: "Catalog",
+    };
+    const payload = mergePayloadSubtitles(
+      {
+        subtitles: [provider],
+        qualities: [
+          {
+            label: "auto",
+            url: "/api/scrape/play/master/asset.m3u8",
+            subtitles: [provider],
+          },
+        ],
+      },
+      [catalog],
+    );
+
+    expect(payload.subtitles?.map((track) => track.lang)).toEqual([
+      "English",
+      "Spanish",
+    ]);
+    expect(
+      payload.qualities?.[0]?.subtitles?.map((track) => track.lang),
+    ).toEqual(["English", "Spanish"]);
+  });
+
   it("treats bogus .wtt Tym URLs as VTT", () => {
     expect(
       isVttSubtitle({

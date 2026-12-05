@@ -8,10 +8,7 @@ const TMDB_ID = 900667;
 const ANILIST_ID = 141902;
 const QUERY = "One Piece Film Red";
 
-const { scrapeFetch, scrapeFetchText } = await import(
-  "../lib/scrape/fetch.ts"
-);
-const { scrapeVidKing } = await import("../lib/scrape/providers/vidking.ts");
+const { scrapeFetchText } = await import("../lib/scrape/fetch.ts");
 const { scrapeVixsrc } = await import("../lib/scrape/providers/vixsrc.ts");
 const { scrapeKyren } = await import("../lib/scrape/anime/providers/kyren.ts");
 const { scrapeAllmanga } = await import(
@@ -27,60 +24,6 @@ const { resolveAnimeSearchQueries } = await import(
 console.log("Proxy:", process.env.SCRAPE_PROXY_URL ?? "(none)");
 console.log("VPN control:", process.env.SCRAPE_VPN_CONTROL_URL ?? "(none)");
 console.log("Flaresolverr:", process.env.FLARESOLVERR_URL ?? "(none)\n");
-
-// --- vidking ---
-console.log("=== VIDKING ===");
-const seedRes = await scrapeFetch(
-  `https://api.wingsdatabase.com/seed?mediaId=${TMDB_ID}`,
-  {
-    headers: {
-      Origin: "https://www.vidking.net",
-      Referer: "https://www.vidking.net/",
-    },
-  },
-);
-console.log("seed status:", seedRes.status);
-const seedJson = seedRes.ok ? await seedRes.json() : null;
-console.log("seed:", seedJson);
-if (seedJson?.seed) {
-  for (const ep of [
-    "neon2/sources-with-title",
-    "cdn/sources-with-title",
-    "downloader2/sources-with-title",
-    "tejo/sources-with-title",
-    "1movies/sources-with-title",
-  ]) {
-    const params = new URLSearchParams({
-      tmdbId: String(TMDB_ID),
-      mediaType: "movie",
-      imdbId: "",
-      enc: "2",
-      seed: seedJson.seed,
-    });
-    try {
-      const r = await scrapeFetch(
-        `https://api.wingsdatabase.com/${ep}?${params}`,
-        {
-          headers: {
-            Origin: "https://www.vidking.net",
-            Referer: "https://www.vidking.net/",
-          },
-          timeoutMs: 12_000,
-        },
-      );
-      const text = r.ok ? (await r.text()).slice(0, 120) : "";
-      console.log(
-        `  ${ep}: ${r.status} len=${text.length} preview=${text.slice(0, 60)}`,
-      );
-    } catch (error) {
-      console.log(
-        `  ${ep}: ERROR ${error instanceof Error ? error.message.slice(0, 80) : "failed"}`,
-      );
-    }
-  }
-}
-const vk = await scrapeVidKing({ mediaType: "movie", tmdbId: TMDB_ID });
-console.log("scrapeVidKing:", vk.ok ? "OK" : vk.error);
 
 // --- vixsrc ---
 console.log("\n=== VIXSRC ===");

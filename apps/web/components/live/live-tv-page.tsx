@@ -1,8 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
-import { LiveTvPlayer } from "@/components/live/live-tv-player";
+import {
+  LiveTvPlayer,
+  type LivePlaybackHandle,
+} from "@/components/live/live-tv-player";
 import {
   getChannelShareSlug,
   resolveChannelFromSlug,
@@ -14,8 +18,7 @@ import {
 } from "@/lib/live/guide-utils";
 import type { LiveChannel, LiveChannelsResponse } from "@/lib/live/types";
 
-const ALL_CATEGORIES = "all";
-const DEFAULT_DOCUMENT_TITLE = "Live TV | NyumatFlix";
+const DEFAULT_DOCUMENT_TITLE = "Live TV | tvtvme";
 
 type LiveTvPageProps = {
   initialGuide: LiveChannelsResponse;
@@ -77,8 +80,6 @@ export function LiveTvPage({
   const initialChannelSlugRef = useRef(initialChannelSlug);
   const hasSsrGuide = initialGuide.channels.length > 0;
   const [guide, setGuide] = useState(initialGuide);
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState(ALL_CATEGORIES);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(
     () => resolveInitialChannelId(initialGuide, initialChannelSlug),
   );
@@ -86,6 +87,7 @@ export function LiveTvPage({
   const [loadingMoreChannels, setLoadingMoreChannels] = useState(false);
   const [guideError, setGuideError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const playbackRef = useRef<LivePlaybackHandle | null>(null);
   const fullGuideLoadedRef = useRef(
     hasSsrGuide && initialGuide.guideComplete !== false,
   );
@@ -100,23 +102,9 @@ export function LiveTvPage({
     [playableGuide.channels, selectedChannelId],
   );
 
-  const filteredChannels = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
-
-    return playableGuide.channels.filter((channel) => {
-      const matchesCategory =
-        category === ALL_CATEGORIES || channel.category === category;
-      const matchesQuery =
-        normalizedQuery.length === 0 ||
-        channel.searchText.includes(normalizedQuery);
-
-      return matchesCategory && matchesQuery;
-    });
-  }, [category, playableGuide.channels, query]);
-
   useEffect(() => {
     document.title = selectedChannel
-      ? `${selectedChannel.name} Live | NyumatFlix`
+      ? `${selectedChannel.name} Live | tvtvme`
       : DEFAULT_DOCUMENT_TITLE;
   }, [selectedChannel]);
 
@@ -150,9 +138,17 @@ export function LiveTvPage({
 
   const loadSupplementalGuide = useCallback(
     async (reload = false) => {
-      const supplementalGuide = await fetchLiveGuide("supplemental", {
-        reload,
-      });
+      const load = (forceReload: boolean) =>
+        fetchLiveGuide("supplemental", { reload: forceReload });
+
+      let supplementalGuide: LiveChannelsResponse;
+
+      try {
+        supplementalGuide = await load(reload);
+      } catch {
+        supplementalGuide = await load(true);
+      }
+
       applyGuide(supplementalGuide, true);
       fullGuideLoadedRef.current = true;
     },
@@ -279,29 +275,18 @@ export function LiveTvPage({
       return;
     }
 
-    setSelectedChannelId(channel.id);
+    flushSync(() => {
+      setSelectedChannelId(channel.id);
+    });
     replaceLiveChannelUrl(getChannelShareSlug(channel));
+    playbackRef.current?.play();
+    document.getElementById("live-player")?.scrollIntoView({
+      block: "nearest",
+    });
   };
 
   return (
-    <div className="space-y-4 md:space-y-5">
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl">
-            Live TV
-          </h1>
-          {playableGuide.channels.length > 0 ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-muted-foreground">
-              <span className="relative flex size-1.5 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-destructive opacity-60" />
-                <span className="relative inline-flex size-1.5 rounded-full bg-destructive" />
-              </span>
-              {playableGuide.channels.length} channels
-            </span>
-          ) : null}
-        </div>
-      </div>
-
+    <div className="flex h-0 min-h-0 w-full flex-1 flex-col overflow-hidden px-3 pb-3 md:px-4">
       {loadingGuide ? (
         <LiveGuideLoadingState />
       ) : guideError ? (
@@ -309,18 +294,15 @@ export function LiveTvPage({
       ) : (
         <LiveTvPlayer
           categories={playableGuide.categories}
-          channels={filteredChannels}
+          channels={playableGuide.channels}
           channelCount={playableGuide.channels.length}
           loadingMoreChannels={loadingMoreChannels}
-          onCategoryChange={setCategory}
           onRefresh={refreshGuide}
-          onQueryChange={setQuery}
           onSelectChannel={selectChannel}
+          playbackRef={playbackRef}
           playUrl={selectedChannel?.playUrl ?? null}
           poster={selectedChannel?.logoUrl}
-          query={query}
           refreshing={refreshing}
-          selectedCategory={category}
           selectedChannel={selectedChannel}
           selectedChannelId={selectedChannelId}
         />
@@ -331,16 +313,11 @@ export function LiveTvPage({
 
 function LiveGuideLoadingState() {
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/10 bg-card/30 shadow-xl shadow-black/20 backdrop-blur-md">
-      <div className="border-b border-white/10 bg-black/30 px-4 py-3 md:px-5">
-        <div className="h-4 w-36 animate-pulse rounded-md bg-white/10" />
-      </div>
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] lg:items-stretch">
-        <div className="flex aspect-video items-center justify-center self-start bg-black text-sm text-muted-foreground">
-          Loading live channels...
-        </div>
-        <div className="hidden h-0 min-h-full border-l border-white/10 bg-black/30 lg:block" />
-      </div>
+    <div
+      className="flex h-full min-h-48 items-center justify-center bg-black text-sm text-muted-foreground"
+      role="status"
+    >
+      Loading
     </div>
   );
 }
@@ -353,13 +330,11 @@ function LiveGuideErrorState({
   retrying: boolean;
 }) {
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/10 bg-card/30 p-8 text-center shadow-xl shadow-black/20 backdrop-blur-md">
-      <p className="text-sm text-muted-foreground">
-        Live channels are taking longer than usual to load.
-      </p>
+    <div className="overflow-hidden border-x border-b border-border border-t-2 border-t-primary bg-card p-8 text-center">
+      <p className="text-sm text-muted-foreground">Couldn't load channels.</p>
       <button
         type="button"
-        className="mt-4 rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+        className="mt-4 rounded-[2px] bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
         disabled={retrying}
         onClick={onRetry}
       >

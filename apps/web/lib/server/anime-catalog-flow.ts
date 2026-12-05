@@ -1,3 +1,4 @@
+import { isSearchableAnime } from "@/lib/search/is-searchable-anime";
 import "server-only";
 
 import { fetchTmdbAnimeFallbackPage } from "@/lib/anime-tmdb-fallback";
@@ -160,9 +161,11 @@ const enrichFallback = (
 ): Effect.Effect<AnimeCatalogSearchResult | null, CatalogProviderError> =>
   Effect.tryPromise({
     try: async () => {
+      const media = page.media.filter(isSearchableAnime);
       const enriched = await enrichAniListSearchCatalogItems(
-        page.media,
-        page.media.length,
+        media,
+        media.length,
+        { skipIdsMoe: true },
       );
       const items = enriched.filter((item) => Boolean(item.poster_path));
       if (items.length === 0) return null;

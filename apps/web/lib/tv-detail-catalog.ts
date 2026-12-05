@@ -2,10 +2,9 @@ import {
   fromAnilistTvRouteId,
   isAnimeAnilistRouteId,
   isAnilistTvRouteId,
-  normalizeAnilistTvRouteSlug,
   parseAnimeAnilistRouteId,
   resolveTvDetailRouteId,
-  toAnilistTvRouteSlug,
+  toAnilistApiRouteSlug,
 } from "@/lib/anilist-route-id";
 import { isKitsuAnimeRouteId } from "@/lib/kitsu/route-id";
 import { isMalAnimeRouteId } from "@/lib/mal/route-id";
@@ -78,11 +77,11 @@ export const toTvApiRouteId = (
   }
 
   if (isAnilistTvRouteId(routeId)) {
-    return normalizeAnilistTvRouteSlug(routeId);
+    return toAnilistApiRouteSlug(fromAnilistTvRouteId(routeId));
   }
 
   if (catalog === "anime" && isAnimeAnilistRouteId(routeId)) {
-    return toAnilistTvRouteSlug(fromAnilistTvRouteId(routeId));
+    return toAnilistApiRouteSlug(fromAnilistTvRouteId(routeId));
   }
 
   return routeId;

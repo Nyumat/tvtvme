@@ -21,6 +21,7 @@ export async function GET(
     return NextResponse.json({ error: "Anime not found" }, { status: 404 });
   }
 
+  // seasonNumber is the AniList franchise season index (1-based), not a TMDB season.
   const parsedSeasonNumber = Number.parseInt(seasonNumber, 10);
   if (!Number.isInteger(parsedSeasonNumber) || parsedSeasonNumber < 0) {
     return NextResponse.json(
@@ -31,7 +32,7 @@ export async function GET(
 
   try {
     const data = await getCachedTmdbResponse({
-      cacheKey: `anime-season:${id}:${parsedSeasonNumber}`,
+      cacheKey: `anime-season:display:v3:${id}:${parsedSeasonNumber}`,
       tags: [anilistMediaCacheTag(id)],
       revalidateSeconds: 3600,
       memoryFallback: true,

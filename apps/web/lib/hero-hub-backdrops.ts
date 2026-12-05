@@ -25,7 +25,10 @@ export const buildHeroBackdropFromItem = (
   if (!path) return null;
 
   return {
-    imageUrl: tmdbImage.backdrop(path, "original"),
+    imageUrl: item.backdrop_path
+      ? tmdbImage.backdrop(path, "w1280")
+      : tmdbImage.poster(path, "w780"),
+    imageKind: item.backdrop_path ? "backdrop" : "poster",
     alt: getHeroItemTitle(item, mediaType),
     priority,
   };

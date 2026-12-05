@@ -1,12 +1,14 @@
 import "server-only";
 
+import { enrichAnimeSearchPopularity } from "@/lib/search/anime-search-popularity";
+
 import {
   getAniListTitle,
   getAniListYear,
   mapAniListMediaToMediaItem,
-  requiresAdultAniListContent,
   type AniListMedia,
 } from "@/lib/anilist-shared";
+import { isHiddenAniListListing } from "@/lib/catalog/hidden-catalog-listing";
 import {
   isJikanFallbackId,
   jikanFallbackIdToMalId,
@@ -34,7 +36,13 @@ import type { MediaItem } from "@/lib/domain/typings";
 import {
   withAnimePageHref,
   withAnimePageHrefs,
+  type AnimePageHrefInput,
 } from "@/lib/anilist-page-hrefs";
+import {
+  resolveFranchiseHrefTargets,
+  type FranchiseHrefSource,
+} from "@/lib/server/anime-franchise-href";
+import type { CanonicalAnilistEntry } from "@/lib/anilist-franchise";
 import {
   applyHeroBackdropOverride,
   getHeroBackdropOverrides,
@@ -239,6 +247,47 @@ const fetchTmdbSearchMappedItem = async (
 
 const ENRICH_CHUNK_SIZE = 6;
 
+const anilistIdOnHrefItem = (item: AnimePageHrefInput): number | null => {
+  if (
+    typeof item.sourceAnilistId === "number" &&
+    Number.isInteger(item.sourceAnilistId) &&
+    item.sourceAnilistId > 0
+  ) {
+    return item.sourceAnilistId;
+  }
+
+  if (item.isAniListFallback && Number.isInteger(item.id) && item.id > 0) {
+    return item.id;
+  }
+
+  return null;
+};
+
+const stampFranchiseTargets = <T extends AnimePageHrefInput>(
+  items: T[],
+  targets: Map<number, CanonicalAnilistEntry>,
+) =>
+  withAnimePageHrefs(
+    items.map((item) => {
+      const anilistId = anilistIdOnHrefItem(item);
+      const target = anilistId ? targets.get(anilistId) : undefined;
+      if (!target || !anilistId || target.rootAnilistId === anilistId) {
+        return item;
+      }
+
+      return {
+        ...item,
+        franchiseRootAnilistId: target.rootAnilistId,
+        franchiseSeasonNumber: target.entrySeasonNumber,
+      };
+    }),
+  );
+
+const franchiseSources = (
+  items: readonly { id: number; format?: string | null }[],
+): FranchiseHrefSource[] =>
+  items.map((item) => ({ id: item.id, format: item.format }));
+
 const toAniListFallbackMediaItem = (item: AniListMedia): MediaItem => {
   // Negative sentinel ids (TMDB / Kitsu / Jikan fallbacks) are not AniList
   // ids — keep them out of sourceAnilistId so href resolution falls through
@@ -354,6 +403,7 @@ const applyLightweightMappings = (
 
 const enrichBatchLightweight = async (
   items: AniListMedia[],
+  { skipIdsMoe = false }: { skipIdsMoe?: boolean } = {},
 ): Promise<MediaItem[]> => {
   let fribbMap: Record<number, FribbTmdbEntry> | null = null;
 
@@ -379,7 +429,9 @@ const enrichBatchLightweight = async (
     }
   }
 
-  if (needsIdsMoe.length === 0) return results;
+  // Listing/hub rows opt out: one ids.moe request per unmapped title is the
+  // single biggest source of request volume, and bundled Fribb covers most.
+  if (skipIdsMoe || needsIdsMoe.length === 0) return results;
 
   const idsMoeResults = await runInChunks(
     needsIdsMoe,
@@ -526,51 +578,87 @@ export const enrichAniListMediaItemsWithTmdb = async (
   maxLookups = 10,
   chunkSize = ENRICH_CHUNK_SIZE,
 ): Promise<MediaItem[]> => {
+  const targetsPromise = resolveFranchiseHrefTargets(franchiseSources(items));
   const head = items.slice(0, maxLookups);
   const tail = items.slice(maxLookups).map(toAniListFallbackMediaItem);
   const enrichedHead = await runInChunks(head, enrichOneUncached, chunkSize);
-  return withAnimePageHrefs([...enrichedHead, ...tail]);
+  return stampFranchiseTargets(
+    [...enrichedHead, ...tail],
+    await targetsPromise,
+  );
 };
 
 export const enrichAniListMediaItemsLightweight = async (
   items: AniListMedia[],
   maxLookups = 24,
+  { skipIdsMoe = false }: { skipIdsMoe?: boolean } = {},
 ): Promise<MediaItem[]> => {
+  const targetsPromise = resolveFranchiseHrefTargets(franchiseSources(items));
   const head = items.slice(0, maxLookups);
   const tail = items.slice(maxLookups).map(toAniListFallbackMediaItem);
   const enrichedHead = await enrichAnimeHubCatalogVisuals(
-    await enrichBatchLightweight(head),
+    await enrichBatchLightweight(head, { skipIdsMoe }),
   );
-  return withAnimePageHrefs([...enrichedHead, ...tail]);
+  return stampFranchiseTargets(
+    [...enrichedHead, ...tail],
+    await targetsPromise,
+  );
 };
 
-const isAdultAniListSearchItem = (item: AniListMedia): boolean =>
-  item.isAdult === true || requiresAdultAniListContent(item.genres ?? []);
-
-/** Search catalog: keep adult titles on AniList routes instead of weak TMDB mappings. */
+/** Search catalog: adult titles stay off listing surfaces. Direct routes still resolve. */
 export const enrichAniListSearchCatalogItems = async (
   items: AniListMedia[],
   maxLookups = 24,
+  { skipIdsMoe = false }: { skipIdsMoe?: boolean } = {},
 ): Promise<MediaItem[]> => {
-  const adultItems = items.filter(isAdultAniListSearchItem);
-  const mainstreamItems = items.filter(
-    (item) => !isAdultAniListSearchItem(item),
-  );
+  const mainstreamItems = items.filter((item) => !isHiddenAniListListing(item));
 
   const head = mainstreamItems.slice(0, maxLookups);
   const tailMainstream = mainstreamItems
     .slice(maxLookups)
     .map(toAniListFallbackMediaItem);
-  const enrichedHead = await enrichAnimeHubCatalogVisuals(
-    await enrichBatchLightweight(head),
+  const targetsPromise = resolveFranchiseHrefTargets(
+    franchiseSources(mainstreamItems),
   );
-  const adultFallback = adultItems.map(toAniListFallbackMediaItem);
+  const enrichedHead = await enrichAnimeHubCatalogVisuals(
+    await enrichBatchLightweight(head, { skipIdsMoe }),
+  );
 
-  return withAnimePageHrefs([
-    ...enrichedHead,
-    ...tailMainstream,
-    ...adultFallback,
-  ]);
+  return stampFranchiseTargets(
+    await enrichAnimeSearchPopularity([...enrichedHead, ...tailMainstream]),
+    await targetsPromise,
+  );
+};
+
+const loadFribbMapSafe = async (): Promise<Record<
+  number,
+  FribbTmdbEntry
+> | null> => {
+  try {
+    return await getFribbMapping();
+  } catch (error) {
+    console.error("Failed to load Fribb mapping:", error);
+    return null;
+  }
+};
+
+/**
+ * Fast catalog path: resolve bundled Fribb mappings + AniList art only.
+ *
+ * Skips the per-item `ids.moe` lookups and TMDB image fetches that the full
+ * lightweight path performs, so a hub/showcase row can render without a
+ * network waterfall. Unmapped titles stay on AniList art and still resolve to
+ * their canonical `/anime/...` route.
+ */
+export const enrichAniListMediaItemsFast = async (
+  items: AniListMedia[],
+): Promise<MediaItem[]> => {
+  const targetsPromise = resolveFranchiseHrefTargets(franchiseSources(items));
+  const fribbMap = await loadFribbMapSafe();
+  return stampFranchiseTargets(
+    items.map((item) => applyLightweightMappings(item, fribbMap)),
+    await targetsPromise,
+  );
 };
 
 type AnimeHubFeatureItem = MediaItem & {
@@ -607,7 +695,14 @@ const mappedFeatureTmdbId = (item: AnimeHubFeatureItem): number | null => {
 /** AniList media → hub feature item, using the same TMDB mapping as catalog heroes. */
 export const resolveAnimeFeaturedMediaItem = async (
   media: AniListMedia,
-): Promise<MediaItem> => withAnimePageHref(await enrichOneHeroUncached(media));
+): Promise<MediaItem> => {
+  const [item, targets] = await Promise.all([
+    enrichOneHeroUncached(media),
+    resolveFranchiseHrefTargets(franchiseSources([media])),
+  ]);
+  const [stamped] = await stampFranchiseTargets([item], targets);
+  return stamped ?? withAnimePageHref(item);
+};
 
 /** Hub hero: keep AniList copy, swap in TMDB poster/backdrop when mapped. */
 export const enrichAnimeHubFeatureTmdbImages = async (
@@ -676,10 +771,16 @@ export const enrichAniListHubRow = async (
   const enrichHero =
     heroEnrichment === "fast" ? enrichOneHeroUncached : enrichOneUncached;
 
+  const targetsPromise = resolveFranchiseHrefTargets(franchiseSources(items));
   const [fullResults, lightResults] = await Promise.all([
     runInChunks(fullSlice, enrichHero, chunkSize),
-    enrichAnimeHubCatalogVisuals(await enrichBatchLightweight(lightSlice)),
+    enrichAnimeHubCatalogVisuals(
+      await enrichBatchLightweight(lightSlice, { skipIdsMoe: true }),
+    ),
   ]);
 
-  return withAnimePageHrefs([...fullResults, ...lightResults, ...tail]);
+  return stampFranchiseTargets(
+    [...fullResults, ...lightResults, ...tail],
+    await targetsPromise,
+  );
 };

@@ -87,8 +87,39 @@ describe("subtitle appearance", () => {
     expect(resolveSubtitleAppearancePreset(yellowAnime!.appearance)?.id).toBe(
       "yellow-anime",
     );
-    expect(resolveSubtitleAppearancePreset(DEFAULT_SUBTITLE_APPEARANCE)).toBe(
-      null,
+    expect(
+      resolveSubtitleAppearancePreset(DEFAULT_SUBTITLE_APPEARANCE)?.id,
+    ).toBe("classic-netflix");
+    expect(
+      resolveSubtitleAppearancePreset({
+        ...DEFAULT_SUBTITLE_APPEARANCE,
+        fontSize: 90,
+      }),
+    ).toBe(null);
+  });
+
+  test("default appearance paints a shadow instead of a cue box", () => {
+    const element = document.createElement("div");
+    applySubtitleAppearanceToElement(element, DEFAULT_SUBTITLE_APPEARANCE);
+
+    expect(DEFAULT_SUBTITLE_APPEARANCE.textBgOpacity).toBe(0);
+    expect(DEFAULT_SUBTITLE_APPEARANCE.backdropBlur).toBe(0);
+    expect(DEFAULT_SUBTITLE_APPEARANCE.textShadow).toBe("drop-shadow");
+    expect(element.style.getPropertyValue("--media-user-text-bg-opacity")).toBe(
+      "0",
+    );
+    expect(element.style.getPropertyValue("--nyumat-cue-bg")).toBe(
+      "transparent",
+    );
+    expect(element.style.getPropertyValue("--nyumat-cue-backdrop")).toBe(
+      "none",
+    );
+    expect(element.style.getPropertyValue("--nyumat-cue-text-shadow")).toBe(
+      resolveSubtitleTextShadow("drop-shadow"),
+    );
+    expect(element.style.getPropertyValue("--media-cue-backdrop")).toBe("none");
+    expect(element.style.getPropertyValue("--media-user-text-shadow")).toBe(
+      resolveSubtitleTextShadow("drop-shadow"),
     );
   });
 

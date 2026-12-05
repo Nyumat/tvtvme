@@ -1,0 +1,9 @@
+.search-page-flare-light {
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+
+.search-page-flare-enabled .search-page-flare-light,
+.search-page-flare-hover:hover .search-page-flare-light {
+  opacity: 1;
+}

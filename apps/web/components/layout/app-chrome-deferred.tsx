@@ -23,7 +23,9 @@ const MediaPeekSheet = dynamic(
 
 const prefetchDeferredChrome = () => {
   void import("@/components/command-menu/global-command-menu");
-  void import("@/components/peek/media-peek-sheet");
+  if (ENABLE_MEDIA_PEEK_SHEET) {
+    void import("@/components/peek/media-peek-sheet");
+  }
 };
 
 export function AppChromeDeferred() {

@@ -8,11 +8,14 @@ import {
 export const applySegmentAnimeEpisodeMapping = (
   segments: readonly MappingSegment[],
   episodeNumber: number,
-  input: AnimeEpisodeMappingContext & { isAdult: boolean },
+  input: AnimeEpisodeMappingContext & {
+    isAdult: boolean;
+    tmdbEpisodeNumber?: number;
+  },
 ): boolean => {
   const segmentCoords = resolveSegmentEpisodeCoords({
     segments,
-    tmdbEpisodeNumber: episodeNumber,
+    tmdbEpisodeNumber: input.tmdbEpisodeNumber ?? episodeNumber,
   });
   if (!segmentCoords) {
     return false;

@@ -125,7 +125,6 @@ const { ANIME_SCRAPE_PROVIDER_ORDER } = await import(
 const { validateStreamUrlWithReferers } = await import(
   "../lib/scrape/validate-stream.ts"
 );
-const { scrapeVidKing } = await import("../lib/scrape/providers/vidking.ts");
 const { scrapeVidNest } = await import("../lib/scrape/providers/vidnest.ts");
 const { scrapeVidSrc } = await import("../lib/scrape/providers/vidsrc.ts");
 const { scrapeXPass } = await import("../lib/scrape/providers/xpass.ts");
@@ -162,14 +161,11 @@ const { scrapeAnikuro } = await import(
 );
 const { scrapeKyren } = await import("../lib/scrape/anime/providers/kyren.ts");
 
-const { scrapeVideasy } = await import("../lib/scrape/providers/videasy.ts");
 const { scrapeDirect } = await import("../lib/scrape/providers/direct.ts");
 
 const TMDB_SCRAPERS = {
   direct: scrapeDirect,
   bingr: scrapeBingr,
-  videasy: scrapeVideasy,
-  vidking: scrapeVidKing,
   vidsrc: scrapeVidSrc,
   "2embed": scrapeXPass,
   vidrock: scrapeVidrock,

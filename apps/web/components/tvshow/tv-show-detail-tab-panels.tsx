@@ -4,8 +4,6 @@ import { HeroTvEpisodePanel } from "@/components/hero/hero-tv-episode-panel";
 import {
   CastGridSkeleton,
   RecommendationsGridSkeleton,
-  SeriesGraphSectionSkeleton,
-  SeriesGraphSkeleton,
 } from "@/components/layout/page-loading/detail-section-skeletons";
 import { ExpandableCastGrid } from "@/components/media/expandable-cast-grid";
 import { TvCard } from "@/components/tv/tv-card";
@@ -17,14 +15,12 @@ import {
   fetchTvDetailsClient,
   fetchTvRecommendationsPageClient,
 } from "@/lib/media-detail-tab-client";
-import { queryStaleTime } from "@/lib/cache-policy";
+import { queryStaleTime, queryDetailGcTime } from "@/lib/cache-policy";
 import { isAnilistBackedTvRouteId } from "@/lib/tv-detail-catalog";
-import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode } from "react";
-import { useInView } from "react-intersection-observer";
 
 type DetailSectionProps = {
   title: string;
@@ -52,44 +48,6 @@ const DetailSection = ({
     {children}
   </section>
 );
-
-type LazyTabSectionProps = {
-  title: string;
-  id?: string;
-  fallback: ReactNode;
-  children: ReactNode;
-  headingClassName?: string;
-};
-
-const LazyTabSection = ({
-  title,
-  id,
-  fallback,
-  children,
-  headingClassName,
-}: LazyTabSectionProps) => {
-  const isHydrated = useIsHydrated();
-  const { ref, inView } = useInView({
-    rootMargin: "600px 0px",
-    triggerOnce: true,
-  });
-
-  return (
-    <div ref={ref}>
-      {!isHydrated || !inView ? (
-        fallback
-      ) : (
-        <DetailSection
-          title={title}
-          id={id}
-          headingClassName={headingClassName}
-        >
-          {children}
-        </DetailSection>
-      )}
-    </div>
-  );
-};
 
 const EpisodesSection = () => {
   const {
@@ -135,21 +93,11 @@ const SeriesGraphSection = () => {
   });
 
   if (!allSeasonDetails || Object.keys(allSeasonDetails).length === 0) {
-    return <SeriesGraphSkeleton />;
+    return <div className="empty-box">No series data available</div>;
   }
 
   return <TvShowSeasonsPage allSeasonDetails={allSeasonDetails} />;
 };
-
-const LazySeriesGraphSection = () => (
-  <LazyTabSection
-    title="Series Graph"
-    headingClassName="mb-3"
-    fallback={<SeriesGraphSectionSkeleton />}
-  >
-    <SeriesGraphSection />
-  </LazyTabSection>
-);
 
 const CastSection = () => {
   const { tvId, catalog } = useTvDetailBootstrap();
@@ -157,6 +105,7 @@ const CastSection = () => {
     queryKey: queryKeys.tvTabCredits(tvId),
     queryFn: () => fetchTvCreditsClient(tvId, catalog),
     staleTime: queryStaleTime(60 * 60 * 1000),
+    gcTime: queryDetailGcTime(60 * 60 * 1000),
     refetchOnMount: false,
   });
 
@@ -170,19 +119,6 @@ const CastSection = () => {
 
   return <div className="empty-box">No cast information available</div>;
 };
-
-const LazyCastSection = () => (
-  <LazyTabSection
-    title="Cast"
-    fallback={
-      <DetailSection title="Cast">
-        <CastGridSkeleton />
-      </DetailSection>
-    }
-  >
-    <CastSection />
-  </LazyTabSection>
-);
 
 const RecommendationsSection = () => {
   const { tvId, catalog } = useTvDetailBootstrap();
@@ -215,28 +151,19 @@ const RecommendationsSection = () => {
   return <div className="empty-box">No recommendations available</div>;
 };
 
-const LazyRecommendationsSection = () => (
-  <LazyTabSection
-    title="You Might Like"
-    fallback={
-      <DetailSection title="You Might Like">
-        <RecommendationsGridSkeleton />
-      </DetailSection>
-    }
-  >
-    <RecommendationsSection />
-  </LazyTabSection>
-);
-
 export const TvShowDetailTabPanels = () => {
   return (
     <div className="space-y-8">
-      <DetailSection id="seasons-episodes-panel" title="Seasons & Episodes">
-        <EpisodesSection />
+      <EpisodesSection />
+      <DetailSection title="Cast">
+        <CastSection />
       </DetailSection>
-      <LazyCastSection />
-      <LazyRecommendationsSection />
-      <LazySeriesGraphSection />
+      <DetailSection title="You Might Like">
+        <RecommendationsSection />
+      </DetailSection>
+      <DetailSection title="Series Graph" headingClassName="mb-3">
+        <SeriesGraphSection />
+      </DetailSection>
     </div>
   );
 };

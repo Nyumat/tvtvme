@@ -33,8 +33,12 @@ export function CatalogGridTileSkeleton({
   }
 
   return (
-    <div className="min-w-0 w-full">
+    <div className="min-w-0 w-full space-y-2">
       <Skeleton className={catalogGridTileImageClassName(style)} />
+      <div className="pointer-events-none min-w-0 space-y-1.5">
+        <Skeleton className="h-4 w-4/5 rounded-md" />
+        <Skeleton className="h-3 w-1/2 rounded-md" />
+      </div>
     </div>
   );
 }
@@ -71,5 +75,13 @@ export function CatalogCarouselTileSkeleton({
 }: CatalogGridTileSkeletonProps = {}) {
   const storeStyle = useCatalogCardStyle();
   const style = styleProp ?? storeStyle;
-  return <Skeleton className={catalogGridTileImageClassName(style)} />;
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        catalogGridTileImageClassName(style),
+        "animate-pulse bg-white/10",
+      )}
+    />
+  );
 }

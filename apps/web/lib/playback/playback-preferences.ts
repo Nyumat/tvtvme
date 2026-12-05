@@ -3,8 +3,9 @@ import {
   pickDefaultScrapeQualityIndex,
   type ScrapeQualityPlayOption,
 } from "@/lib/scrape/player-sources";
-import { looksLikeMultiTrackStream } from "@nyumatflix/playback";
+import { looksLikeMultiTrackStream } from "@tvtvme/playback";
 import { isCatalogSubtitle } from "@/lib/scrape/subtitle-harvest";
+import { spokenLanguageCode } from "@/lib/scrape/spoken-audio";
 import type {
   ScrapeAudioVersion,
   ScrapeQuality,
@@ -62,6 +63,8 @@ export type ScorableAnimeScrapePayload = {
   audioVersions?: ScrapeAudioVersion[];
   nativeAudioTrackCount?: number;
   nativeSubtitleTrackCount?: number;
+  /** Highest video rendition height advertised by the HLS master, when known. */
+  maxVideoHeight?: number;
   directPlayback?: "hls" | "direct" | "extended";
   directStreamName?: string;
   directFileName?: string;
@@ -78,7 +81,7 @@ const ENGLISH_SUBTITLE_MISS_PENALTY = 20;
 const AUDIO_PREFERENCE_MATCH_BONUS = 1_000;
 const DUB_AVAILABLE_BONUS = 3_000;
 const QUALITY_ABOVE_TARGET_BONUS_SCALE = 0.25;
-const QUALITY_BELOW_TARGET_PENALTY_SCALE = 0.5;
+const QUALITY_BELOW_TARGET_PENALTY_SCALE = 2.5;
 
 const uniqueAudioVersionLangs = (
   audioVersions: ScrapeAudioVersion[] | undefined,
@@ -204,11 +207,69 @@ export const getPayloadMaxQualityHeight = (
   payload: ScorableAnimeScrapePayload,
 ): number => {
   const heights = qualityHeightsFromPayload(payload.qualities);
+  if (
+    typeof payload.maxVideoHeight === "number" &&
+    payload.maxVideoHeight > 0
+  ) {
+    heights.push(payload.maxVideoHeight);
+  }
+
+  for (const name of [payload.directFileName, payload.directStreamName]) {
+    heights.push(...releaseHeightsFromName(name));
+  }
+
   if (heights.length > 0) {
     return Math.max(...heights);
   }
 
   return 0;
+};
+
+/** Indexer tokens on a Direct file. Marketing copy in an HLS label does not count. */
+const releaseHeightsFromName = (name: string | undefined): number[] => {
+  if (!name) {
+    return [];
+  }
+  return [...name.matchAll(/\b(2160|1440|1080|720)p\b/gi)]
+    .map((match) => Number.parseInt(match[1] ?? "", 10))
+    .filter((height) => Number.isFinite(height) && height > 0);
+};
+
+export type EnglishAudioPayload = {
+  defaultAudioLang?: string;
+  preferredAudioLang?: string;
+  audioLanguages?: readonly string[];
+  audioVersions?: readonly { lang?: string }[];
+};
+
+/** True when the probed rendition reports English speech. Subtitles do not count. */
+export const payloadHasEnglishAudio = (
+  payload: EnglishAudioPayload,
+): boolean => {
+  const labels = [
+    payload.defaultAudioLang,
+    payload.preferredAudioLang,
+    ...(payload.audioLanguages ?? []),
+    ...(payload.audioVersions ?? []).map((version) => version.lang),
+  ];
+  return labels.some((label) => spokenLanguageCode(label) === "en");
+};
+
+/**
+ * True when a known height meets the target. Cropped encodes stay in their
+ * tier via the 0.95× rule: 684p still counts as 720p, and a labeled 480p stays
+ * below it. Missing height, height 0, and unlabeled HLS/DASH masters are not
+ * competitive.
+ */
+export const payloadQualityIsCompetitive = (
+  payload: ScorableAnimeScrapePayload,
+  quality: PlaybackQualityPreference,
+): boolean => {
+  const maxHeight = getPayloadMaxQualityHeight(payload);
+  if (maxHeight <= 0) return false;
+  const minHeight = PLAYBACK_QUALITY_MIN_HEIGHT[quality];
+  // Cropped encodes (e.g. 1072p or 714p) still meet their nominal tier.
+  return maxHeight >= minHeight * 0.95;
 };
 
 export const payloadHasDubAudio = (
@@ -305,8 +366,9 @@ export const scoreAnimeScrapePayload = (
 ): number => {
   let score = 0;
   const heights = qualityHeightsFromPayload(payload.qualities);
+  const knownMaxHeight = getPayloadMaxQualityHeight(payload);
   const maxHeight =
-    heights.length > 0 ? Math.max(...heights) : ADAPTIVE_QUALITY_NEUTRAL_HEIGHT;
+    knownMaxHeight > 0 ? knownMaxHeight : ADAPTIVE_QUALITY_NEUTRAL_HEIGHT;
 
   if (payloadMatchesAudioPreference(payload, preferences.playbackAudio)) {
     score += AUDIO_PREFERENCE_MATCH_BONUS;

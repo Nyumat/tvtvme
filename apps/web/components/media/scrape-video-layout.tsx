@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  SessionPlaybackSettingsMenu,
+  type VidstackHlsAudioMenu,
+} from "@/components/media/controls/session-playback-settings-menu";
+
 import { FullscreenButton } from "@vidstack/react";
 import { FullscreenIcon } from "@vidstack/react/icons";
 import {
@@ -8,7 +13,6 @@ import {
 } from "@vidstack/react/player/layouts/default";
 import { useEffect, useMemo, useState } from "react";
 
-import { ScrapeAudioVariantMenu } from "@/components/media/controls/scrape-audio-variant-menu";
 import { ScrapeSubtitleConfigureSubmenu } from "@/components/media/controls/scrape-subtitle-configure-submenu";
 import type { SubtitleOffsetControlProps } from "@/components/media/controls/scrape-subtitle-offset-controls";
 import type { SubtitleAppearance } from "@/lib/playback/subtitle-appearance";
@@ -24,6 +28,7 @@ type ScrapeAudioVariantControlProps = {
 
 type ScrapeVideoLayoutProps = {
   audioVariant?: ScrapeAudioVariantControlProps;
+  hlsAudio?: VidstackHlsAudioMenu;
   subtitleOffset?: SubtitleOffsetControlProps;
   subtitleAppearance?: {
     appearance: SubtitleAppearance;
@@ -40,6 +45,7 @@ type ScrapeVideoLayoutProps = {
  */
 export function ScrapeVideoLayout({
   audioVariant,
+  hlsAudio,
   subtitleOffset,
   subtitleAppearance,
 }: ScrapeVideoLayoutProps) {
@@ -49,23 +55,7 @@ export function ScrapeVideoLayout({
     setMounted(true);
   }, []);
 
-  const settingsMenuItemsStart = useMemo(() => {
-    if (!audioVariant) {
-      return null;
-    }
-
-    return (
-      <ScrapeAudioVariantMenu
-        audioVersions={audioVariant.audioVersions}
-        audioLang={audioVariant.audioLang}
-        hardSubLang={audioVariant.hardSubLang}
-        onAudioLangChange={audioVariant.onAudioLangChange}
-        onHardSubLangChange={audioVariant.onHardSubLangChange}
-      />
-    );
-  }, [audioVariant]);
-
-  const captionsMenuItemsEnd = useMemo(() => {
+  const subtitleSettings = useMemo(() => {
     if (!subtitleAppearance && !subtitleOffset) {
       return null;
     }
@@ -99,8 +89,13 @@ export function ScrapeVideoLayout({
     <DefaultVideoLayout
       icons={defaultLayoutIcons}
       slots={{
-        settingsMenuItemsStart,
-        captionsMenuItemsEnd,
+        settingsMenu: (
+          <SessionPlaybackSettingsMenu
+            subtitleSettings={subtitleSettings}
+            audioVariant={audioVariant}
+            hlsAudio={hlsAudio}
+          />
+        ),
         smallLayout: {
           fullscreenButton: (
             <FullscreenButton

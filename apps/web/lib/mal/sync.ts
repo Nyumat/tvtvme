@@ -16,7 +16,7 @@ import type { MalMyListStatus, MalSyncResult } from "./types";
 import { mapMalStatusToWatchlistStatus } from "./status-maps";
 
 /**
- * Pulls all user anime from MAL and upserts into the user's NyumatFlix watchlist.
+ * Pulls all user anime from MAL and upserts into the user's tvtvme watchlist.
  */
 export async function pullMalListToWatchlist(
   userId: string,

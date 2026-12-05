@@ -1,5 +1,10 @@
 import type { MediaPlayerSettingClass } from "dashjs";
 
+import {
+  configureScrapeDashInstance,
+  type ScrapeDashInstanceOptions,
+} from "@/lib/scrape/dash-quality";
+
 export type DashSettingsPlayer = {
   updateSettings: (settings: MediaPlayerSettingClass) => unknown;
 };
@@ -11,6 +16,8 @@ export const SCRAPE_VOD_DASH_CONFIG: MediaPlayerSettingClass = {
     logLevel: DASH_LOG_LEVEL_NONE,
   },
   streaming: {
+    // Reuse init segments across quality switches instead of fetching them again.
+    cacheInitSegments: true,
     text: {
       defaultEnabled: false,
       dispatchForManualRendering: true,
@@ -22,15 +29,22 @@ export const SCRAPE_VOD_DASH_CONFIG: MediaPlayerSettingClass = {
       fastSwitchEnabled: true,
       avoidCurrentTimeRangePruning: true,
     },
-  },
-};
-
-export const configureScrapeDashInstance = (dash: DashSettingsPlayer): void => {
-  dash.updateSettings({
-    debug: {
-      logLevel: DASH_LOG_LEVEL_NONE,
+    // Default live delay is four segment durations and does not catch up.
+    delay: {
+      liveDelayFragmentCount: 2,
     },
-  });
+    liveCatchup: {
+      enabled: true,
+      maxDrift: 4,
+      playbackRate: {
+        min: -0.05,
+        max: 0.08,
+      },
+    },
+    abr: {
+      limitBitrateByPortal: true,
+    },
+  },
 };
 
 export const loadDashjsLibrary = () =>
@@ -50,8 +64,22 @@ export type VidstackDashProvider = {
  */
 export const configureVidstackDashProvider = (
   provider: VidstackDashProvider,
-): void => {
+  options?: ScrapeDashInstanceOptions,
+): (() => void) | undefined => {
+  let cleanup: (() => void) | undefined;
+
   provider.config = SCRAPE_VOD_DASH_CONFIG;
   provider.library = loadDashjsLibrary;
-  provider.onInstance(configureScrapeDashInstance);
+  provider.onInstance((dash) => {
+    cleanup?.();
+    cleanup = configureScrapeDashInstance(
+      dash as Parameters<typeof configureScrapeDashInstance>[0],
+      options,
+    );
+  });
+
+  return () => {
+    cleanup?.();
+    cleanup = undefined;
+  };
 };

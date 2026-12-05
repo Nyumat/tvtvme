@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { FfsScrollRoot } from "@/components/ffs/ffs-scroll-root";
 
 export const metadata: Metadata = {
-  title: "FFS Admin | NyumatFlix",
+  title: "FFS Admin | tvtvme",
   robots: { index: false, follow: false },
 };
 

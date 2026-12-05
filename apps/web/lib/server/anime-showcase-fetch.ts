@@ -5,9 +5,8 @@ import { animeShowcaseRowId } from "@/lib/anime-showcase";
 import type { MediaItem } from "@/lib/domain/typings";
 import {
   ANIME_HUB_GENRES,
-  enrichAnimeHubAdultRow,
-  enrichAnimeHubStandardRow,
-  fetchAnimeHubAllGenreRows,
+  enrichAnimeHubStandardRowFast,
+  fetchAnimeHubGenreRow,
   getAnimeHubLinks,
   type AnimeHubGenreFormat,
 } from "@/lib/server/anime-hub-data";
@@ -41,45 +40,29 @@ const slimAnimeShowcaseItems = (items: MediaItem[]): MediaItem[] => {
 
 export const fetchAnimeShowcaseRows = async (
   format: AnimeHubGenreFormat,
+  selectedGenre?: string,
 ): Promise<
   Array<{ rowId: string; title: string; href: string; items: MediaItem[] }>
 > => {
-  const genreRaws = await fetchAnimeHubAllGenreRows(format);
   const links = getAnimeHubLinks();
   const genreFormat = format === "movie" ? "MOVIE" : undefined;
-  const enriched = await Promise.all(
-    genreRaws.map((raw, index) => {
-      const genre = ANIME_HUB_GENRES[index];
-      if (genre === "Hentai") {
-        return enrichAnimeHubAdultRow(raw);
-      }
-      return enrichAnimeHubStandardRow(raw);
-    }),
-  );
+  const genre =
+    selectedGenre &&
+    (ANIME_HUB_GENRES as readonly string[]).includes(selectedGenre)
+      ? selectedGenre
+      : ANIME_HUB_GENRES[0];
 
-  const rows: Array<{
-    rowId: string;
-    title: string;
-    href: string;
-    items: MediaItem[];
-  }> = [];
+  // Only the requested genre is fetched/enriched. The remaining genres are
+  // returned as metadata-only rows so the client can lazy-load them on demand.
+  const raw = await fetchAnimeHubGenreRow(format, genre);
+  const enriched = await enrichAnimeHubStandardRowFast(raw);
+  const items = pickHubCarouselItems(enriched, ANIME_HUB_ROW_GENRE);
 
-  for (const [index, genre] of ANIME_HUB_GENRES.entries()) {
-    const items = pickHubCarouselItems(
-      enriched[index] ?? [],
-      ANIME_HUB_ROW_GENRE,
-    );
-    if (items.length === 0) {
-      continue;
-    }
-
-    rows.push({
-      rowId: animeShowcaseRowId(genre),
-      title: genre,
-      href: links.genre(genre, genreFormat),
-      items: slimAnimeShowcaseItems(items),
-    });
-  }
-
-  return rows;
+  return ANIME_HUB_GENRES.map((rowGenre) => ({
+    rowId: animeShowcaseRowId(rowGenre),
+    title: rowGenre,
+    href: links.genre(rowGenre, genreFormat),
+    items:
+      rowGenre === genre ? slimAnimeShowcaseItems(items) : ([] as MediaItem[]),
+  }));
 };

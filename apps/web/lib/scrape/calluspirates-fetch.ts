@@ -1,5 +1,9 @@
 import "server-only";
 
+import { match } from "ts-pattern";
+
+import { fetchEffect, HttpFailure, runEffect } from "@/lib/effect";
+
 type CalluspiratesResponseKind = "json" | "binary" | "event-stream";
 
 type CalluspiratesFetchInit = RequestInit & {
@@ -8,14 +12,11 @@ type CalluspiratesFetchInit = RequestInit & {
 };
 
 function defaultAcceptHeader(kind: CalluspiratesResponseKind): string {
-  switch (kind) {
-    case "binary":
-      return "*/*";
-    case "event-stream":
-      return "text/event-stream";
-    default:
-      return "application/json";
-  }
+  return match(kind)
+    .with("binary", () => "*/*")
+    .with("event-stream", () => "text/event-stream")
+    .with("json", () => "application/json")
+    .exhaustive();
 }
 
 export async function fetchCalluspirates(
@@ -37,13 +38,27 @@ export async function fetchCalluspirates(
   const timeoutMs = init.timeoutMs ?? 120_000;
   const { timeoutMs: _timeout, responseKind: _kind, ...rest } = init;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = rest.signal
+    ? AbortSignal.any([rest.signal, timeoutSignal])
+    : timeoutSignal;
 
-  return fetch(input, {
-    ...rest,
-    cache: rest.cache ?? "no-store",
-    headers,
-    signal: rest.signal
-      ? AbortSignal.any([rest.signal, timeoutSignal])
-      : timeoutSignal,
-  });
+  try {
+    return await runEffect(
+      fetchEffect({
+        service: "calluspirates",
+        input,
+        init: {
+          ...rest,
+          cache: rest.cache ?? "no-store",
+          headers,
+          signal,
+        },
+      }),
+    );
+  } catch (error) {
+    if (error instanceof HttpFailure && error.cause !== undefined) {
+      throw error.cause;
+    }
+    throw error;
+  }
 }

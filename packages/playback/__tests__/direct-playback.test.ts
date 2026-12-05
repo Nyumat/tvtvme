@@ -82,7 +82,7 @@ describe("direct-playback", () => {
     }
   });
 
-  it("prefers vidstack transcode for lighter extended mkv by default", () => {
+  it("starts a light extended mkv in movi before server transcode", () => {
     const previous = globalThis.VideoDecoder;
     // @ts-expect-error test shim
     globalThis.VideoDecoder = class VideoDecoder {};
@@ -93,7 +93,7 @@ describe("direct-playback", () => {
           "/api/direct/transcode/playlist?u=upstream",
           "/api/direct/media?u=https%3A%2F%2Fcdn%2Fshow.1080p.WEB-DL.x265.mkv",
         ),
-      ).toBe("vidstack-hls");
+      ).toBe("movi");
       expect(
         selectDirectPlaybackEngine(
           "extended",
@@ -104,7 +104,7 @@ describe("direct-playback", () => {
           undefined,
           undefined,
           undefined,
-          { userPlayerEngine: "movi" },
+          { userPlayerEngine: "vidstack" },
         ),
       ).toBe("movi");
     } finally {
@@ -117,7 +117,7 @@ describe("direct-playback", () => {
     }
   });
 
-  it("prefers server transcode for extended mkv when hint is hls-first", () => {
+  it("plays a light mkv in movi even when the hint says hls-first", () => {
     const previous = globalThis.VideoDecoder;
     // @ts-expect-error test shim
     globalThis.VideoDecoder = class VideoDecoder {};
@@ -133,7 +133,7 @@ describe("direct-playback", () => {
           undefined,
           "hls-first",
         ),
-      ).toBe("vidstack-hls");
+      ).toBe("movi");
     } finally {
       if (previous === undefined) {
         // @ts-expect-error test cleanup

@@ -1,15 +1,18 @@
+import { readBoundedBody, readBoundedText } from "@/lib/http/read-bounded-body";
 import { cancelResponseBody, scrapeFetch } from "./fetch";
 import { appendAnimeCdnReferers } from "./anime/cdn-referer";
 import { extractHlsProbeTargets } from "./hls-probe-targets";
-import { resolveHlsPlaylistUrl } from "./hls-url";
 import { resolveKaaSegmentFallbackUrls } from "./playback";
 import {
   parseStreamDurationSeconds,
   streamDurationMatchesExpected,
 } from "./stream-duration";
 import { looksLikeStreamUrl, type StreamKind } from "./stream-url-patterns";
+import {
+  headLooksTextual,
+  pngWrappedTransportStreamOffset,
+} from "./media-sniff";
 import { scrapeUpstreamHeaders } from "./upstream-headers";
-import { normalizeVidKingAssetHost } from "./vidking-cdn-url";
 import { isVixsrcStubPlaylistBody } from "./vixsrc-stub";
 
 export { extractHlsProbeTargets } from "./hls-probe-targets";
@@ -203,7 +206,7 @@ const probeHlsAsset = async (
       }
 
       const contentType = response.headers.get("content-type") ?? "";
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const bytes = await readBoundedBody(response, 1024);
       if (isValidHlsAssetResponse(contentType, bytes)) {
         return true;
       }
@@ -219,8 +222,15 @@ export const isValidHlsAssetResponse = (
   contentType: string,
   bytes: Uint8Array,
 ): boolean => {
+  if (bytes.length === 0) return false;
   const normalized = contentType.toLowerCase();
-  const isTransportStream = bytes.length > 0 && bytes[0] === 0x47;
+  const isGif =
+    bytes.length >= 4 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38;
+  const isTransportStream = bytes[0] === 0x47 && !isGif;
   const isIsoBmff =
     bytes.length >= 8 &&
     bytes[4] === 0x66 &&
@@ -230,25 +240,22 @@ export const isValidHlsAssetResponse = (
   if (isTransportStream || isIsoBmff) return true;
   if (normalized.includes("text/html")) return false;
 
+  if (pngWrappedTransportStreamOffset(bytes) > 0) {
+    return true;
+  }
   const isPng =
     bytes.length >= 8 &&
     bytes[0] === 0x89 &&
     bytes[1] === 0x50 &&
     bytes[2] === 0x4e &&
     bytes[3] === 0x47;
-  const isGif =
-    bytes.length >= 4 &&
-    bytes[0] === 0x47 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x38;
   const isJpeg =
     bytes.length >= 3 &&
     bytes[0] === 0xff &&
     bytes[1] === 0xd8 &&
     bytes[2] === 0xff;
 
-  return !isPng && !isGif && !isJpeg;
+  return !isPng && !isGif && !isJpeg && !headLooksTextual(bytes);
 };
 
 const validateHlsPlayback = async (
@@ -283,7 +290,10 @@ const validateHlsPlayback = async (
       return false;
     }
 
-    const childBody = (await response.text()).slice(0, 64_000);
+    const childBody = await readBoundedText(
+      response,
+      HLS_VOD_DURATION_BODY_LIMIT,
+    );
     const childValid = await validateHlsPlayback(
       childPlaylist,
       childBody,
@@ -313,7 +323,7 @@ const validateHlsPlayback = async (
   }
 
   for (const assetUrl of requiredAssets) {
-    const normalizedAssetUrl = normalizeVidKingAssetHost(assetUrl, playlistUrl);
+    const normalizedAssetUrl = assetUrl;
     if (!(await probeHlsAsset(normalizedAssetUrl, referer))) {
       return false;
     }
@@ -355,7 +365,10 @@ export async function validateStreamUrl(
     if (response.ok) {
       const contentType = response.headers.get("content-type") ?? "";
       if (okContentTypesForKind(contentType, kind)) {
-        const rawBody = await response.text();
+        const rawBody = await readBoundedText(
+          response,
+          kind === "mp4" ? 512 : HLS_VOD_DURATION_BODY_LIMIT,
+        );
         const body = sliceValidationBody(rawBody, kind);
         if (!looksLikeValidBody(body, kind, streamUrl)) {
           return false;

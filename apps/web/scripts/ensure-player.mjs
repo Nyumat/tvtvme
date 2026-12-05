@@ -12,14 +12,28 @@ const vendorElement = path.join(webRoot, "public/vendor/player/element.js");
 const vendorCompat = path.join(webRoot, "public/vendor/player/compat.js");
 const vendorWasm = path.join(webRoot, "public/vendor/player/wasm/movi.js");
 
+function extensionlessRelativeImports(code) {
+  const specs = [];
+  const pattern = /(?:import\s*\(|from\s+)["'](\.[^"']+)["']/g;
+  for (const match of code.matchAll(pattern)) {
+    if (!/\.(?:js|mjs|cjs|json|wasm)$/.test(match[1])) specs.push(match[1]);
+  }
+  return specs;
+}
+
 function missingBundledChunks() {
   const sources = [vendorElement, vendorCompat].filter((file) =>
     existsSync(file),
   );
   const missing = [];
-  const pattern = /(?:import\(|from\s+)["'](\.\/[^"']+\.js)["']/g;
+  const pattern = /(?:import\s*\(|from\s+)["'](\.\/[^"']+\.js)["']/g;
   for (const source of sources) {
     const code = readFileSync(source, "utf8");
+    const bare = extensionlessRelativeImports(code);
+    if (bare.length > 0) {
+      missing.push(`${source} (${bare[0]})`);
+      continue;
+    }
     for (const match of code.matchAll(pattern)) {
       const file = path.join(
         webRoot,
@@ -51,16 +65,21 @@ if (vendorReady && missingChunks.length > 0) {
     cwd: repoRoot,
     stdio: "inherit",
   });
-  process.exit(copied.status ?? 1);
+  if ((copied.status ?? 1) === 0 && missingBundledChunks().length === 0) {
+    process.exit(0);
+  }
+  console.log(
+    "[ensure-player] vendor player is tsc output — building the standalone bundle",
+  );
 }
 
 console.log(
-  "[ensure-player] vendor player missing — building @nyumatflix/player (needs docker)",
+  "[ensure-player] vendor player missing — building @tvtvme/player (needs docker)",
 );
 
 const result = spawnSync(
   "bunx",
-  ["turbo", "build", "--filter=@nyumatflix/player"],
+  ["turbo", "build", "--filter=@tvtvme/player"],
   { cwd: repoRoot, stdio: "inherit" },
 );
 

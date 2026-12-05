@@ -1,3 +1,5 @@
+import { match } from "ts-pattern";
+
 export const AVATAR_VARIANTS = [
   "beam",
   "pixel",
@@ -148,25 +150,40 @@ export function getAvatarColors(
 ): string[] {
   const { accent: primary, dark, light } = accentShades(accent);
 
-  switch (variant) {
-    case "pixel":
-      return [primary, dark, light, AVATAR_SURFACE, AVATAR_MUTED];
-    case "marble":
-      return [dark, AVATAR_MUTED, AVATAR_SURFACE, primary, light];
-    case "sunset":
-      return [primary, dark, light, AVATAR_SURFACE, AVATAR_MUTED];
-    case "ring":
-      return [primary, dark, AVATAR_SURFACE, AVATAR_MUTED, AVATAR_HIGHLIGHT];
-    case "bauhaus":
-      return [primary, light, dark, AVATAR_SURFACE, AVATAR_MUTED];
-    case "geometric":
-      return [primary, dark, AVATAR_SURFACE, light, AVATAR_MUTED];
-    case "abstract":
-      return [dark, primary, AVATAR_SURFACE, light, AVATAR_HIGHLIGHT];
-    case "beam":
-    default:
-      return [primary, dark, AVATAR_MUTED, AVATAR_SURFACE, AVATAR_HIGHLIGHT];
-  }
+  return match(variant)
+    .with("pixel", () => [primary, dark, light, AVATAR_SURFACE, AVATAR_MUTED])
+    .with("marble", () => [dark, AVATAR_MUTED, AVATAR_SURFACE, primary, light])
+    .with("sunset", () => [primary, dark, light, AVATAR_SURFACE, AVATAR_MUTED])
+    .with("ring", () => [
+      primary,
+      dark,
+      AVATAR_SURFACE,
+      AVATAR_MUTED,
+      AVATAR_HIGHLIGHT,
+    ])
+    .with("bauhaus", () => [primary, light, dark, AVATAR_SURFACE, AVATAR_MUTED])
+    .with("geometric", () => [
+      primary,
+      dark,
+      AVATAR_SURFACE,
+      light,
+      AVATAR_MUTED,
+    ])
+    .with("abstract", () => [
+      dark,
+      primary,
+      AVATAR_SURFACE,
+      light,
+      AVATAR_HIGHLIGHT,
+    ])
+    .with("beam", () => [
+      primary,
+      dark,
+      AVATAR_MUTED,
+      AVATAR_SURFACE,
+      AVATAR_HIGHLIGHT,
+    ])
+    .exhaustive();
 }
 
 export function encodeAvatarToken(

@@ -4,19 +4,14 @@ import {
   getCachedMovieDetail,
   getCachedTvShowDetail,
 } from "@/lib/media-detail-cache";
-import { CACHE_REVALIDATE_SECONDS } from "@/lib/http-cache";
-import { unwrapTmdbLookupId } from "@/lib/tmdb-anime-route-id";
 import {
   type MediaAboveFoldDetail,
   type MediaAboveFoldType,
 } from "@/lib/media-above-fold";
 import { selectPrimaryTrailerVideo } from "@/lib/select-primary-trailer-video";
-import { tmdbFetchInit } from "@/lib/tmdb-cache-policy";
 import type { GetImagesResponse, GetVideosResponse } from "@/tmdb/models";
 import type { Logo } from "@/lib/domain/typings";
 import { cache } from "react";
-
-const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 
 type RawAboveFoldDetail = Record<string, unknown> & {
   id: number;
@@ -118,39 +113,8 @@ function toAboveFoldDetail(
   };
 }
 
-export const getCachedMediaAboveFoldDetail = cache(
-  async (
-    mediaType: MediaAboveFoldType,
-    id: string,
-  ): Promise<MediaAboveFoldDetail | null> => {
-    const tmdbId = unwrapTmdbLookupId(id);
-    const append =
-      mediaType === "movie"
-        ? "images,videos,external_ids,release_dates"
-        : "images,videos,external_ids,content_ratings";
-    const url = new URL(`${TMDB_BASE_URL}/${mediaType}/${tmdbId}`);
-    url.searchParams.set("api_key", process.env.TMDB_API_KEY ?? "");
-    url.searchParams.set("language", "en-US");
-    url.searchParams.set("append_to_response", append);
-
-    const response = await fetch(
-      url,
-      tmdbFetchInit({
-        endpoint: url.toString(),
-        params: url.searchParams,
-        revalidate: CACHE_REVALIDATE_SECONDS,
-      }),
-    );
-    if (!response.ok) {
-      return null;
-    }
-
-    return toAboveFoldDetail(await response.json(), mediaType);
-  },
-);
-
 export const getCachedMovieAboveFoldDetail = async (id: string) => {
-  const detail = await getCachedMovieDetail(id);
+  const detail = await getCachedMovieDetail(id, { append: "full" });
   if (!detail || !("title" in detail)) {
     return null;
   }
@@ -170,7 +134,7 @@ export const getCachedTvAboveFoldDetail = async (id: string) => {
     return getCachedAnilistTvAboveFoldDetail(id);
   }
 
-  const detail = await getCachedTvShowDetail(id);
+  const detail = await getCachedTvShowDetail(id, { append: "full" });
   if (!detail) {
     return null;
   }
@@ -185,3 +149,13 @@ export const getCachedTvAboveFoldDetail = async (id: string) => {
     "tv",
   );
 };
+
+export const getCachedMediaAboveFoldDetail = cache(
+  async (
+    mediaType: MediaAboveFoldType,
+    id: string,
+  ): Promise<MediaAboveFoldDetail | null> =>
+    mediaType === "movie"
+      ? getCachedMovieAboveFoldDetail(id)
+      : getCachedTvAboveFoldDetail(id),
+);

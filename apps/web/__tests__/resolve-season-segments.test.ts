@@ -42,6 +42,10 @@ import {
 } from "@/lib/anime/resolve-season-segments";
 import { getFribbAnimeList } from "@/lib/fribb-mapping";
 import { getSeasonIndex, getSeasonIndexEntry } from "@/lib/anime/season-index";
+import {
+  aotAniBridgeMappings,
+  aotFribbRows,
+} from "./fixtures/aot-mapping-fixtures";
 
 const mockedGetSeasonIndex = getSeasonIndex as ReturnType<typeof vi.fn>;
 const mockedGetSeasonIndexEntry = getSeasonIndexEntry as ReturnType<
@@ -88,22 +92,12 @@ describe("resolveSeasonSegments", () => {
   });
 
   it("prefers AniBridge segments and appends Fribb split-cour beyond the covered range", async () => {
-    mockedGetAniBridgeMappings.mockResolvedValue({
-      "tmdb_show:1429:s4": {},
-      "tmdb_show:1429:s1": {},
-    });
+    mockedGetAniBridgeMappings.mockResolvedValue(aotAniBridgeMappings);
     mockedBuildAniBridgeSeasonSegments.mockReturnValue([
       { startEpisode: 1, endEpisode: 16, anilistMediaId: 110277 },
       { startEpisode: 17, endEpisode: 28, anilistMediaId: 131681 },
     ]);
-    mockedGetFribbAnimeList.mockResolvedValue([
-      {
-        anilist_id: 146984,
-        themoviedb_id: { tv: 1429 },
-        season: { tmdb: 4 },
-        episode_offset: { tmdb: 28 },
-      },
-    ]);
+    mockedGetFribbAnimeList.mockResolvedValue(aotFribbRows);
 
     const resolved = await resolveSeasonSegments({
       tmdbShowId: 1429,
@@ -114,8 +108,18 @@ describe("resolveSeasonSegments", () => {
     expect(resolved.segments).toEqual([
       { startEpisode: 1, endEpisode: 16, anilistMediaId: 110277 },
       { startEpisode: 17, endEpisode: 28, anilistMediaId: 131681 },
-      { startEpisode: 29, endEpisode: 29, anilistMediaId: 146984 },
-      { startEpisode: 30, endEpisode: 30, anilistMediaId: 162314 },
+      {
+        startEpisode: 29,
+        endEpisode: 29,
+        anilistMediaId: 146984,
+        isSpecial: true,
+      },
+      {
+        startEpisode: 30,
+        endEpisode: 30,
+        anilistMediaId: 162314,
+        isSpecial: true,
+      },
     ]);
   });
 
@@ -147,7 +151,12 @@ describe("resolveSeasonSegments", () => {
     ]);
   });
 
-  it("extends the tail with known SPECIAL sequel appendix entries", async () => {
+  it("extends a special tail with the next consecutive TMDB season-0 special", async () => {
+    mockedGetAniBridgeMappings.mockResolvedValue(aotAniBridgeMappings);
+    mockedGetFribbAnimeList.mockResolvedValue([
+      { anilist_id: 146984, type: "SPECIAL" },
+      { anilist_id: 162314, type: "SPECIAL" },
+    ]);
     mockedBuildAniBridgeSeasonSegments.mockReturnValue([
       { startEpisode: 1, endEpisode: 1, anilistMediaId: 146984 },
     ]);
@@ -158,8 +167,18 @@ describe("resolveSeasonSegments", () => {
     });
 
     expect(resolved.segments).toEqual([
-      { startEpisode: 1, endEpisode: 1, anilistMediaId: 146984 },
-      { startEpisode: 2, endEpisode: 2, anilistMediaId: 162314 },
+      {
+        startEpisode: 1,
+        endEpisode: 1,
+        anilistMediaId: 146984,
+        isSpecial: true,
+      },
+      {
+        startEpisode: 2,
+        endEpisode: 2,
+        anilistMediaId: 162314,
+        isSpecial: true,
+      },
     ]);
   });
 

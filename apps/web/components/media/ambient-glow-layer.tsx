@@ -57,7 +57,7 @@ export function AmbientGlowLayer({
       ref={canvasRef}
       aria-hidden
       className={cn(
-        "pointer-events-none absolute inset-0 h-full w-full rounded-[1.35rem]",
+        "nyumat-ambient-glow pointer-events-none absolute inset-0 h-full w-full rounded-[1.35rem]",
         className,
       )}
       style={{

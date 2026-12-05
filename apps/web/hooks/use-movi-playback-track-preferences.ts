@@ -7,6 +7,11 @@ import {
   readActiveMoviSubtitlePreference,
   resolvePreferredSubtitleLang,
 } from "@/lib/playback/movi-subtitle-preference";
+import {
+  readClosestEnglishTrackId,
+  subscribeClosestEnglishSubtitle,
+} from "@/lib/playback/subtitle-timeline";
+import { trackMatchesLanguage } from "@/lib/playback/track-matching";
 import type { PlaybackProgressKey } from "@/lib/playback/progress-storage";
 import {
   getTrackPreferences,
@@ -37,9 +42,12 @@ export function useMoviPlaybackTrackPreferences(
   const { preferEnglishSubtitles, preferredAudioLang } = options ?? {};
   const applyingRef = useRef(false);
   const appliedForSourceRef = useRef<string | null>(null);
+  const sawMatchingMuxedRef = useRef(false);
+  const timelinePendingRef = useRef(false);
 
   useEffect(() => {
     appliedForSourceRef.current = null;
+    sawMatchingMuxedRef.current = false;
   }, [sourceKey]);
 
   useEffect(() => {
@@ -95,13 +103,40 @@ export function useMoviPlaybackTrackPreferences(
 
       applyingRef.current = true;
       try {
-        const applied = await applyMoviSubtitlePreference(player, preferred);
+        const applied = await applyMoviSubtitlePreference(player, preferred, {
+          closestEnglishTrackId: readClosestEnglishTrackId(scopeKey, sourceKey),
+        });
         if (applied) {
           appliedForSourceRef.current = sourceKey;
         }
       } finally {
         applyingRef.current = false;
+        if (timelinePendingRef.current && !disposed) {
+          timelinePendingRef.current = false;
+          void tryApply();
+        }
       }
+    };
+
+    const matchingMuxedTrack = (): boolean => {
+      const preferred = resolvePreferredSubtitleLang(scopeKey, {
+        preferEnglishSubtitles,
+        preferredAudioLang,
+      });
+      if (!preferred || preferred === "off") {
+        return false;
+      }
+
+      return (player.getSubtitleTracks?.() ?? []).some((track) =>
+        trackMatchesLanguage(
+          {
+            language: track.language,
+            label: track.label,
+            lang: track.language,
+          },
+          preferred,
+        ),
+      );
     };
 
     const persistSubtitlePreference = () => {
@@ -119,21 +154,38 @@ export function useMoviPlaybackTrackPreferences(
     };
 
     const handleTracksChange = () => {
-      if (appliedForSourceRef.current === sourceKey) {
+      const muxedNow = matchingMuxedTrack();
+      const muxedArrived = muxedNow && !sawMatchingMuxedRef.current;
+      sawMatchingMuxedRef.current = muxedNow;
+      if (appliedForSourceRef.current === sourceKey && !muxedArrived) {
         return;
       }
       scheduleApply();
     };
 
+    const handleTimelineChoice = () => {
+      if (disposed) {
+        return;
+      }
+      if (applyingRef.current) {
+        timelinePendingRef.current = true;
+        return;
+      }
+      void tryApply();
+    };
+
     player.addEventListener("trackschange", handleTracksChange);
     player.addEventListener("loadeddata", handleTracksChange);
     player.addEventListener("subtitletrackchange", persistSubtitlePreference);
+    const unsubscribeTimeline =
+      subscribeClosestEnglishSubtitle(handleTimelineChoice);
 
     scheduleApply();
 
     return () => {
       disposed = true;
       clearTimers();
+      unsubscribeTimeline();
       player.removeEventListener("trackschange", handleTracksChange);
       player.removeEventListener("loadeddata", handleTracksChange);
       player.removeEventListener(

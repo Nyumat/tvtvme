@@ -1,5 +1,7 @@
 "use client";
 
+import { SessionPlaybackSettingsMenu } from "@/components/media/controls/session-playback-settings-menu";
+
 import { useEffect, useState } from "react";
 import { Captions, LiveButton, Title, useMediaState } from "@vidstack/react";
 import {
@@ -65,6 +67,7 @@ export function LiveVideoLayout() {
         slots={{
           ...liveControlSlots,
           ...channelControls,
+          settingsMenu: <SessionPlaybackSettingsMenu />,
           smallLayout: {
             ...liveControlSlots,
             ...channelControls,

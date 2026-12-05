@@ -15,6 +15,7 @@ import { fetchTVShowDetails } from "@/lib/server/tvshow-api";
 import { unwrapTmdbLookupId } from "@/lib/tmdb-anime-route-id";
 import { type MediaItem } from "@/lib/domain/typings";
 import { pickEnglishLogo } from "@/lib/tmdb-logo";
+import { applyCatalogHourCacheLife } from "@/lib/server/route-cache-life";
 import { tmdbFetchInit } from "@/lib/tmdb-cache-policy";
 import { withDevelopmentDataCache } from "@/lib/server/development-data-cache";
 import { cache } from "react";
@@ -82,23 +83,31 @@ const loadMovieDetail = async (
   };
 };
 
+async function loadCachedMovieDetail(
+  id: string,
+  appendMode: DetailAppendMode,
+): Promise<MediaItem | null> {
+  "use cache";
+  applyCatalogHourCacheLife();
+
+  const tmdbId = unwrapTmdbLookupId(id);
+  try {
+    return await withDevelopmentDataCache({
+      key: `movie-detail:${tmdbId}:${appendMode}`,
+      load: () => loadMovieDetail(tmdbId, appendMode),
+      cacheResult: (value) => value !== null,
+    });
+  } catch {
+    return null;
+  }
+}
+
 export const getCachedMovieDetail = cache(
   async (
     id: string,
     options?: MovieDetailCacheOptions,
-  ): Promise<MediaItem | null> => {
-    const appendMode = options?.append ?? "shell";
-    const tmdbId = unwrapTmdbLookupId(id);
-    try {
-      return await withDevelopmentDataCache({
-        key: `movie-detail:${tmdbId}:${appendMode}`,
-        load: () => loadMovieDetail(tmdbId, appendMode),
-        cacheResult: (value) => value !== null,
-      });
-    } catch {
-      return null;
-    }
-  },
+  ): Promise<MediaItem | null> =>
+    loadCachedMovieDetail(id, options?.append ?? "shell"),
 );
 
 export type TvShowDetailCacheOptions = {
@@ -107,51 +116,59 @@ export type TvShowDetailCacheOptions = {
   append?: DetailAppendMode;
 };
 
-const getCachedTvShowDetailCached = cache(
-  async (
-    id: string,
-    animeCatalog: boolean,
-    fetchEpisodes: boolean,
-    append: DetailAppendMode,
-  ) => {
-    const useAnilist = animeCatalog
-      ? parseAnimeAnilistRouteId(id) !== null
-      : isAnilistTvRouteId(id);
+async function loadCachedTvShowDetail(
+  id: string,
+  animeCatalog: boolean,
+  fetchEpisodes: boolean,
+  append: DetailAppendMode,
+) {
+  "use cache";
+  applyCatalogHourCacheLife();
+  return readCachedTvShowDetail(id, animeCatalog, fetchEpisodes, append);
+}
 
-    if (useAnilist) {
-      return getCachedAnilistTvShowDetail(id, {
-        acceptBareNumeric: animeCatalog,
-      });
-    }
+const readCachedTvShowDetail = async (
+  id: string,
+  animeCatalog: boolean,
+  fetchEpisodes: boolean,
+  append: DetailAppendMode,
+) => {
+  const useAnilist = animeCatalog
+    ? parseAnimeAnilistRouteId(id) !== null
+    : isAnilistTvRouteId(id);
 
-    // Kitsu (`kitsu-{id}`) + Jikan/MAL (`mal-{id}`) fallback detail pages —
-    // served from Kitsu so grids stay navigable when AniList is down.
-    if (animeCatalog && (isKitsuAnimeRouteId(id) || isMalAnimeRouteId(id))) {
-      try {
-        return await getKitsuAnimeDetail(id);
-      } catch {
-        return null;
-      }
-    }
+  if (useAnilist) {
+    return getCachedAnilistTvShowDetail(id, {
+      acceptBareNumeric: animeCatalog,
+    });
+  }
 
+  // Kitsu (`kitsu-{id}`) + Jikan/MAL (`mal-{id}`) fallback detail pages —
+  // served from Kitsu so grids stay navigable when AniList is down.
+  if (animeCatalog && (isKitsuAnimeRouteId(id) || isMalAnimeRouteId(id))) {
     try {
-      return await fetchTVShowDetails(unwrapTmdbLookupId(id), {
-        fetchEpisodes,
-        append,
-      });
+      return await getKitsuAnimeDetail(id);
     } catch {
       return null;
     }
-  },
-);
+  }
 
-export const getCachedTvShowDetail = (
-  id: string,
-  options?: TvShowDetailCacheOptions,
-) =>
-  getCachedTvShowDetailCached(
-    id,
-    options?.animeCatalog === true,
-    options?.fetchEpisodes === true,
-    options?.append ?? "shell",
-  );
+  try {
+    return await fetchTVShowDetails(unwrapTmdbLookupId(id), {
+      fetchEpisodes,
+      append,
+    });
+  } catch {
+    return null;
+  }
+};
+
+export const getCachedTvShowDetail = cache(
+  (id: string, options?: TvShowDetailCacheOptions) =>
+    loadCachedTvShowDetail(
+      id,
+      options?.animeCatalog === true,
+      options?.fetchEpisodes === true,
+      options?.append ?? "shell",
+    ),
+);

@@ -4,7 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
 import { pickScrapeQualityIndexForPreference } from "@/lib/playback/playback-preferences";
-import { resolveScrapeAudioVariantUrl } from "@/lib/scrape/audio-versions";
+import {
+  initialScrapeAudioLang,
+  resolveScrapeAudioVariantUrl,
+} from "@/lib/scrape/audio-versions";
 import { resolveActiveSubtitles } from "@/lib/scrape/linked-config";
 import {
   buildScrapeQualityPlayOptions,
@@ -30,7 +33,7 @@ import type {
   ManifestSubtitle,
   PlayableManifest,
   PlaybackManifestKind,
-} from "@nyumatflix/playback";
+} from "@tvtvme/playback";
 
 const manifestKindToStreamKind = (
   kind: PlaybackManifestKind,
@@ -129,13 +132,13 @@ export const useScrapePlaybackOptions = (
   const defaultHardSubLang = manifest.defaultHardSubLang;
   const preferredAudioLang = manifest.preferredAudioLang;
 
-  const [audioLang, setAudioLang] = useState(
-    defaultAudioLang ?? audioVersions?.[0]?.lang ?? "",
+  const [audioLang, setAudioLang] = useState(() =>
+    initialScrapeAudioLang(audioVersions, defaultAudioLang),
   );
   const [hardSubLang, setHardSubLang] = useState(defaultHardSubLang ?? "off");
 
   useEffect(() => {
-    setAudioLang(defaultAudioLang ?? audioVersions?.[0]?.lang ?? "");
+    setAudioLang(initialScrapeAudioLang(audioVersions, defaultAudioLang));
     setHardSubLang(defaultHardSubLang ?? "off");
   }, [audioVersions, defaultAudioLang, defaultHardSubLang]);
 

@@ -62,7 +62,7 @@ describe("TMDB development caching", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("does not cache an empty network fallback", async () => {
+  it("rejects network failures and retries fresh data", async () => {
     vi.stubEnv("NODE_ENV", "development");
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -71,11 +71,36 @@ describe("TMDB development caching", () => {
         new Response(JSON.stringify({ page: 1, results: [{ id: 42 }] })),
       );
 
-    const first = await api.fetcher({ endpoint: "movie/popular" });
+    await expect(api.fetcher({ endpoint: "movie/popular" })).rejects.toThrow(
+      "fetch failed",
+    );
     const second = await api.fetcher({ endpoint: "movie/popular" });
-
-    expect(first).toMatchObject({ results: [] });
     expect(second).toMatchObject({ results: [{ id: 42 }] });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+  it("does not retain malformed HTTP 200 lists as development data", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementationOnce(
+        async () => new Response(JSON.stringify({ results: null })),
+      )
+      .mockImplementationOnce(
+        async () => new Response(JSON.stringify({ results: null })),
+      )
+      .mockImplementationOnce(
+        async () => new Response(JSON.stringify({ results: null })),
+      )
+      .mockImplementation(
+        async () => new Response(JSON.stringify({ results: [{ id: 42 }] })),
+      );
+    await expect(api.fetcher({ endpoint: "movie/popular" })).rejects.toThrow(
+      "Invalid TMDB response",
+    );
+    await expect(
+      api.fetcher({ endpoint: "movie/popular" }),
+    ).resolves.toMatchObject({ results: [{ id: 42 }] });
+    await api.fetcher({ endpoint: "movie/popular" });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 });

@@ -17,6 +17,10 @@ export type EpisodeRating = {
   rating: number;
   name: string;
   id: number;
+  sourceTmdbSeasonNumber?: number;
+  sourceTmdbEpisodeNumber?: number;
+  sourceAnilistId?: number;
+  sourceEpisodeNumber?: number;
 };
 
 export type SeasonRatings = {

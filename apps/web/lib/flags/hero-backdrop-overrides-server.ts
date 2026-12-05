@@ -15,7 +15,7 @@ import {
 } from "@/lib/server/route-cache-life";
 
 export const HERO_BACKDROP_OVERRIDES_CACHE_TAG =
-  "nyumatflix:hero-backdrop-overrides";
+  "tvtvme:hero-backdrop-overrides";
 
 const loadHeroBackdropOverrides =
   async (): Promise<HeroBackdropOverridesConfig> => {

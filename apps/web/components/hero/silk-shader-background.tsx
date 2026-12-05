@@ -22,9 +22,9 @@ uniform vec2 u_resolution;
 uniform float u_time;
 
 const vec3 COLOR_0 = vec3(0.035, 0.027, 0.039);
-const vec3 COLOR_1 = vec3(0.839, 0.235, 0.812);
-const vec3 COLOR_2 = vec3(0.545, 0.121, 0.522);
-const vec3 COLOR_3 = vec3(0.145, 0.035, 0.137);
+const vec3 COLOR_1 = vec3(0.910, 0.125, 0.878);
+const vec3 COLOR_2 = vec3(0.620, 0.071, 0.588);
+const vec3 COLOR_3 = vec3(0.180, 0.020, 0.165);
 const float U_INTENSITY = 0.58;
 const float U_SEED = 31.95;
 
@@ -41,10 +41,10 @@ float grain(vec2 p) {
 vec3 palette(float value) {
   value = clamp(value, 0.0, 1.0);
 
-  vec3 low = mix(COLOR_0, COLOR_3, smoothstep(0.0, 0.45, value));
-  vec3 high = mix(COLOR_2, COLOR_1, smoothstep(0.45, 1.0, value));
+  vec3 low = mix(COLOR_0, COLOR_3, smoothstep(0.0, 0.32, value));
+  vec3 high = mix(COLOR_2, COLOR_1, smoothstep(0.40, 0.78, value));
 
-  return mix(low, high, smoothstep(0.2, 0.9, value));
+  return mix(low, high, smoothstep(0.28, 0.62, value));
 }
 
 vec3 shade(vec2 uv, vec2 p, float t) {
@@ -71,9 +71,9 @@ void main() {
   float t = u_time * 0.52;
   vec3 color = shade(uv, p, t);
 
-  float vignette = smoothstep(1.55, 0.15, length(p * vec2(0.72, 0.58)));
-  color = mix(vec3(0.018), color, 0.66 + vignette * 0.34);
-  color = (color - 0.5) * 1.58 + 0.5;
+  float vignette = smoothstep(1.35, 0.28, length(p * vec2(0.72, 0.58)));
+  color = mix(vec3(0.012), color, 0.83 + vignette * 0.17);
+  color = (color - 0.5) * 2.05 + 0.5;
   color += (grain(gl_FragCoord.xy + u_time * 12.0) - 0.5) * 0.016;
 
   gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
@@ -324,7 +324,7 @@ export function SilkShaderBackground({ className }: SilkShaderBackgroundProps) {
         className,
       )}
     >
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_25%_20%,rgba(214,60,207,0.32),transparent_32%),linear-gradient(135deg,#09070a,#D63CCF_46%,#09070a)]" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_25%_20%,rgba(232,32,224,0.48),transparent_22%),linear-gradient(135deg,#09070a,#E820E0_46%,#09070a)]" />
       {useVideoFallback ? (
         <video
           aria-hidden="true"
@@ -346,6 +346,7 @@ export function SilkShaderBackground({ className }: SilkShaderBackgroundProps) {
           useVideoFallback && "hidden",
         )}
       />
+      <div className="absolute inset-0 bg-black/40" />
     </div>
   );
 }

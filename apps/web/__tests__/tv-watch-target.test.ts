@@ -11,6 +11,7 @@ import {
 import {
   formatTvWatchLabel,
   hasTvAutoplayEligibility,
+  linkedEpisodeCoords,
   isTvPlaybackResume,
   isTvWatchlistResume,
   resolveLocalTvWatchCoords,
@@ -77,6 +78,13 @@ describe("tv autoplay eligibility", () => {
 
   it("blocks autoplay for cold tv visits", () => {
     expect(hasTvAutoplayEligibility(null, null)).toBe(false);
+  });
+
+  it("reads the episode named by a play link", () => {
+    expect(
+      linkedEpisodeCoords(new URLSearchParams("season=4&episode=7")),
+    ).toEqual({ seasonNumber: 4, episodeNumber: 7 });
+    expect(linkedEpisodeCoords(new URLSearchParams("season=4"))).toBeNull();
   });
 });
 

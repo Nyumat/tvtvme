@@ -1,10 +1,11 @@
 "use client";
 
 import type { SearchPromptsResponse } from "@/lib/search/search-prompts";
+import type { CanonicalMediaCard } from "@/lib/domain/typings";
 import { queryKeys } from "@/lib/query-keys";
 import { useQuery } from "@tanstack/react-query";
 
-const EMPTY_SEARCH_PROMPTS: SearchPromptsResponse = { prompts: [] };
+const EMPTY_TRENDING: CanonicalMediaCard[] = [];
 
 async function fetchSearchPrompts(
   signal?: AbortSignal,
@@ -17,7 +18,7 @@ async function fetchSearchPrompts(
 
   const data = (await response.json()) as SearchPromptsResponse;
   return {
-    prompts: data.prompts ?? [],
+    trending: data.trending ?? [],
   };
 }
 
@@ -29,7 +30,7 @@ export function useSearchPrompts() {
   });
 
   return {
-    prompts: data?.prompts ?? EMPTY_SEARCH_PROMPTS.prompts,
+    trending: data?.trending ?? EMPTY_TRENDING,
     isLoading,
     isError,
   };

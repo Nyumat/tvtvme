@@ -166,14 +166,20 @@ export class ThumbnailHttpSource implements SourceAdapter {
       const meta = this.borrowSource.peekMetadata(offset, length);
       if (meta) {
         this.position = offset + length;
-        Logger.debug(TAG, `Read borrowed from metadata LRU: offset=${offset}, length=${length}`);
+        Logger.debug(
+          TAG,
+          `Read borrowed from metadata LRU: offset=${offset}, length=${length}`,
+        );
         // peek methods always return fresh Uint8Array backed by ArrayBuffer
         return meta.buffer as ArrayBuffer;
       }
       const hit = this.borrowSource.peekRange(offset, length);
       if (hit) {
         this.position = offset + length;
-        Logger.debug(TAG, `Read borrowed from main window: offset=${offset}, length=${length}`);
+        Logger.debug(
+          TAG,
+          `Read borrowed from main window: offset=${offset}, length=${length}`,
+        );
         return hit.buffer as ArrayBuffer;
       }
     }
@@ -190,7 +196,7 @@ export class ThumbnailHttpSource implements SourceAdapter {
     const fetchStart = offset;
     const fetchSize = Math.min(
       Math.max(BUFFER_SIZE, length),
-      MAX_FETCH_SIZE // Cap to prevent excessive downloads
+      MAX_FETCH_SIZE, // Cap to prevent excessive downloads
     );
     const fetchEnd =
       this.size > 0
@@ -234,7 +240,7 @@ export class ThumbnailHttpSource implements SourceAdapter {
             ...this.headers,
             Range: `bytes=${fetchStart}-${fetchEnd}`,
           },
-          cache: 'no-store', // Prevent cached 200 responses
+          cache: "no-store", // Prevent cached 200 responses
           signal: controller.signal,
         });
         clearTimeout(timeoutId);
@@ -307,7 +313,7 @@ export class ThumbnailHttpSource implements SourceAdapter {
         if (isCorsError) {
           Logger.error(TAG, `CORS error accessing ${this.url}`);
           throw new Error(
-            "Failed to fetch video resource. Check your connection or CORS settings."
+            "Failed to fetch video resource. Check your connection or CORS settings.",
           );
         }
 

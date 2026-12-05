@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import {
+  CACHE_CONTROL_PLAY_HLS_MANIFEST,
   CACHE_CONTROL_PLAY_MEDIA,
   cacheControlForProxiedPlayAsset,
   convertAssToVtt,
@@ -12,6 +13,7 @@ import {
   isDisguisedHlsSegment,
   isPlaylistResponse,
   isProxiedPlaySrtCaption,
+  isProxiedPlayCaption,
   playUpstreamAbortSignal,
   resolveKaaSegmentFallbackUrls,
   resolveDashTemplateUrl,
@@ -19,20 +21,20 @@ import {
   rewriteManifestPlaylist,
 } from "@/lib/scrape/playback";
 import {
+  headIsHlsPlaylist,
+  headLooksTextual,
+  ignoredRangeExceedsLocalSlice,
   parseByteRangeHeader,
   sliceStreamToByteRange,
   sniffUpstreamBody,
+  unwrapLeadingPngTransportStream,
   type SniffedProxiedBodyKind,
 } from "@/lib/scrape/media-sniff";
 import { decodeObfuscatedHlsBody } from "@/lib/scrape/hls-body";
 import { fetchScrapePlaybackUpstream } from "@/lib/scrape/playback-fetch";
+import { takeProbedHlsPlaylist } from "@/lib/scrape/probed-hls-playlists";
 import { cancelResponseBody } from "@/lib/scrape/fetch";
-import { isVidKingPlaybackRefresh } from "@/lib/scrape/playback-refresh";
-import {
-  invalidateVidKingSession,
-  isRetryableVidKingUpstreamStatus,
-  resolveScrapePlaybackUpstreamUrl,
-} from "@/lib/scrape/vidking-playback";
+import { resolveScrapePlaybackUpstreamUrl } from "@/lib/scrape/playback-upstream-resolve";
 import {
   invalidateVidsrcJwtSession,
   isRetryableVidsrcUpstreamStatus,
@@ -47,6 +49,24 @@ import {
   isVidsrcPlaybackRefresh,
   isVixsrcPlaybackRefresh,
 } from "@/lib/scrape/playback-refresh";
+import {
+  loadCaptionResource,
+  CaptionResourceError,
+} from "@/lib/scrape/caption-resource";
+import {
+  CaptionFetchError,
+  fetchCaptionResponse,
+} from "@/lib/scrape/caption-fetch";
+import {
+  CAPTION_PROCESSOR_VERSION,
+  readCaptionResponseText,
+} from "@/lib/scrape/caption-processing";
+import { anyAbortSignal } from "@/lib/scrape/abort";
+import { DOLBY_FALLBACK_HEADER } from "@/lib/scrape/vidrock-dolby";
+import {
+  hasSingleDolbyTrack,
+  repairDolbySegment,
+} from "@/lib/scrape/vidrock-dolby-server";
 
 export const maxDuration = 60;
 
@@ -55,6 +75,21 @@ type RouteContext = {
     token: string;
     asset: string;
   }>;
+};
+
+const transportStreamResponse = (
+  stream: ReadableStream<Uint8Array>,
+  offset: number,
+  lengthHeader: string | null,
+) => {
+  const headers = new Headers();
+  headers.set("Content-Type", "video/mp2t");
+  headers.set("Cache-Control", CACHE_CONTROL_PLAY_MEDIA);
+  const length = lengthHeader ? Number(lengthHeader) : Number.NaN;
+  if (Number.isFinite(length) && length > offset) {
+    headers.set("Content-Length", String(length - offset));
+  }
+  return new NextResponse(stream, { status: 200, headers });
 };
 
 const fetchUpstream = (
@@ -105,6 +140,24 @@ const resolveUpstreamIgnoredRange = (
   };
 };
 
+const refuseUnsatisfiableRange = async (
+  stream: ReadableStream<Uint8Array> | null,
+  upstream: Response,
+): Promise<NextResponse> => {
+  if (stream) {
+    await stream.cancel().catch(() => undefined);
+  } else {
+    await cancelResponseBody(upstream);
+  }
+  return new NextResponse(null, {
+    status: 416,
+    headers: {
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "no-store",
+    },
+  });
+};
+
 const hasKnownRangeLength = (upstream: Response): boolean => {
   if (upstream.headers.has("content-range")) return true;
   const lengthHeader = upstream.headers.get("content-length");
@@ -124,6 +177,123 @@ export async function GET(request: Request, context: RouteContext) {
     );
   }
 
+  // Signed text intent takes precedence over misleading upstream MIME types and generic sniffing.
+  // Legacy signed URLs are recognized by their upstream URL, never by a caller-controlled suffix.
+  if (
+    playback.assetKind ||
+    isProxiedPlayCaption(playback.url) ||
+    playback.subtitleFormat
+  ) {
+    const captionStartedAt = performance.now();
+    try {
+      if (playback.assetKind === "caption-playlist") {
+        const signal = anyAbortSignal(
+          request.signal,
+          AbortSignal.timeout(10_000),
+        );
+        const upstream = await fetchCaptionResponse(playback.url, {
+          referer: playback.referer,
+          cookies: playback.cookies,
+          signal,
+        });
+        try {
+          if (!upstream.response.ok)
+            throw new CaptionFetchError(
+              upstream.response.status >= 500
+                ? "http-transient"
+                : "http-permanent",
+              upstream.response.status,
+            );
+          const text = await readCaptionResponseText(upstream.response, signal);
+          if (
+            !text
+              .replace(/^\uFEFF/, "")
+              .trimStart()
+              .startsWith("#EXTM3U")
+          )
+            throw new CaptionResourceError("invalid-content");
+          return new NextResponse(
+            rewriteManifestPlaylist(
+              text,
+              upstream.url,
+              playback.referer,
+              playback.refresh,
+              undefined,
+              true,
+              playback.cookies,
+            ),
+            {
+              headers: {
+                "Content-Type": "application/vnd.apple.mpegurl",
+                "Cache-Control": "private, max-age=30",
+              },
+            },
+          );
+        } finally {
+          await upstream.dispose();
+        }
+      }
+      const result = await loadCaptionResource(playback, request.signal);
+      console.info(
+        JSON.stringify({
+          tag: "caption",
+          host: new URL(playback.url).hostname,
+          transport: playback.assetKind ?? "legacy-sidecar",
+          cache: result.cache,
+          cues: result.value.outputCueCount,
+          removed: result.value.removedCueCount,
+          warnings: result.value.warnings,
+          version: CAPTION_PROCESSOR_VERSION,
+          msTotal: Math.round(performance.now() - captionStartedAt),
+        }),
+      );
+      return new NextResponse(result.value.text, {
+        headers: {
+          "Content-Type": "text/vtt; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control":
+            result.cache === "stale" ? "no-store" : "private, max-age=3600",
+          "X-Caption-Status": result.cache === "stale" ? "degraded" : "ready",
+          "X-Caption-Version": CAPTION_PROCESSOR_VERSION,
+        },
+      });
+    } catch (error) {
+      const code = request.signal.aborted
+        ? "aborted"
+        : error instanceof Error && error.name === "TimeoutError"
+          ? "timeout"
+          : error &&
+              typeof error === "object" &&
+              "code" in error &&
+              typeof error.code === "string"
+            ? error.code
+            : "network";
+      const status =
+        code === "aborted"
+          ? 499
+          : code === "timeout"
+            ? 504
+            : error instanceof CaptionResourceError
+              ? error.status
+              : code === "unsafe-target"
+                ? 403
+                : 502;
+      console.info(
+        JSON.stringify({
+          tag: "caption",
+          host: new URL(playback.url).hostname,
+          code,
+          version: CAPTION_PROCESSOR_VERSION,
+          msTotal: Math.round(performance.now() - captionStartedAt),
+        }),
+      );
+      return NextResponse.json(
+        { error: "Captions could not be loaded", code },
+        { status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
+
   const rangeHeader = request.headers.get("range");
 
   const startedAt = performance.now();
@@ -139,7 +309,9 @@ export async function GET(request: Request, context: RouteContext) {
     console.info(
       JSON.stringify({
         tag: "scrape-play",
-        provider: playback.refresh?.providerId ?? "none",
+        provider: playback.vidrockDolbySegment
+          ? "vidrock"
+          : (playback.refresh?.providerId ?? "none"),
         host: (() => {
           try {
             return new URL(currentUpstreamUrl).hostname;
@@ -160,6 +332,32 @@ export async function GET(request: Request, context: RouteContext) {
     );
   };
 
+  const hlsResponse = (
+    body: string,
+    upstreamUrl: string,
+    status: number,
+    fromProbe = false,
+  ) => {
+    const rewritten = rewriteManifestPlaylist(
+      body,
+      upstreamUrl,
+      playback.referer,
+      playback.refresh,
+      undefined,
+      false,
+      playback.cookies,
+    );
+    logEvent("hls-manifest", status, { fromProbe });
+    return new NextResponse(rewritten, {
+      status,
+      headers: {
+        "Content-Type": "application/vnd.apple.mpegurl",
+        "Cache-Control": CACHE_CONTROL_PLAY_HLS_MANIFEST,
+        ...(fromProbe && { "Server-Timing": "hls-probe;desc=hit" }),
+      },
+    });
+  };
+
   try {
     const playbackUrl = resolveDashTemplateUrl(playback.url, request.url);
     const upstreamSignal = playUpstreamAbortSignal(
@@ -172,6 +370,16 @@ export async function GET(request: Request, context: RouteContext) {
       playback.refresh,
     );
     currentUpstreamUrl = upstreamUrl;
+
+    if (rangeHeader === null && !playback.vidrockDolbySegment) {
+      const cachedPlaylist = takeProbedHlsPlaylist(
+        upstreamUrl,
+        playback.referer,
+        playback.cookies,
+      );
+      if (cachedPlaylist)
+        return hlsResponse(cachedPlaylist, upstreamUrl, 200, true);
+    }
 
     let upstream = await fetchUpstream(
       upstreamUrl,
@@ -199,29 +407,6 @@ export async function GET(request: Request, context: RouteContext) {
           break;
         }
       }
-    }
-
-    if (
-      !upstream.ok &&
-      isVidKingPlaybackRefresh(playback.refresh) &&
-      isRetryableVidKingUpstreamStatus(upstream.status)
-    ) {
-      await cancelResponseBody(upstream);
-      invalidateVidKingSession(playback.refresh);
-      sessionReminted = true;
-      upstreamUrl = await resolveScrapePlaybackUpstreamUrl(
-        playbackUrl,
-        playback.refresh,
-        { force: true },
-      );
-      currentUpstreamUrl = upstreamUrl;
-      upstream = await fetchUpstream(
-        upstreamUrl,
-        playback.referer,
-        rangeHeader,
-        upstreamSignal,
-        playback.cookies,
-      );
     }
 
     if (
@@ -299,6 +484,69 @@ export async function GET(request: Request, context: RouteContext) {
 
     const upstreamContentType = upstream.headers.get("content-type");
 
+    if (
+      playback.vidrockDolbySegment &&
+      !rangeHeader &&
+      upstream.status === 200 &&
+      upstream.body
+    ) {
+      const { stream, offset } = await unwrapLeadingPngTransportStream(
+        upstream.body,
+      );
+      const sniff = await sniffUpstreamBody(stream, 8192);
+
+      if (sniff.kind === "mpeg-ts") {
+        if (!hasSingleDolbyTrack(sniff.head)) {
+          return transportStreamResponse(
+            sniff.stream,
+            offset,
+            upstream.headers.get("content-length"),
+          );
+        }
+
+        const repair = await repairDolbySegment(sniff.stream, request.signal);
+        if (!repair) {
+          logEvent("dolby-segment-too-large", 502);
+          return new NextResponse(null, { status: 502 });
+        }
+
+        const { body, converted } = repair;
+        logEvent(converted ? "dolby-aac" : "dolby-wasm-fallback", 200);
+        return new NextResponse(body, {
+          headers: {
+            "Content-Type": "video/mp2t",
+            "Cache-Control": converted ? CACHE_CONTROL_PLAY_MEDIA : "no-store",
+            ...(!converted && { [DOLBY_FALLBACK_HEADER]: "1" }),
+          },
+        });
+      }
+      upstream = new Response(sniff.stream, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: upstream.headers,
+      });
+    }
+
+    if (
+      upstream.body &&
+      upstreamContentType?.toLowerCase().includes("image/png")
+    ) {
+      const unwrapped = await unwrapLeadingPngTransportStream(upstream.body);
+      if (unwrapped.offset > 0) {
+        logEvent("png-wrapped-ts", 200, { pngBytes: unwrapped.offset });
+        return transportStreamResponse(
+          unwrapped.stream,
+          unwrapped.offset,
+          upstream.headers.get("content-length"),
+        );
+      }
+      upstream = new Response(unwrapped.stream, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: upstream.headers,
+      });
+    }
+
     if (isDashManifestResponse(upstreamUrl, upstreamContentType)) {
       const manifest = await upstream.text();
       const rewritten = rewriteDashManifest(
@@ -329,10 +577,47 @@ export async function GET(request: Request, context: RouteContext) {
     // that is not valid UTF-8 (U+FFFD replacement).
     let sniffedStream: ReadableStream<Uint8Array> | null = null;
     let sniffedKind: SniffedProxiedBodyKind = "other";
-    if (tryAsPlaylist && upstream.body) {
+    let sniffHead: Uint8Array | null = null;
+    let disguisedPlaylist = false;
+    // Image-extension URLs are usually MPEG-TS. MoviesAPI also serves the
+    // media playlist itself as .webp, so a playlist head must be rewritten
+    // before the binary passthrough.
+    if (!tryAsPlaylist && isDisguisedHlsSegment(upstreamUrl) && upstream.body) {
+      const sniff = await sniffUpstreamBody(upstream.body);
+      sniffHead = sniff.head;
+      if (headIsHlsPlaylist(sniff.head)) {
+        sniffedStream = sniff.stream;
+        disguisedPlaylist = true;
+      } else if (sniff.kind === "mpeg-ts" || sniff.kind === "mp4") {
+        sniffedStream = sniff.stream;
+        sniffedKind = sniff.kind;
+      } else {
+        const unwrapped = await unwrapLeadingPngTransportStream(sniff.stream);
+        if (unwrapped.offset > 0) {
+          logEvent("png-wrapped-ts", 200, { pngBytes: unwrapped.offset });
+          return transportStreamResponse(
+            unwrapped.stream,
+            unwrapped.offset,
+            upstream.headers.get("content-length"),
+          );
+        }
+        upstream = new Response(unwrapped.stream, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: upstream.headers,
+        });
+      }
+    }
+    if (tryAsPlaylist && upstream.body && !sniffedStream) {
       const sniff = await sniffUpstreamBody(upstream.body);
       sniffedStream = sniff.stream;
       sniffedKind = sniff.kind;
+      sniffHead = sniff.head;
+    }
+
+    if (ignoredRangeExceedsLocalSlice(rangeHeader, upstream.status)) {
+      logEvent("range-unsatisfied", 416);
+      return refuseUnsatisfiableRange(sniffedStream, upstream);
     }
 
     if (sniffedKind === "mpeg-ts" || sniffedKind === "mp4") {
@@ -389,7 +674,30 @@ export async function GET(request: Request, context: RouteContext) {
       });
     }
 
-    if (tryAsPlaylist) {
+    if (
+      sniffedStream &&
+      sniffHead &&
+      !disguisedPlaylist &&
+      !headLooksTextual(sniffHead)
+    ) {
+      const headers = new Headers();
+      headers.set(
+        "Content-Type",
+        upstreamContentType ?? "application/octet-stream",
+      );
+      headers.set("Cache-Control", CACHE_CONTROL_PLAY_MEDIA);
+      const lengthHeader = upstream.headers.get("content-length");
+      if (lengthHeader) {
+        headers.set("Content-Length", lengthHeader);
+      }
+      logEvent("binary-media", upstream.status, { sniffed: "opaque" });
+      return new NextResponse(sniffedStream, {
+        status: upstream.status,
+        headers,
+      });
+    }
+
+    if (tryAsPlaylist || disguisedPlaylist) {
       const rawPlaylist = sniffedStream
         ? await new Response(sniffedStream).text()
         : await upstream.text();
@@ -398,25 +706,8 @@ export async function GET(request: Request, context: RouteContext) {
       const isDash =
         !isHls && (playlist.includes("<MPD") || /\bmpd\b/i.test(playlist));
 
-      if (isHls || isPlaylistResponse(upstreamUrl, upstreamContentType)) {
-        const rewritten = rewriteManifestPlaylist(
-          playlist,
-          upstreamUrl,
-          playback.referer,
-          playback.refresh,
-        );
-
-        logEvent("hls-manifest", upstream.status);
-        return new NextResponse(rewritten, {
-          status: upstream.status,
-          headers: {
-            "Content-Type": "application/vnd.apple.mpegurl",
-            "Cache-Control": cacheControlForProxiedPlayAsset(
-              upstreamUrl,
-              asset,
-            ),
-          },
-        });
+      if (isHls) {
+        return hlsResponse(playlist, upstreamUrl, upstream.status);
       }
 
       if (isDash) {
@@ -438,6 +729,14 @@ export async function GET(request: Request, context: RouteContext) {
             ),
           },
         });
+      }
+
+      if (isPlaylistResponse(upstreamUrl, upstreamContentType)) {
+        logEvent("invalid-hls-manifest", 502);
+        return NextResponse.json(
+          { error: "Upstream returned an invalid HLS manifest" },
+          { status: 502, headers: { "Cache-Control": "no-store" } },
+        );
       }
 
       // Ambiguous CT but not a manifest — return text as-is.

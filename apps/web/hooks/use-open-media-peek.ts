@@ -4,6 +4,7 @@ import {
   type MediaPeekTarget,
 } from "@/lib/peek/media-peek-target";
 import { useMediaPeekStore } from "@/lib/stores/media-peek-store";
+import { navigateForward } from "@/lib/view-transitions";
 import { useRouter } from "next/navigation";
 import type { KeyboardEvent, MouseEvent } from "react";
 import { useCallback } from "react";
@@ -31,7 +32,7 @@ export const useOpenMediaPeek = () => {
 
       if (isModifiedActivate(event)) {
         event.preventDefault();
-        router.push(href);
+        navigateForward(router, href);
         return;
       }
 
@@ -42,7 +43,7 @@ export const useOpenMediaPeek = () => {
         if (!target) return;
         openPeek(target);
       } else {
-        router.push(href);
+        navigateForward(router, href);
       }
     },
     [openPeek, router],

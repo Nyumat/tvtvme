@@ -4,6 +4,50 @@ export const isPlaceholderEpisodeName = (name: string): boolean => {
   return /^(episode|ep)\.?\s*\d+(\.\d+)?$/i.test(trimmed);
 };
 
+const normalizeEpisodeTitle = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+
+export const titlesReferToSameEpisode = (
+  left: string,
+  right: string,
+): boolean => {
+  const normalizedLeft = normalizeEpisodeTitle(left);
+  const normalizedRight = normalizeEpisodeTitle(right);
+  if (!normalizedLeft || !normalizedRight) return false;
+  if (normalizedLeft === normalizedRight) return true;
+
+  const [shorter, longer] =
+    normalizedLeft.length <= normalizedRight.length
+      ? [normalizedLeft, normalizedRight]
+      : [normalizedRight, normalizedLeft];
+  if (shorter.length >= 8 && longer.includes(shorter)) return true;
+
+  const leftWords = normalizedLeft.split(" ");
+  const rightWords = normalizedRight.split(" ");
+  return (
+    leftWords.length >= 2 &&
+    rightWords.length >= 2 &&
+    leftWords[0] === rightWords[0] &&
+    leftWords[1] === rightWords[1]
+  );
+};
+
+/** Kitsu can name a different special than the overview we already have. */
+export const shouldPreferKitsuEpisodeTitle = (
+  episodeName: string,
+  kitsuTitle: string,
+): boolean => {
+  const title = kitsuTitle.trim();
+  if (!title || isPlaceholderEpisodeName(title)) return false;
+  if (isPlaceholderEpisodeName(episodeName)) return true;
+  return titlesReferToSameEpisode(episodeName, title);
+};
+
 export const resolveEpisodeThumbnailUrl = (input: {
   stillPath: string | null | undefined;
   kitsuUrl?: string | null;

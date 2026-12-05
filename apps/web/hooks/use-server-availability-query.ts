@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
-import { queryStaleTime } from "@/lib/cache-policy";
+import { queryDetailStaleTime } from "@/lib/cache-policy";
 import { buildServerAvailabilityKey } from "@/lib/server-availability-key";
 import { queryKeys } from "@/lib/query-keys";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
@@ -26,7 +26,7 @@ function useWatchIntentOrIdle(): boolean {
     const markReady = () => setReady(true);
     const onPlayIntent = () => markReady();
 
-    window.addEventListener("nyumatflix:watch-intent", onPlayIntent, {
+    window.addEventListener("tvtvme:watch-intent", onPlayIntent, {
       once: true,
     });
     if (typeof requestIdleCallback !== "undefined") {
@@ -36,7 +36,7 @@ function useWatchIntentOrIdle(): boolean {
     }
 
     return () => {
-      window.removeEventListener("nyumatflix:watch-intent", onPlayIntent);
+      window.removeEventListener("tvtvme:watch-intent", onPlayIntent);
       if (typeof cancelIdleCallback !== "undefined" && idleHandle != null) {
         cancelIdleCallback(idleHandle);
       }
@@ -74,6 +74,7 @@ export function useServerAvailabilityQuery(
       return null;
     },
     enabled: Boolean(availabilityKey) && !noAdsMode && deferredReady,
-    staleTime: queryStaleTime(5 * 60 * 1000),
+    staleTime: queryDetailStaleTime(5 * 60 * 1000),
+    refetchOnMount: false,
   });
 }

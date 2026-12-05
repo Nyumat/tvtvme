@@ -1,5 +1,7 @@
 "use client";
 
+import { SessionPlaybackSettingsMenu } from "@/components/media/controls/session-playback-settings-menu";
+
 import {
   isDASHProvider,
   isHLSProvider,
@@ -7,7 +9,6 @@ import {
   MediaProvider,
   type MediaPlayerInstance,
   type MediaProviderAdapter,
-  type PlayerSrc,
 } from "@vidstack/react";
 import {
   defaultLayoutIcons,
@@ -24,6 +25,8 @@ import {
 } from "react";
 
 import { AmbientGlowLayer } from "@/components/media/ambient-glow-layer";
+import { PlaybackErrorView } from "@/components/media/controls/playback-error-view";
+import { SymmetricWave } from "@/components/media/controls/symmetric-wave";
 import { PlayerSurface } from "@/components/media/player-surface";
 import { MoviStreamPlayer } from "@/components/media/movi-stream-player";
 import { MoviScrapeEngine } from "@/components/media/engines/movi-scrape-engine";
@@ -33,28 +36,49 @@ import { usePlayerEngine } from "@/hooks/use-movi-preview";
 import { usePlaybackProgress } from "@/hooks/use-playback-progress";
 import type { EngineErrorKind } from "@/lib/direct/playbackFailure";
 import {
+  engineRecoveryActions,
+  playbackFailureFromMessage,
+  playbackFailureFromReason,
+  type PlaybackFailure,
+  type PlaybackStatusAction,
+} from "@/lib/playback/playback-failure";
+import {
   directEngineSourceUrl,
   directEngineStreamKind,
   engineSourceUrl,
-  isDirectProgressiveTranscodePath,
-  nextDirectPlaybackEngine,
+  nextFallbackEngine,
   selectDirectPlaybackEngine,
+  toDirectStream,
   type DirectPlaybackEngine as DirectEngineKind,
   type DirectStream,
   type PlayableManifest,
-} from "@nyumatflix/playback";
-import { mergeTranscodeHlsAuthConfig } from "@/lib/direct/transcode-hls-auth";
+} from "@tvtvme/playback";
+import { installScrapeDashRuntimeGuards } from "@/lib/scrape/dash-quality";
 import { configureVidstackDashProvider } from "@/lib/scrape/dash-vod-config";
+import {
+  buildDirectMediaPlayerSrc,
+  inferScrapeStreamKind,
+} from "@/lib/scrape/stream-kind";
 import {
   configureScrapeHlsInstance,
   isScrapeHlsMidstream,
   shouldFailoverScrapeHlsFatal,
 } from "@/lib/scrape/hls-quality";
+import { HLS_FAST_START } from "@/lib/playback/hls-fast-start";
+import {
+  directFilePlaybackMode,
+  directPlaybackFileQueue,
+} from "@/lib/direct/next-direct-file";
 import { manifestSessionKey } from "@/lib/playback/to-playable-manifest";
 import { preferredAudioLangForTranslation } from "@/lib/scrape/anime/audio-preference";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
 import { useServerStore } from "@/lib/stores/server-store";
-import { createMediaReadyHandler } from "@/lib/playback/media-ready";
+import {
+  createMediaReadyHandler,
+  hasVideoPlaybackData,
+  isDirectStartupReady,
+  requestVideoPlay,
+} from "@/lib/playback/media-ready";
 import {
   progressStorageKey,
   type PlaybackProgressKey,
@@ -65,22 +89,33 @@ import {
   sourceSwitchStartPosition,
 } from "@/lib/playback/source-switch-resume";
 import {
+  applyTranscodeHlsRuntimeConfig,
   bindHlsStartPosition,
   decidePlaybackAutoStart,
   ensurePlaybackAtStart,
+  restartPlaybackAfterHidden,
   HLS_START_AT_ZERO_CONFIG,
   hlsStartPosition,
   isStartPositionDrifted,
   shouldEnforceVidstackStartAtZero,
+  transcodeHlsPlayerConfig,
+  vidstackScrapeStartTimeoutMs,
 } from "@/lib/playback/playbackStart";
+import {
+  useResumePlayback,
+  useVidstackResumeClock,
+} from "@/lib/playback/use-resume-playback";
 import {
   registerPlaybackProgressFlush,
   unregisterPlaybackProgressFlush,
 } from "@/lib/playback/progress-flush";
+import { useVisibleStartupTimeout } from "@/lib/playback/use-visible-startup-timeout";
 import { cn } from "@/lib/utils";
 
 import "@vidstack/react/player/styles/default/theme.css";
 import "@vidstack/react/player/styles/default/layouts/video.css";
+import "@/components/media/player-caption-cue.css";
+import "../vidstack-clock.css";
 
 type DirectPlaybackEngineProps = {
   manifest: PlayableManifest;
@@ -93,6 +128,8 @@ type DirectPlaybackEngineProps = {
   onFatalError: () => void;
   onMediaReady?: (ready: boolean) => void;
   onEnded?: () => Promise<boolean>;
+  onRetry?: () => void;
+  onNextSource?: () => void;
 };
 
 type DirectOrchestratorProps = {
@@ -103,37 +140,15 @@ type DirectOrchestratorProps = {
   progressKey: PlaybackProgressKey;
   className?: string;
   onStreamFailed: () => void;
+  onRetry?: () => void;
+  onNextSource?: () => void;
   onMediaReady?: (ready: boolean) => void;
   onEnded?: () => Promise<boolean>;
 };
 
-const VIDSTACK_START_TIMEOUT_DEFAULT_MS = 30_000;
-const VIDSTACK_HLS_TRANSCODE_START_TIMEOUT_MS = 180_000;
-const VIDSTACK_PROGRESSIVE_START_TIMEOUT_MS = 300_000;
-
 type EngineErrorDetail = {
   kind: EngineErrorKind;
 };
-
-function isTranscodeHlsPath(sourceUrl: string): boolean {
-  return sourceUrl.includes("/transcode/");
-}
-
-function vidstackStartTimeoutMs(
-  engine: Extract<DirectEngineKind, "vidstack-hls" | "vidstack-direct">,
-  sourceUrl: string,
-): number {
-  if (engine === "vidstack-hls" && isTranscodeHlsPath(sourceUrl)) {
-    return VIDSTACK_HLS_TRANSCODE_START_TIMEOUT_MS;
-  }
-  if (
-    engine === "vidstack-direct" &&
-    isDirectProgressiveTranscodePath(sourceUrl)
-  ) {
-    return VIDSTACK_PROGRESSIVE_START_TIMEOUT_MS;
-  }
-  return VIDSTACK_START_TIMEOUT_DEFAULT_MS;
-}
 
 function VidstackDirectPlayer({
   stream,
@@ -159,8 +174,8 @@ function VidstackDirectPlayer({
   const startedRef = useRef(false);
   const settledRef = useRef(false);
   const readyRef = useRef(false);
-  const resumedRef = useRef(false);
   const hlsCleanupRef = useRef<(() => void) | null>(null);
+  const dashCleanupRef = useRef<(() => void) | null>(null);
   const { resumeTime, persist, persistImmediate } =
     usePlaybackProgress(progressKey);
   const persistRef = useRef(persist);
@@ -168,7 +183,7 @@ function VidstackDirectPlayer({
   persistRef.current = persist;
   persistImmediateRef.current = persistImmediate;
   const sourceUrl = engineSourceUrl(stream, engine);
-  const startTimeoutMs = vidstackStartTimeoutMs(engine, sourceUrl);
+  const streamKind = inferScrapeStreamKind(sourceUrl);
   const playheadKey = progressStorageKey(progressKey);
   const startAt = hlsStartPosition(
     sourceSwitchStartPosition(resumeTime, readLivePlayhead(playheadKey)),
@@ -188,40 +203,52 @@ function VidstackDirectPlayer({
     if (providerVideo instanceof HTMLVideoElement) {
       return providerVideo;
     }
-    const fallback = document.querySelector(
-      ".nyumat-direct-stream-player video",
-    );
+    const fallback = player?.el?.querySelector("video");
     return fallback instanceof HTMLVideoElement ? fallback : null;
   }, []);
+
+  const publishMediaReady = useCallback(() => {
+    if (settledRef.current || !hasVideoPlaybackData(getVideoElement())) {
+      return;
+    }
+    settledRef.current = true;
+    createMediaReadyHandler(() => onMediaReady?.(true), readyRef)();
+  }, [getVideoElement, onMediaReady]);
+
+  const { sync: syncResume } = useResumePlayback({
+    targetSeconds: startAt,
+    resetKey: `${engine}:${sourceUrl}`,
+    getMedia: () => getVideoElement(),
+    seekTo: (seconds) => {
+      const player = playerRef.current;
+      if (!player) {
+        return;
+      }
+      player.currentTime = seconds;
+      player.remoteControl.seek(seconds);
+    },
+    onHoldReleased: publishMediaReady,
+  });
+  useVidstackResumeClock(
+    startAt > 1,
+    `${engine}:${sourceUrl}`,
+    () => playerRef.current,
+    () => getVideoElement(),
+  );
 
   useEffect(() => {
     setLayoutReady(true);
   }, []);
 
-  const markMediaReady = useCallback(() => {
-    createMediaReadyHandler(() => onMediaReady?.(true), readyRef)();
-  }, [onMediaReady]);
-
-  const markPlaybackReady = useCallback(() => {
-    if (settledRef.current) {
-      return;
-    }
-    settledRef.current = true;
-    markMediaReady();
-  }, [markMediaReady]);
-
-  const applyResumePosition = useCallback(() => {
-    const player = playerRef.current;
-    if (!player || resumedRef.current || startAt <= 0) {
-      return;
-    }
-    const duration = player.duration;
-    if (!Number.isFinite(duration) || duration <= 0) {
-      return;
-    }
-    resumedRef.current = true;
-    player.currentTime = Math.min(startAt, duration);
-  }, [startAt]);
+  const markPlaybackReady = useCallback(
+    (currentTime?: number) => {
+      if (syncResume(currentTime).hold) {
+        return;
+      }
+      publishMediaReady();
+    },
+    [publishMediaReady, syncResume],
+  );
 
   const attemptPlaybackStart = useCallback(() => {
     const player = playerRef.current;
@@ -229,12 +256,11 @@ function VidstackDirectPlayer({
       return;
     }
 
-    applyResumePosition();
     const video = getVideoElement();
     const isCurrentlyPlaying =
-      video instanceof HTMLVideoElement
-        ? video.paused === false
-        : player.paused === false;
+      video instanceof HTMLVideoElement &&
+      !video.paused &&
+      hasVideoPlaybackData(video);
     const decision = decidePlaybackAutoStart({
       autoPlay: true,
       hasStarted: startedRef.current,
@@ -259,43 +285,36 @@ function VidstackDirectPlayer({
     if (video instanceof HTMLVideoElement) {
       video.muted = false;
       video.volume = 1;
-      if (video.readyState >= 2) {
-        void video
-          .play()
-          .then(() => {
-            if (!video.paused) {
-              startedRef.current = true;
-              markPlaybackReady();
-            }
-          })
-          .catch(() => undefined);
-      }
+      // readyState 0 still needs play(). Waiting for HAVE_CURRENT_DATA never
+      // starts the fetch, so the element stays at readyState 0.
+      void requestVideoPlay(video).then(() => {
+        if (!video.paused && hasVideoPlaybackData(video)) {
+          startedRef.current = true;
+          markPlaybackReady();
+        }
+      });
       return;
     }
 
     void player
       .play()
       .then(() => {
-        if (!player.paused) {
+        if (!player.paused && hasVideoPlaybackData(getVideoElement())) {
           startedRef.current = true;
           markPlaybackReady();
         }
       })
       .catch(() => undefined);
-  }, [
-    applyResumePosition,
-    enforceStartAtZero,
-    getVideoElement,
-    markPlaybackReady,
-  ]);
+  }, [enforceStartAtZero, getVideoElement, markPlaybackReady]);
 
   const handleCanPlay = useCallback(() => {
-    attemptPlaybackStart();
     const video = getVideoElement();
+    syncResume(video?.currentTime);
+    attemptPlaybackStart();
     if (video instanceof HTMLVideoElement && video.readyState >= 2) {
-      markPlaybackReady();
+      markPlaybackReady(video.currentTime);
     }
-  }, [attemptPlaybackStart, getVideoElement, markPlaybackReady]);
+  }, [attemptPlaybackStart, getVideoElement, markPlaybackReady, syncResume]);
 
   useEffect(() => {
     startedRef.current = false;
@@ -303,43 +322,74 @@ function VidstackDirectPlayer({
     readyRef.current = false;
     hlsCleanupRef.current?.();
     hlsCleanupRef.current = null;
-    resumedRef.current = false;
+    dashCleanupRef.current?.();
+    dashCleanupRef.current = null;
   }, [engine, sourceUrl]);
+
+  useEffect(() => {
+    if (streamKind !== "dash") {
+      return undefined;
+    }
+
+    return installScrapeDashRuntimeGuards();
+  }, [sourceUrl, streamKind]);
 
   const handleProviderChange = useCallback(
     (provider: MediaProviderAdapter | null) => {
       hlsCleanupRef.current?.();
       hlsCleanupRef.current = null;
+      dashCleanupRef.current?.();
+      dashCleanupRef.current = null;
 
       if (!isHLSProvider(provider) && !isDASHProvider(provider)) return;
 
       if (isDASHProvider(provider)) {
-        // Direct streams can carry a dash+xml mime from upstream providers;
-        // without the config dash.js logs at WARNING level and spams the
-        // console with benign SourceBuffer teardown errors.
-        configureVidstackDashProvider(provider);
+        dashCleanupRef.current =
+          configureVidstackDashProvider(provider, {
+            getVideo: getVideoElement,
+            onRecoveryExhausted: () => {
+              onError({ kind: "error" });
+            },
+          }) ?? null;
         return;
       }
 
-      const transcodeHls = isTranscodeHlsPath(sourceUrl);
-      provider.config = mergeTranscodeHlsAuthConfig(sourceUrl, {
-        ...HLS_START_AT_ZERO_CONFIG,
-        startPosition: startAt,
-        manifestLoadingMaxRetry: transcodeHls ? 3 : 1,
-        manifestLoadingRetryDelay: 500,
-        levelLoadingMaxRetry: transcodeHls ? 3 : 1,
-        levelLoadingRetryDelay: 500,
-        fragLoadingMaxRetry: transcodeHls ? 4 : 2,
-        fragLoadingRetryDelay: transcodeHls ? 2000 : 500,
-        fragLoadingTimeOut: transcodeHls ? 120_000 : 20_000,
-      });
+      const transcodeHls = sourceUrl.includes("/transcode/");
+      provider.library = Hls;
+      provider.config = transcodeHls
+        ? transcodeHlsPlayerConfig()
+        : {
+            ...HLS_FAST_START,
+            ...HLS_START_AT_ZERO_CONFIG,
+            startPosition: 0,
+            manifestLoadingMaxRetry: 1,
+            manifestLoadingRetryDelay: 500,
+            manifestLoadingTimeOut: 20_000,
+            levelLoadingMaxRetry: 1,
+            levelLoadingRetryDelay: 500,
+            levelLoadingTimeOut: 20_000,
+            fragLoadingMaxRetry: 2,
+            fragLoadingRetryDelay: 500,
+            fragLoadingTimeOut: 20_000,
+          };
 
       provider.onInstance((hls) => {
+        if (transcodeHls) {
+          applyTranscodeHlsRuntimeConfig(hls.config);
+          // Vidstack may already have started the load with the 10s/20s
+          // defaults. Those policies are copied per request, so restart.
+          if (hls.url && hls.media) {
+            const url = hls.url;
+            hls.stopLoad();
+            hls.loadSource(url);
+            hls.startLoad(-1);
+          }
+        }
         configureScrapeHlsInstance(hls);
         const startPositionCleanup = bindHlsStartPosition(
           hls,
           getVideoElement,
-          startAt,
+          0,
         );
         const onHlsError = (_event: string, data: ErrorData) => {
           const midstream =
@@ -356,43 +406,66 @@ function VidstackDirectPlayer({
         };
       });
     },
-    [getVideoElement, onError, sourceUrl, startAt],
+    [getVideoElement, onError, sourceUrl],
   );
 
   useEffect(
     () => () => {
       hlsCleanupRef.current?.();
       hlsCleanupRef.current = null;
+      dashCleanupRef.current?.();
+      dashCleanupRef.current = null;
     },
     [engine, sourceUrl],
   );
 
   useEffect(() => {
     const tick = () => {
-      attemptPlaybackStart();
+      if (document.visibilityState === "visible" && !readyRef.current) {
+        attemptPlaybackStart();
+      }
     };
-
     tick();
     const interval = window.setInterval(tick, 800);
-    const timeout = window.setTimeout(() => {
-      window.clearInterval(interval);
-    }, 180_000);
-
-    return () => {
-      window.clearInterval(interval);
-      window.clearTimeout(timeout);
-    };
+    return () => window.clearInterval(interval);
   }, [engine, sourceUrl, attemptPlaybackStart]);
 
-  useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      if (!settledRef.current) {
-        onError({ kind: "timeout" });
-      }
-    }, startTimeoutMs);
+  useVisibleStartupTimeout({
+    resetKey: `${engine}:${sourceUrl}`,
+    enabled: true,
+    timeoutMs: vidstackScrapeStartTimeoutMs(sourceUrl),
+    isReady: () => isDirectStartupReady(readyRef.current, getVideoElement()),
+    onTimeout: () => onError({ kind: "timeout" }),
+  });
 
-    return () => window.clearTimeout(timeout);
-  }, [engine, sourceUrl, onError, startTimeoutMs]);
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      const player = playerRef.current;
+      const video = getVideoElement();
+      restartPlaybackAfterHidden({
+        visibilityState: document.visibilityState,
+        hasStarted: startedRef.current,
+        isReady: readyRef.current,
+        pause: () => {
+          if (video) {
+            video.pause();
+            return;
+          }
+          void player?.pause();
+        },
+        start: () => {
+          attemptPlaybackStart();
+        },
+      });
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onVisibilityChange);
+    };
+  }, [attemptPlaybackStart, engine, getVideoElement, sourceUrl]);
 
   useEffect(() => {
     const persistNow = () => {
@@ -411,12 +484,10 @@ function VidstackDirectPlayer({
     };
   }, [engine, sourceUrl]);
 
-  const src: PlayerSrc =
-    engine === "vidstack-hls"
-      ? { src: sourceUrl, type: "application/x-mpegurl" }
-      : stream.mime
-        ? ({ src: sourceUrl, type: stream.mime } as PlayerSrc)
-        : sourceUrl;
+  const src = useMemo(
+    () => buildDirectMediaPlayerSrc(sourceUrl, engine, stream.mime),
+    [sourceUrl, engine, stream.mime],
+  );
 
   return (
     <div className="relative h-full w-full">
@@ -441,6 +512,7 @@ function VidstackDirectPlayer({
           onCanPlay={handleCanPlay}
           onLoadedData={attemptPlaybackStart}
           onPlaying={() => {
+            if (!hasVideoPlaybackData(getVideoElement())) return;
             startedRef.current = true;
             markPlaybackReady();
           }}
@@ -459,6 +531,7 @@ function VidstackDirectPlayer({
             void onEnded?.();
           }}
           onTimeUpdate={(detail) => {
+            const status = syncResume(detail.currentTime);
             if (
               enforceStartAtZero &&
               !settledRef.current &&
@@ -468,10 +541,13 @@ function VidstackDirectPlayer({
               if (video) ensurePlaybackAtStart(video);
               return;
             }
+            if (!status.hold) {
+              markPlaybackReady(detail.currentTime);
+            }
             const player = playerRef.current;
-            if (player && settledRef.current) {
-              rememberLivePlayhead(playheadKey, detail.currentTime);
-              persistRef.current(detail.currentTime, player.duration);
+            if (player && status.persist && settledRef.current) {
+              rememberLivePlayhead(playheadKey, status.time);
+              persistRef.current(status.time, player.duration);
             }
           }}
           onError={() => {
@@ -483,11 +559,69 @@ function VidstackDirectPlayer({
         >
           <MediaProvider />
           {layoutReady ? (
-            <DefaultVideoLayout icons={defaultLayoutIcons} />
+            <DefaultVideoLayout
+              icons={defaultLayoutIcons}
+              slots={{ settingsMenu: <SessionPlaybackSettingsMenu /> }}
+            />
           ) : null}
         </MediaPlayer>
       </PlayerSurface>
     </div>
+  );
+}
+
+function DirectEngineFailure({
+  failure,
+  className,
+  onRetry,
+  onNextSource,
+  onClose,
+}: {
+  failure: PlaybackFailure;
+  className?: string;
+  onRetry?: () => void;
+  onNextSource?: () => void;
+  onClose: () => void;
+}) {
+  const actions = engineRecoveryActions({
+    canRetry: true,
+    canNextSource: Boolean(onNextSource),
+    canChangeSource: false,
+  });
+
+  const handleAction = (action: PlaybackStatusAction) => {
+    switch (action.id) {
+      case "retry":
+        if (onRetry) {
+          onRetry();
+          return;
+        }
+        onClose();
+        return;
+      case "next-source":
+        onNextSource?.();
+        return;
+      case "change-source":
+      case "iframe":
+      case "resume-scraping":
+      case "close":
+        onClose();
+        return;
+      default: {
+        const exhaustive: never = action.id;
+        return exhaustive;
+      }
+    }
+  };
+
+  return (
+    <PlaybackErrorView
+      failure={failure}
+      actions={actions}
+      onAction={handleAction}
+      tone="inline"
+      className={className}
+    />
   );
 }
 
@@ -501,6 +635,8 @@ function DirectOrchestratorPlayback({
   onStreamFailed,
   onMediaReady,
   onEnded,
+  onRetry,
+  onNextSource,
 }: DirectOrchestratorProps) {
   const isAnimeEpisode = useEpisodeStore((state) => state.isAnimeEpisode);
   const animePreference = useServerStore((state) => state.animePreference);
@@ -514,6 +650,7 @@ function DirectOrchestratorPlayback({
     activeStream,
     engine,
     failed,
+    failureReason,
     buffering,
     statusNote,
     playbackAttempt,
@@ -540,14 +677,16 @@ function DirectOrchestratorPlayback({
 
   if (failed || !engine) {
     return (
-      <div
-        className={cn(
-          "flex h-full w-full items-center justify-center bg-black px-6 text-center text-sm text-muted-foreground",
-          className,
+      <DirectEngineFailure
+        failure={playbackFailureFromReason(
+          failureReason ?? "unknown",
+          activeStream.name,
         )}
-      >
-        Trying next stream...
-      </div>
+        className={className}
+        onRetry={onRetry}
+        onNextSource={onNextSource}
+        onClose={onStreamFailed}
+      />
     );
   }
 
@@ -558,14 +697,9 @@ function DirectOrchestratorPlayback({
           className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-black/40 px-6"
           role="status"
           aria-live="polite"
-          aria-label={statusNote ?? "Loading stream"}
+          aria-label="Loading stream"
         >
-          <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-primary" />
-          {statusNote ? (
-            <p className="max-w-md text-center text-sm text-white/70">
-              {statusNote}
-            </p>
-          ) : null}
+          <SymmetricWave className="text-lg text-[#ca4bc1]" />
         </div>
       ) : null}
       {engine === "movi" ? (
@@ -622,27 +756,46 @@ function DirectUrlPlayback({
   const fallbackUrl = manifest.fallbackUrl;
   const streamName = manifest.streamName;
   const fileName = manifest.fileName;
+  const files = useMemo(
+    () => directPlaybackFileQueue(mediaUrl, fallbackUrl, manifest.qualities),
+    [fallbackUrl, manifest.qualities, mediaUrl],
+  );
+  const [fileIndex, setFileIndex] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const activeFileUrl = files[fileIndex] ?? mediaUrl;
+  const isPrimaryFile = fileIndex === 0;
+  const activeFallback = isPrimaryFile ? fallbackUrl : undefined;
+  const activePlayback = directFilePlaybackMode(
+    activeFileUrl,
+    playback,
+    isPrimaryFile,
+  );
+  const activeFileName = isPrimaryFile ? fileName : undefined;
+  const activeStreamName = isPrimaryFile
+    ? streamName
+    : (manifest.qualities?.find((quality) => quality.url === activeFileUrl)
+        ?.label ?? streamName);
 
   const resolveEngine = useCallback(
     () =>
       selectDirectPlaybackEngine(
-        playback,
-        fallbackUrl,
-        mediaUrl,
-        fileName,
-        streamName ?? title,
+        activePlayback,
+        activeFallback,
+        activeFileUrl,
+        activeFileName,
+        activeStreamName ?? title,
         undefined,
-        playback === "direct" ? true : undefined,
+        activePlayback === "direct" ? true : undefined,
         undefined,
         engineSelection,
       ),
     [
+      activeFallback,
+      activeFileName,
+      activeFileUrl,
+      activePlayback,
+      activeStreamName,
       engineSelection,
-      fallbackUrl,
-      fileName,
-      mediaUrl,
-      playback,
-      streamName,
       title,
     ],
   );
@@ -651,74 +804,117 @@ function DirectUrlPlayback({
     resolveEngine(),
   );
   const [failed, setFailed] = useState(() => resolveEngine() === null);
+  const triedEnginesRef = useRef(new Set<DirectEngineKind>());
+  const rollingRef = useRef(false);
+
+  useEffect(() => {
+    triedEnginesRef.current = new Set();
+  }, [activeFileUrl, attempt]);
+
+  useEffect(() => {
+    rollingRef.current = false;
+  }, [activeFileUrl, attempt, engine]);
 
   useEffect(() => {
     const initial = resolveEngine();
     setEngine(initial);
     setFailed(initial === null);
-  }, [resolveEngine]);
+  }, [attempt, resolveEngine]);
 
   const handleEngineError = useCallback(() => {
-    if (!engine) {
-      setFailed(true);
-      onFatalError();
-      return;
+    if (rollingRef.current) return;
+    rollingRef.current = true;
+    if (engine) {
+      triedEnginesRef.current.add(engine);
     }
-    const next = nextDirectPlaybackEngine(
-      playback,
-      engine,
-      fallbackUrl,
-      mediaUrl,
-      fileName,
-      streamName ?? title,
-      undefined,
-      engineSelection,
-    );
+    const next = engine
+      ? nextFallbackEngine(
+          toDirectStream({
+            url: activeFileUrl,
+            fallbackUrl: activeFallback,
+            playback: activePlayback,
+            browserPlayable: activePlayback === "direct" ? true : undefined,
+            fileName: activeFileName,
+            name: activeStreamName ?? title,
+          }),
+          engine,
+          triedEnginesRef.current,
+          engineSelection,
+        )
+      : null;
     if (next) {
       setFailed(false);
       setEngine(next);
       return;
     }
+    if (fileIndex < files.length - 1) {
+      setFailed(false);
+      setFileIndex((index) => index + 1);
+      return;
+    }
     setFailed(true);
     onFatalError();
   }, [
+    activeFallback,
+    activeFileName,
+    activeFileUrl,
+    activePlayback,
+    activeStreamName,
     engine,
-    fallbackUrl,
-    fileName,
-    mediaUrl,
-    onFatalError,
-    playback,
     engineSelection,
-    streamName,
+    fileIndex,
+    files.length,
+    onFatalError,
     title,
   ]);
 
   if (failed || !engine) {
     return (
-      <div
-        className={cn(
-          "flex h-full w-full items-center justify-center rounded-[1.35rem] bg-transparent text-sm text-muted-foreground",
-          className,
-        )}
-      >
-        Playback failed for this stream.
-      </div>
+      <DirectEngineFailure
+        failure={playbackFailureFromMessage("This stream didn't start.", {
+          sourceName: activeStreamName ?? title,
+        })}
+        className={className}
+        onRetry={() => {
+          setFileIndex(0);
+          setAttempt((value) => value + 1);
+          setFailed(false);
+        }}
+        onNextSource={
+          fileIndex < files.length - 1
+            ? () => {
+                setFailed(false);
+                setFileIndex((index) => index + 1);
+              }
+            : undefined
+        }
+        onClose={onFatalError}
+      />
     );
   }
 
-  const sourceUrl = directEngineSourceUrl(mediaUrl, fallbackUrl, engine);
+  const sourceUrl = directEngineSourceUrl(
+    activeFileUrl,
+    activeFallback,
+    engine,
+  );
   const streamKind = directEngineStreamKind(engine, sourceUrl);
   const scrapeManifest: PlayableManifest = {
     ...manifest,
     url: sourceUrl,
     kind: streamKind === "mp4" ? "progressive" : "hls",
+    qualities: undefined,
+    directPlayback: activePlayback,
+    fallbackUrl: activeFallback,
+    streamName: activeStreamName,
+    fileName: activeFileName,
   };
 
   if (engine === "movi") {
     return (
       <Suspense fallback={null}>
         <MoviStreamPlayer
-          key={sourceUrl}
+          key={`${sourceUrl}:${attempt}`}
           src={sourceUrl}
           poster={poster}
           title={title}
@@ -733,23 +929,37 @@ function DirectUrlPlayback({
     );
   }
 
-  const ScrapeEngine = moviPreview ? MoviScrapeEngine : VidstackScrapeEngine;
+  const scrapeEngineProps = {
+    manifest: scrapeManifest,
+    title,
+    poster,
+    progressKey,
+    imdbId,
+    isTv,
+    className,
+    autoPlay: true as const,
+    onFatalError: handleEngineError,
+    onMediaReady,
+    onEnded,
+  };
+
+  if (moviPreview) {
+    return (
+      <Suspense fallback={null}>
+        <MoviScrapeEngine
+          key={`${manifestSessionKey(scrapeManifest, progressKey)}:${attempt}`}
+          {...scrapeEngineProps}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <Suspense fallback={null}>
-      <ScrapeEngine
-        key={manifestSessionKey(scrapeManifest, progressKey)}
-        manifest={scrapeManifest}
-        title={title}
-        poster={poster}
-        progressKey={progressKey}
-        imdbId={imdbId}
-        isTv={isTv}
-        className={className}
-        autoPlay
-        onFatalError={handleEngineError}
-        onMediaReady={onMediaReady}
-        onEnded={onEnded}
+      <VidstackScrapeEngine
+        key={`${manifestSessionKey(scrapeManifest, progressKey)}:${attempt}`}
+        {...scrapeEngineProps}
+        onStillWaiting={handleEngineError}
       />
     </Suspense>
   );
@@ -769,6 +979,8 @@ export function DirectPlaybackEngine(props: DirectPlaybackEngineProps) {
         progressKey={props.progressKey}
         className={props.className}
         onStreamFailed={props.onFatalError}
+        onRetry={props.onRetry}
+        onNextSource={props.onNextSource}
         onMediaReady={props.onMediaReady}
         onEnded={props.onEnded}
       />

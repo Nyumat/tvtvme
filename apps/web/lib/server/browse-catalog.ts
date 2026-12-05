@@ -10,8 +10,8 @@ import type { MediaItem } from "@/lib/domain/typings";
 import {
   filterReleasedMovies,
   filterReleasedTvShows,
-  getTodayIsoDateUtc,
 } from "@/lib/released-media";
+import { getCachedTodayIsoDateUtc } from "@/lib/server/cached-catalog-calendar";
 import { fetchTMDBData } from "@/lib/server/actions";
 import { enrichLocalizedCatalogBackdrops } from "@/lib/server/enrich-catalog-backdrops";
 
@@ -27,10 +27,11 @@ export { catalogCardsToMediaItems };
 const filterReleased = (
   items: MediaItem[],
   mediaType: BrowseMediaType,
+  today: string,
 ): MediaItem[] =>
   (mediaType === "movie"
-    ? filterReleasedMovies(items)
-    : filterReleasedTvShows(items)) as MediaItem[];
+    ? filterReleasedMovies(items, today)
+    : filterReleasedTvShows(items, today)) as MediaItem[];
 
 const withPoster = <T extends { poster_path?: string | null }>(
   items: T[],
@@ -40,6 +41,7 @@ const fetchBrowsePage = async (
   mediaType: BrowseMediaType,
   page: number,
   queryParams: Record<string, string>,
+  today: string,
 ): Promise<BrowseCatalogPage> => {
   const data = await fetchTMDBData<MediaItem>(
     `/discover/${mediaType}`,
@@ -47,7 +49,11 @@ const fetchBrowsePage = async (
     page,
   );
 
-  const released = filterReleased(withPoster(data.results ?? []), mediaType);
+  const released = filterReleased(
+    withPoster(data.results ?? []),
+    mediaType,
+    today,
+  );
   const cards = mapReleasedItemsToCatalogCards(
     released as Array<{
       id: number;
@@ -77,7 +83,7 @@ export async function fetchCountryBrowsePage(
   page = 1,
   sortBy = "vote_average.desc",
 ): Promise<BrowseCatalogPage> {
-  const today = getTodayIsoDateUtc();
+  const today = await getCachedTodayIsoDateUtc();
   const queryParams: Record<string, string> = {
     language: "en-US",
     include_adult: "false",
@@ -100,7 +106,7 @@ export async function fetchCountryBrowsePage(
     queryParams["vote_average.gte"] = "6.0";
   }
 
-  return fetchBrowsePage(mediaType, page, queryParams);
+  return fetchBrowsePage(mediaType, page, queryParams, today);
 }
 
 export async function fetchGenreBrowsePage(
@@ -109,7 +115,7 @@ export async function fetchGenreBrowsePage(
   page = 1,
   sortBy = "vote_average.desc",
 ): Promise<BrowseCatalogPage> {
-  const today = getTodayIsoDateUtc();
+  const today = await getCachedTodayIsoDateUtc();
   const queryParams: Record<string, string> = {
     language: "en-US",
     include_adult: "false",
@@ -124,5 +130,5 @@ export async function fetchGenreBrowsePage(
     queryParams["vote_average.gte"] = "6.0";
   }
 
-  return fetchBrowsePage(mediaType, page, queryParams);
+  return fetchBrowsePage(mediaType, page, queryParams, today);
 }

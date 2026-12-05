@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   decryptHexaApiResponse,
   deriveHexaContentKey,
+  parseHexaSourcesPayload,
 } from "@/lib/scrape/hexa-cipher";
 import { resetHexaWasmSessionForTests } from "@/lib/scrape/hexa-wasm-session";
 
@@ -24,6 +25,11 @@ describe("hexa-cipher", () => {
     const key = deriveHexaContentKey(fixture.apiKey);
     expect(key.length).toBe(32);
     expect(key.toString("hex")).toBe(fixture.apiKey.toLowerCase());
+  });
+
+  it("fixture decrypted JSON parses sources", () => {
+    const payload = parseHexaSourcesPayload(JSON.stringify(fixture.decrypted));
+    expect(payload.sources[0]?.url).toBe(fixture.decrypted.sources[0]?.url);
   });
 
   it("fixture ciphertext matches AES-GCM layout (12 + payload + 16)", () => {

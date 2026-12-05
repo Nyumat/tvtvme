@@ -79,7 +79,10 @@ export const proxyLivePlayResponse = (response: Response) => {
   ]) {
     const value = response.headers.get(name);
 
-    if (value) {
+    if (
+      value &&
+      !(name === "content-length" && response.headers.get("content-encoding"))
+    ) {
       headers.set(name, value);
     }
   }

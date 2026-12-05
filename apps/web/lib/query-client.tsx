@@ -10,19 +10,20 @@ import { cache } from "react";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import { type ReactNode, useEffect } from "react";
 import { queryGcTime, queryStaleTime, IS_DEV } from "./cache-policy";
-import { createIDBPersister } from "./idb-persister";
+import { createIDBPersister, shouldPersistCatalogQuery } from "./idb-persister";
 
 const TWENTY_FOUR_HOURS = 1000 * 60 * 60 * 24;
 const CATALOG_STALE_MS = 10 * 60 * 1000;
+const CATALOG_GC_MS = 60 * 60 * 1000;
 
-const PERSIST_BUSTER = "v2";
+const PERSIST_BUSTER = "v3-public-catalog";
 
 function makeQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: queryStaleTime(CATALOG_STALE_MS),
-        gcTime: queryGcTime(TWENTY_FOUR_HOURS),
+        gcTime: queryGcTime(CATALOG_GC_MS),
         retry: 1,
         refetchOnWindowFocus: false,
         refetchOnMount: IS_DEV,
@@ -43,13 +44,6 @@ function getQueryClient() {
   if (!browserQueryClient) browserQueryClient = makeQueryClient();
   return browserQueryClient;
 }
-
-export const cancelBrowserQueries = (): void => {
-  if (isServer) {
-    return;
-  }
-  void getQueryClient().cancelQueries();
-};
 
 function getPersister() {
   if (isServer || IS_DEV) return undefined;
@@ -94,6 +88,10 @@ export function QueryProvider({ children }: QueryProviderProps) {
         persister: idbPersister,
         maxAge: TWENTY_FOUR_HOURS,
         buster: PERSIST_BUSTER,
+        dehydrateOptions: {
+          shouldDehydrateQuery: shouldPersistCatalogQuery,
+          shouldDehydrateMutation: () => false,
+        },
       }}
     >
       {children}

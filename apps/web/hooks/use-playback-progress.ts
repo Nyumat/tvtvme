@@ -11,14 +11,17 @@ import {
   shouldPersistPlaybackProgress,
   type PlaybackProgressKey,
 } from "@/lib/playback/progress-storage";
+import { isContinueWatchingDismissalActive } from "@/lib/playback/continue-watching-dismiss";
 import { postWatchProgressIfSignedIn } from "@/lib/watchlist/post-watch-progress";
 import { logger } from "@/lib/utils";
+import { usePlaybackProgressRevision } from "@/hooks/use-playback-progress-revision";
 
 const SAVE_INTERVAL_MS = 1_000;
 const WATCHLIST_SYNC_INTERVAL_MS = 30_000;
 
 export function usePlaybackProgress(key: PlaybackProgressKey) {
   const storageKey = progressStorageKey(key);
+  const progressRevision = usePlaybackProgressRevision();
   const lastSavedAtRef = useRef(0);
   const lastWatchlistSyncRef = useRef(0);
   const watchlistSyncedRef = useRef(false);
@@ -31,7 +34,7 @@ export function usePlaybackProgress(key: PlaybackProgressKey) {
 
   const resumeTime = useMemo(
     () => resolveResumeTime(getPlaybackProgress(key)),
-    [key, storageKey],
+    [key, storageKey, progressRevision],
   );
 
   const syncWatchlist = useCallback(
@@ -42,6 +45,8 @@ export function usePlaybackProgress(key: PlaybackProgressKey) {
         seasonNumber: key.seasonNumber,
         episodeNumber: key.episodeNumber,
         anilistId: key.anilistId,
+        contentCatalog: key.contentCatalog,
+        tmdbId: key.tmdbId,
         ...(watched != null && duration != null
           ? { watchedSeconds: watched, durationSeconds: duration }
           : {}),
@@ -49,6 +54,8 @@ export function usePlaybackProgress(key: PlaybackProgressKey) {
     },
     [
       key.anilistId,
+      key.contentCatalog,
+      key.tmdbId,
       key.contentId,
       key.episodeNumber,
       key.mediaType,
@@ -67,6 +74,10 @@ export function usePlaybackProgress(key: PlaybackProgressKey) {
         return;
       }
 
+      if (isContinueWatchingDismissalActive(key.mediaType, key.contentId)) {
+        return;
+      }
+
       const now = Date.now();
       if (now - lastSavedAtRef.current < SAVE_INTERVAL_MS) {
         return;
@@ -76,9 +87,8 @@ export function usePlaybackProgress(key: PlaybackProgressKey) {
       setPlaybackProgress(key, clamped);
 
       const shouldSyncWatchlist =
-        key.mediaType === "tv" &&
-        key.seasonNumber != null &&
-        key.episodeNumber != null &&
+        (key.mediaType === "movie" ||
+          (key.seasonNumber != null && key.episodeNumber != null)) &&
         (now - lastWatchlistSyncRef.current >= WATCHLIST_SYNC_INTERVAL_MS ||
           !watchlistSyncedRef.current);
 

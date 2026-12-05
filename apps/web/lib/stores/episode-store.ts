@@ -50,6 +50,8 @@ interface EpisodeState {
   defaultIsAdultAnime: boolean;
   /** TMDB tv id for stream discovery on AniList-backed routes. */
   playbackTmdbTvId: number | null;
+  /** TMDB season for the selected episode when it differs from the display season. */
+  playbackTmdbSeasonNumber: number | null;
   /**
    * Whether TMDB→AniList episode coords are still loading for an anime show.
    * Used to avoid starting the TMDB scrape overlay before anime hosts are ready.
@@ -153,6 +155,7 @@ export const useEpisodeStore = create<EpisodeState>((set, get) => ({
   defaultAnilistId: null,
   defaultIsAdultAnime: false,
   playbackTmdbTvId: null,
+  playbackTmdbSeasonNumber: null,
   animeCoordsStatus: "idle",
   watchCallback: null,
   setSelectedEpisode: (
@@ -176,6 +179,7 @@ export const useEpisodeStore = create<EpisodeState>((set, get) => ({
       ? episodeNumberForProviders(seasonEpisodes, episode.episode_number)
       : episode.episode_number;
     const { defaultAnilistId } = get();
+    const playbackTmdbSeasonNumber = episode.sourceTmdbSeasonNumber ?? null;
     const mappingConfidence: MappingConfidence | null =
       mapping?.confidence ?? (isAnimeEpisode ? "low" : null);
     const animeCoordsStatus: EpisodeState["animeCoordsStatus"] =
@@ -210,6 +214,7 @@ export const useEpisodeStore = create<EpisodeState>((set, get) => ({
       isAdultAnime: (mapping?.isAdult ?? false) || get().defaultIsAdultAnime,
       anilistGenres: mapping?.genres ?? [],
       animeCoordsStatus,
+      playbackTmdbSeasonNumber,
     });
 
     if (!skipWatchCallback) {
@@ -236,6 +241,7 @@ export const useEpisodeStore = create<EpisodeState>((set, get) => ({
       isAdultAnime: false,
       anilistGenres: [],
       animeCoordsStatus: "idle",
+      playbackTmdbSeasonNumber: null,
     });
   },
   applyAnimeEpisodeMapping: (mapping, context) => {
@@ -305,6 +311,7 @@ export const useEpisodeStore = create<EpisodeState>((set, get) => ({
       mappingConfidence: null,
       anilistGenres: [],
       animeCoordsStatus: get().defaultAnilistId ? "pending" : "idle",
+      playbackTmdbSeasonNumber: null,
     });
   },
   getEmbedUrl: () => {

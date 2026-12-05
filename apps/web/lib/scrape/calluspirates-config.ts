@@ -1,6 +1,6 @@
-const NYUMATFLIX_HOSTS = new Set([
-  "nyumatflix.com",
-  "www.nyumatflix.com",
+const DIRECT_SITE_HOSTS = new Set([
+  "tvtvme.com",
+  "www.tvtvme.com",
   "localhost",
   "127.0.0.1",
 ]);
@@ -8,10 +8,10 @@ const NYUMATFLIX_HOSTS = new Set([
 function parseAllowedHosts(): Set<string> {
   const extra = process.env.CALLUSPIRATES_DIRECT_ALLOWED_HOSTS?.trim();
   if (!extra) {
-    return NYUMATFLIX_HOSTS;
+    return DIRECT_SITE_HOSTS;
   }
   return new Set([
-    ...NYUMATFLIX_HOSTS,
+    ...DIRECT_SITE_HOSTS,
     ...extra
       .split(",")
       .map((host) => host.trim().toLowerCase())
@@ -40,7 +40,7 @@ export function isDirectProviderSiteHost(hostname: string): boolean {
   return parseAllowedHosts().has(hostname.toLowerCase());
 }
 
-/** Direct (calluspirates) is only available on nyumatflix.com and local dev. */
+/** Direct (calluspirates) is only available on tvtvme.com and local dev. */
 export function isDirectProviderSite(): boolean {
   const configured =
     process.env.APP_URL ||

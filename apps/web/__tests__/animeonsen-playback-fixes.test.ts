@@ -3,14 +3,22 @@ import { describe, expect, it } from "vitest";
 import { ANIME_COORDS_PENDING_TIMEOUT_MS } from "@/lib/anime/anime-playback-policy";
 import { shouldReScrapeSameProviderOnPlaybackError } from "@/lib/playback/playbackStart";
 import { trimDashStartupSubtitles } from "@/lib/playback/dash-startup-subtitles";
+import { buildScrapePlayUrl } from "@/lib/scrape/playback";
 
 describe("shouldReScrapeSameProviderOnPlaybackError", () => {
   it("returns true when the play url embeds a refresh token", () => {
-    expect(
-      shouldReScrapeSameProviderOnPlaybackError(
-        "/api/scrape/play/eyJ1cmwiOiJodHRwczovL2V4YW1wbGUuY29tL21hc3Rlci5tM3U4IiwicmVmcmVzaCI6eyJwcm92aWRlciI6InZpZGtpbmciLCJ0b2tlbiI6ImFiYyJ9fQ/asset.m3u8",
-      ),
-    ).toBe(true);
+    const playUrl = buildScrapePlayUrl({
+      url: "https://example.com/master.m3u8",
+      refresh: {
+        providerId: "vidsrc",
+        tokenHost: "vidsrc.net",
+        masterTemplate: "https://vidsrc.net/embed/{id}",
+        playerOrigin: "https://vidsrc.net",
+        playerReferer: "https://vidsrc.net/",
+      },
+    });
+
+    expect(shouldReScrapeSameProviderOnPlaybackError(playUrl)).toBe(true);
   });
 
   it("returns false when the play url has no refresh token", () => {

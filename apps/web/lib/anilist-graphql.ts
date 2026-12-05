@@ -13,6 +13,8 @@ export const ANILIST_GRAPHQL_ENDPOINT = "https://graphql.anilist.co";
 const DEFAULT_TIMEOUT_MS = 12_000;
 const DEFAULT_MAX_ATTEMPTS = 4;
 const DEFAULT_MAX_RETRY_WAIT_MS = 4_000;
+/** How long to skip AniList after a detected outage before probing again. */
+const OUTAGE_COOLDOWN_MS = 30_000;
 
 export type AniListGraphqlError = {
   message?: string;
@@ -107,10 +109,24 @@ export const getAniListRetryDelayMs = (
 
 const inflight = new Map<string, Promise<AniListGraphqlPayload<unknown>>>();
 let gateUntilMs = 0;
+let outageUntilMs = 0;
 
 export const resetAniListGraphqlStateForTests = () => {
   inflight.clear();
   gateUntilMs = 0;
+  outageUntilMs = 0;
+};
+
+/**
+ * Best-effort circuit breaker. Once an outage is observed we skip further
+ * AniList requests for a cooldown window instead of paying the full retry
+ * backoff per title on unrelated requests.
+ */
+export const isAniListCircuitOpen = (now: () => number = Date.now) =>
+  now() < outageUntilMs;
+
+const noteAniListOutage = (now: number) => {
+  outageUntilMs = Math.max(outageUntilMs, now + OUTAGE_COOLDOWN_MS);
 };
 
 const requestKey = (body: AniListGraphqlBody) => JSON.stringify(body);
@@ -179,6 +195,12 @@ export const fetchAniListGraphqlEffect = <TData>(
     const now = options?.now ?? Date.now;
     const wait = options?.sleep ?? sleep;
 
+    if (now() < outageUntilMs) {
+      return yield* Effect.fail(
+        new AnilistUnavailableError("AniList circuit open"),
+      );
+    }
+
     let lastPayload: AniListGraphqlPayload<TData> | null = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -202,6 +224,7 @@ export const fetchAniListGraphqlEffect = <TData>(
       );
       if (responseResult._tag === "Left") {
         if (attempt >= maxAttempts) {
+          noteAniListOutage(now());
           return yield* Effect.fail(
             new AnilistUnavailableError(
               providerErrorMessage(responseResult.left),
@@ -236,6 +259,7 @@ export const fetchAniListGraphqlEffect = <TData>(
 
       if (payload.status === 403 || payload.status >= 500) {
         if (attempt >= maxAttempts) {
+          noteAniListOutage(now());
           return yield* Effect.fail(
             new AnilistUnavailableError(
               `AniList request failed: ${payload.status}`,
@@ -250,6 +274,7 @@ export const fetchAniListGraphqlEffect = <TData>(
 
       if (isAniListDecodeFailure(response, payload)) {
         if (attempt >= maxAttempts) {
+          noteAniListOutage(now());
           return yield* Effect.fail(
             new AnilistUnavailableError("AniList returned invalid JSON"),
           );
@@ -263,6 +288,7 @@ export const fetchAniListGraphqlEffect = <TData>(
       return payload;
     }
 
+    noteAniListOutage(now());
     return yield* Effect.fail(
       new AnilistUnavailableError(
         lastPayload

@@ -258,21 +258,20 @@ export const collapseSeasonSummariesForTmdb = (input: {
       input.seasonsByAnilistId.get(
         input.franchiseSeasons[seasonNumber - 1]?.anilistId ?? 0,
       );
-    if (!media) {
-      return {
-        id: seasonNumber,
-        name: `Season ${seasonNumber}`,
-        season_number: seasonNumber,
-        episode_count: 0,
-        air_date: null,
-        overview: "",
-        poster_path: null,
-      };
-    }
-
     const tmdbSeason = input.tmdbSeasons?.find(
       (season) => season.season_number === seasonNumber,
     );
+    if (!media) {
+      return {
+        id: tmdbSeason?.id ?? seasonNumber,
+        name: tmdbSeason?.name ?? `Season ${seasonNumber}`,
+        season_number: seasonNumber,
+        episode_count: tmdbSeason?.episode_count ?? 0,
+        air_date: tmdbSeason?.air_date ?? null,
+        overview: tmdbSeason?.overview ?? "",
+        poster_path: tmdbSeason?.poster_path ?? null,
+      };
+    }
     const base = input.buildSeason(media, seasonNumber);
 
     const mergedEpisodeCount =
@@ -291,3 +290,35 @@ export const collapseSeasonSummariesForTmdb = (input: {
       poster_path: tmdbSeason?.poster_path ?? base.poster_path,
     };
   });
+
+/** Kitsu numbers episodes within each AniList entry, even in a merged season. */
+export const lookupAnilistEpisodeAsset = (
+  assets: Readonly<Record<number, Readonly<Record<number, string>>>>,
+  episode: Pick<Episode, "sourceAnilistId" | "sourceEpisodeNumber">,
+): string | null => {
+  const id = episode.sourceAnilistId;
+  const number = episode.sourceEpisodeNumber;
+  return id != null && number != null ? (assets[id]?.[number] ?? null) : null;
+};
+
+export const collectEpisodeAnilistIds = (
+  episodes: readonly Episode[],
+): number[] => [
+  ...new Set(
+    episodes.flatMap((episode) =>
+      typeof episode.sourceAnilistId === "number" && episode.sourceAnilistId > 0
+        ? [episode.sourceAnilistId]
+        : [],
+    ),
+  ),
+];
+
+/** Entry metadata wins; the first mapped episode supplies an actual premiere. */
+export const entrySeasonMetadata = (
+  media: { description?: string | null },
+  episodes: readonly Episode[],
+): { overview: string; air_date: string | null } => ({
+  overview: media.description?.trim() || "",
+  air_date:
+    episodes.find((episode) => episode.air_date?.trim())?.air_date ?? null,
+});

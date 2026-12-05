@@ -1,10 +1,10 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { navigateBack } from "@/lib/view-transitions";
 import { ChevronLeft } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { prepareNavigationBack } from "@/lib/navigation/route-restoration";
 
 interface BackButtonProps {
   className?: string;
@@ -23,12 +23,7 @@ export function BackButton({ className, fallbackUrl = "/" }: BackButtonProps) {
   }, []);
 
   const handleBack = () => {
-    if (typeof window !== "undefined" && window.history.length > 1) {
-      prepareNavigationBack();
-      router.back();
-      return;
-    }
-    router.push(fallbackUrl);
+    navigateBack(router, fallbackUrl);
   };
 
   const handleMouseEnter = () => {

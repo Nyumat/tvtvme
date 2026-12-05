@@ -1,18 +1,24 @@
 import { PasskeyGate } from "@/components/auth/passkey-gate";
 import { PasskeySignalSync } from "@/components/providers/passkey-signal-sync";
 import { ApiFetchBootstrap } from "@/components/providers/api-fetch-bootstrap";
+import { HiddenViewTransitionBootstrap } from "@/components/providers/hidden-view-transition-bootstrap";
 import { CapWarmup } from "@/components/cap/cap-warmup";
 import { JsonLdScript } from "@/components/seo/json-ld-script";
 import { buildWebsiteStructuredData } from "@/lib/seo/structured-data";
 import { AppChrome } from "@/components/layout/app-chrome";
 import { RouteScrollResetGate } from "@/components/layout/route-scroll-reset-gate";
+import { RouteLoadingBoundary } from "@/components/view-transitions/route-loading-boundary";
+import { FramerPageShell } from "@/components/view-transitions/framer-page-shell";
+import { ViewTransitionProvider } from "@/components/view-transitions/view-transition-provider";
 import { AdblockGateProvider } from "@/components/providers/adblock-gate-provider";
 import { AuthSessionProvider } from "@/components/providers/session-provider";
+import { getServerSession } from "@/lib/auth/server-session";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryProvider } from "@/lib/query-client";
 import { cn, validateEnv } from "@/lib/utils";
 import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
+import { headers } from "next/headers";
 import Script from "next/script";
 import { Suspense } from "react";
 import "./globals.css";
@@ -29,13 +35,10 @@ import {
   DEFAULT_OG_IMAGE_TYPE,
   OG_IMAGE_SIZE,
 } from "@/lib/seo/constants";
-import { DevtoolsTrollProvider } from "@/components/providers/devtools-troll-provider";
 import { FeatureFlagsProvider } from "@/components/providers/feature-flags-provider";
 import { getShellSiteFlags } from "@/lib/flags/site-flags-server";
 import { RequestCatalogCardStyle } from "@/components/providers/request-catalog-card-style";
 import { StorageHydrationProvider } from "@/components/providers/storage-hydration-provider";
-import { CatalogCardStyleProvider } from "@/lib/catalog-card-presentation";
-import { catalogCardStyleBootstrapScript } from "@/lib/user/catalog-card-style-store";
 import { getCdnOrigin } from "@/lib/cdn";
 
 const manrope = Manrope({
@@ -48,6 +51,13 @@ const manrope = Manrope({
 if (process.env.NODE_ENV !== "production") {
   validateEnv();
 }
+
+// The root layout reads the session cookie to seed `SessionProvider`, which
+// cannot be prerendered into the static shell. Opt this segment out of instant
+// navigation validation so the authenticated shell blocks on the server instead
+// of the client fetching `/api/auth/session`. Placed on the root because the
+// session-providing layout is shared by every route.
+export const instant = false;
 
 export const metadata: Metadata = {
   metadataBase: new URL(`${SITE_URL}/`),
@@ -101,30 +111,34 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // Runs before first paint: restores persisted prefs from cookie /
-  // localStorage so SSR HTML and the first client render already agree —
-  // no settings / layout flip after hydration.
-  const siteFlags = await getShellSiteFlags();
+  // Independent shell reads must not form a request-time waterfall.
+  const [siteFlags, session, requestHeaders] = await Promise.all([
+    getShellSiteFlags(),
+    getServerSession(),
+    headers(),
+  ]);
+  const pathname = requestHeaders.get("x-pathname") ?? "/";
   const defaultCatalogCardStyle = siteFlags.experienceDefaults.catalogCardStyle;
-  const lockCatalogCardStyle =
-    siteFlags.experienceDefaults.lockCatalogCardStyle;
   const defaultAmbientGlow =
     siteFlags.ambientGlowEnabled && siteFlags.experienceDefaults.ambientGlow
       ? "1"
       : "0";
-  const catalogCardStyleBootstrap = catalogCardStyleBootstrapScript(
-    defaultCatalogCardStyle,
-    lockCatalogCardStyle,
-  );
-  const ambientGlowBootstrap = `(function(){try{var d=document.documentElement;var m=document.cookie.match(/(?:^|;\\s*)nf-ambient-glow=([^;]*)/);var v=m&&m[1]?decodeURIComponent(m[1]):null;if(v!=='0'&&v!=='1'){try{v=localStorage.getItem('nyumatflix:ambient-glow');}catch(e){v=null;}}if(v!=='0'&&v!=='1'){v='${defaultAmbientGlow}';}d.dataset.ambientGlow=v;}catch(e){}})();`;
 
   return (
     <html
       lang="en"
+      data-catalog-card-style={defaultCatalogCardStyle}
+      data-ambient-glow={defaultAmbientGlow}
       className={cn(manrope.variable, "dark")}
       suppressHydrationWarning
     >
       <head>
+        <link
+          rel="preload"
+          as="image"
+          href="/nyumat-n.png"
+          fetchPriority="high"
+        />
         {getCdnOrigin() ? (
           <link
             rel="preconnect"
@@ -132,23 +146,19 @@ export default async function RootLayout({
             crossOrigin="anonymous"
           />
         ) : null}
-        <script
+        <Script
+          id="nf-admin-root"
+          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var p=location.pathname;var h=location.hostname;if(p==='/ffs'||p.indexOf('/ffs/')===0||h.indexOf('ffs.')===0){document.documentElement.classList.add('ffs-admin-root');}}catch(e){}})();`,
           }}
         />
-        <script
+        <Script
+          id="nf-scroll-restoration"
+          strategy="beforeInteractive"
           dangerouslySetInnerHTML={{
             __html: "history.scrollRestoration='manual'",
           }}
-        />
-        <script
-          id="nf-catalog-card-style"
-          dangerouslySetInnerHTML={{ __html: catalogCardStyleBootstrap }}
-        />
-        <script
-          id="nf-ambient-glow"
-          dangerouslySetInnerHTML={{ __html: ambientGlowBootstrap }}
         />
         {process.env.NODE_ENV === "production" && (
           <>
@@ -171,6 +181,7 @@ export default async function RootLayout({
       <body className={cn("flex min-h-dvh flex-col bg-background font-sans")}>
         <JsonLdScript data={buildWebsiteStructuredData()} />
         <ApiFetchBootstrap />
+        <HiddenViewTransitionBootstrap />
         <Suspense fallback={null}>
           <CapWarmup />
         </Suspense>
@@ -179,33 +190,28 @@ export default async function RootLayout({
         </Suspense>
         <QueryProvider>
           <FeatureFlagsProvider initialFlags={siteFlags}>
-            <AuthSessionProvider>
+            <AuthSessionProvider session={session}>
               <PasskeySignalSync />
               <PasskeyGate>
                 <StorageHydrationProvider />
                 <TooltipProvider>
                   <AdblockGateProvider>
-                    <DevtoolsTrollProvider>
-                      <AppChrome>
-                        <Suspense
-                          fallback={
-                            <CatalogCardStyleProvider
-                              initialStyle={defaultCatalogCardStyle}
-                              locked={lockCatalogCardStyle}
-                            >
-                              {children}
-                            </CatalogCardStyleProvider>
+                    <AppChrome pathname={pathname}>
+                      <ViewTransitionProvider>
+                        <RequestCatalogCardStyle
+                          fallback={defaultCatalogCardStyle}
+                          locked={
+                            siteFlags.experienceDefaults.lockCatalogCardStyle
                           }
                         >
-                          <RequestCatalogCardStyle
-                            fallback={defaultCatalogCardStyle}
-                            locked={lockCatalogCardStyle}
-                          >
-                            {children}
-                          </RequestCatalogCardStyle>
-                        </Suspense>
-                      </AppChrome>
-                    </DevtoolsTrollProvider>
+                          <RouteLoadingBoundary>
+                            <FramerPageShell pathname={pathname}>
+                              {children}
+                            </FramerPageShell>
+                          </RouteLoadingBoundary>
+                        </RequestCatalogCardStyle>
+                      </ViewTransitionProvider>
+                    </AppChrome>
                   </AdblockGateProvider>
                 </TooltipProvider>
               </PasskeyGate>

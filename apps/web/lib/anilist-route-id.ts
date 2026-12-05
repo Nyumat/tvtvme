@@ -1,4 +1,8 @@
-/** AniList-backed anime catalog routes use `anilist-{id}` slugs under `/anime/`. */
+/**
+ * Public anime pages are `/anime/{anilistId}`.
+ * `anilist-{id}` and negative ids are legacy slugs that redirect to the bare path.
+ * Shared `/api/media/tv` paths still use the prefixed slug so they cannot collide with TMDB.
+ */
 
 import { isKitsuAnimeRouteId } from "@/lib/kitsu/route-id";
 import { isMalAnimeRouteId } from "@/lib/mal/route-id";
@@ -9,6 +13,10 @@ export const ANILIST_TV_ROUTE_PREFIX = "anilist-";
 const BARE_ANILIST_ROUTE_ID = /^\d+$/;
 
 export const toAnilistTvRouteSlug = (anilistId: number): string =>
+  String(Math.abs(anilistId));
+
+/** Internal API slug. Page URLs stay bare; this prefix is only for shared TMDB API paths. */
+export const toAnilistApiRouteSlug = (anilistId: number): string =>
   `${ANILIST_TV_ROUTE_PREFIX}${Math.abs(anilistId)}`;
 
 export const isBareAnilistRouteId = (routeId: string): boolean =>
@@ -65,15 +73,11 @@ export const fromAnilistTvRouteId = (routeId: string | number): number => {
 };
 
 export const normalizeAnilistTvRouteSlug = (routeId: string): string => {
-  if (routeId.startsWith(ANILIST_TV_ROUTE_PREFIX)) {
-    return routeId;
-  }
-
-  if (isBareAnilistRouteId(routeId)) {
-    return toAnilistTvRouteSlug(Number.parseInt(routeId, 10));
-  }
-
-  if (routeId.startsWith("-")) {
+  if (
+    routeId.startsWith(ANILIST_TV_ROUTE_PREFIX) ||
+    isBareAnilistRouteId(routeId) ||
+    routeId.startsWith("-")
+  ) {
     return toAnilistTvRouteSlug(fromAnilistTvRouteId(routeId));
   }
 
@@ -93,17 +97,17 @@ export const buildAnilistTvDetailHref = (
   return query ? `${path}?${query}` : path;
 };
 
-/** Upgrade legacy `/anime/{id}` links to prefixed AniList slugs. */
+/** Canonicalize legacy `/anime/anilist-{id}` links to `/anime/{id}`. */
 export const normalizeAnilistAnimeDetailHref = (href: string): string => {
   const trimmed = href.trim();
-  const match = trimmed.match(/^\/anime\/(\d+)(.*)$/);
+  const match = trimmed.match(/^\/anime\/(?:anilist-)?(\d+)([?#].*)?$/);
   if (!match?.[1] || !isBareAnilistRouteId(match[1])) {
     return trimmed;
   }
 
   const anilistId = Number.parseInt(match[1], 10);
   const suffix = match[2] ?? "";
-  return `${buildAnilistTvDetailHref(anilistId)}${suffix}`;
+  return `/anime/${anilistId}${suffix}`;
 };
 
 /** Route slug for detail APIs/navigation: AniList slugs from the path, else TMDB id. */

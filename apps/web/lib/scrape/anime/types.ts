@@ -24,8 +24,8 @@ export type AnimeScrapeInput = {
   signal?: AbortSignal;
   /**
    * Optional TMDB coords for softsub fallback. When omitted, the scrape layer
-   * resolves AniList → TMDB via movie routes, Fribb, or AniBridge before
-   * querying sub.1x2.space and sub.vdrk.site.
+   * resolves AniList → TMDB via movie routes, Fribb, or AniBridge in the
+   * deferred subtitle request before querying sub.1x2.space and sub.vdrk.site.
    */
   tmdb?: Pick<
     ScrapeMediaInput,
@@ -63,6 +63,8 @@ export type AnimeScrapeSuccess = {
   audioVersions?: ScrapeAudioVersion[];
   nativeAudioTrackCount?: number;
   nativeSubtitleTrackCount?: number;
+  /** Highest video rendition height advertised by the HLS master, when known. */
+  maxVideoHeight?: number;
   defaultAudioLang?: string;
   defaultHardSubLang?: string;
   preferredAudioLang?: string;

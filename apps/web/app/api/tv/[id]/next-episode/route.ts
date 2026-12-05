@@ -1,4 +1,5 @@
 import { rejectUnlessCapAllowed } from "@/lib/api/cap-route-guard";
+import type { ContentCatalog } from "@/lib/content/content-catalog";
 import { checkEpisodesForShow } from "@/lib/server/episode-check-service";
 import { catalogCacheHeaders } from "@/lib/http-cache";
 import { NextRequest, NextResponse } from "next/server";
@@ -41,10 +42,23 @@ export async function GET(
   const lastWatchedEpisode = parseOptionalInt(
     searchParams.get("lastWatchedEpisode"),
   );
+  const contentCatalogParam = searchParams.get("contentCatalog");
+  const contentCatalog: ContentCatalog | null =
+    contentCatalogParam === "anime" || contentCatalogParam === "tmdb"
+      ? contentCatalogParam
+      : null;
+  const anilistId = parseOptionalInt(searchParams.get("anilistId"));
+  const tmdbId = parseOptionalInt(searchParams.get("tmdbId"));
 
   try {
     const episodeInfo = await checkEpisodesForShow(
-      contentId,
+      {
+        mediaType: "tv",
+        contentId,
+        contentCatalog,
+        anilistId,
+        tmdbId,
+      },
       lastWatchedSeason,
       lastWatchedEpisode,
     );

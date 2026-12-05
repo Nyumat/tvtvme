@@ -1,6 +1,13 @@
 import "server-only";
 
 import {
+  fetchEffect,
+  HttpFailure,
+  readJson,
+  runEffect,
+  type EffectFetchInit,
+} from "@/lib/effect";
+import {
   getCachedAnilistTvAllSeasons,
   getCachedAnilistTvSeasonDetails,
 } from "@/lib/anilist-tv-detail";
@@ -82,6 +89,26 @@ const tvSeasonFetchInit = (tvId: string, seasonNumber: number) =>
     revalidate: CACHE_SEASON_REVALIDATE_SECONDS,
   });
 
+const fetchTmdbResponse = async (
+  input: RequestInfo | URL,
+  init: EffectFetchInit,
+): Promise<Response> => {
+  try {
+    return await runEffect(
+      fetchEffect({
+        service: "tmdb",
+        input,
+        init,
+      }),
+    );
+  } catch (error) {
+    if (error instanceof HttpFailure && error.kind === "transport") {
+      throw error.cause ?? error;
+    }
+    throw error;
+  }
+};
+
 const toSlimEpisode = (
   episode: RawEpisode,
   index: number,
@@ -146,7 +173,7 @@ export async function fetchTVShowDetails(
         url.searchParams.set("language", "en-US");
         url.searchParams.set("append_to_response", append);
 
-        const response = await fetch(
+        const response = await fetchTmdbResponse(
           url,
           tmdbFetchInit({
             endpoint: `/tv/${tmdbId}`,
@@ -162,7 +189,13 @@ export async function fetchTVShowDetails(
           );
         }
 
-        const data = await response.json();
+        const data = await runEffect(
+          readJson<
+            TvShowDetails & {
+              images?: { logos?: unknown };
+            }
+          >("tmdb", response),
+        );
 
         return {
           ...data,
@@ -241,22 +274,26 @@ export async function resolveTmdbSeasonDetails(
     return merged;
   }
 
-  try {
-    const response = await fetch(
-      `https://api.themoviedb.org/3/tv/${numericTmdbId}/season/${seasonNumber}?api_key=${process.env.TMDB_API_KEY}&language=en-US`,
-      tvSeasonFetchInit(String(numericTmdbId), seasonNumber),
+  const response = await fetchTmdbResponse(
+    `https://api.themoviedb.org/3/tv/${numericTmdbId}/season/${seasonNumber}?api_key=${process.env.TMDB_API_KEY}&language=en-US`,
+    tvSeasonFetchInit(String(numericTmdbId), seasonNumber),
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new TmdbHttpError(
+      response.status,
+      `Failed to fetch season details: ${response.status}`,
     );
-    if (!response.ok) {
-      if (response.status !== 404) {
-        console.error(`Failed to fetch season details: ${response.status}`);
-      }
-      return null;
-    }
-    return toSlimSeasonDetails(await response.json());
-  } catch (error) {
-    console.error(error);
-    return null;
   }
+  const raw = await runEffect(
+    readJson<RawSeasonDetails | null>("tmdb", response),
+  );
+  if (!raw || !Array.isArray(raw.episodes)) {
+    throw new Error("Invalid TMDB season details response");
+  }
+  const details = toSlimSeasonDetails(raw);
+  if (!details) throw new Error("Invalid TMDB season details response");
+  return details;
 }
 
 export async function fetchSeasonDetailsServer(
@@ -292,7 +329,7 @@ const fetchSeasonsConcurrent = async (
           tvId,
           season.season_number,
           options,
-        ).catch(() => null);
+        );
         if (seasonDetail) {
           allSeasonDetails[seasonDetail.season_number] = seasonDetail;
         }

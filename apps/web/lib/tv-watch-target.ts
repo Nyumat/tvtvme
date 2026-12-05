@@ -64,6 +64,24 @@ const pickNewestTvCoords = (
   };
 };
 
+/** Episode named by a play link, such as `?season=4&episode=7&autoplay=true`. */
+export function linkedEpisodeCoords(params: {
+  get: (key: string) => string | null;
+}): LocalTvWatchCoords | null {
+  const seasonNumber = Number.parseInt(params.get("season") ?? "", 10);
+  const episodeNumber = Number.parseInt(params.get("episode") ?? "", 10);
+  if (
+    !Number.isInteger(seasonNumber) ||
+    seasonNumber <= 0 ||
+    !Number.isInteger(episodeNumber) ||
+    episodeNumber <= 0
+  ) {
+    return null;
+  }
+
+  return { seasonNumber, episodeNumber };
+}
+
 export function hasTvAutoplayEligibility(
   watchlistItem?: WatchlistItem | null,
   localCoords?: LocalTvWatchCoords | null,

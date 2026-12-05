@@ -139,6 +139,7 @@ export const NavbarMobileNavigation = ({
     isInNavGroup(pathname, item, parentRouteOverride),
   );
   const isSettingsActive = pathname.startsWith("/settings");
+  const isFeedbackActive = pathname === "/feedback";
 
   if (!isMounted) {
     return (
@@ -227,6 +228,15 @@ export const NavbarMobileNavigation = ({
                   />
                   Settings
                 </span>
+                <ChevronRight className="size-4 shrink-0 text-white/45" />
+              </Link>
+
+              <Link
+                href="/feedback"
+                onClick={handleLinkClick}
+                className={mobileNavActionClassName(isFeedbackActive)}
+              >
+                <span>Feedback</span>
                 <ChevronRight className="size-4 shrink-0 text-white/45" />
               </Link>
             </div>

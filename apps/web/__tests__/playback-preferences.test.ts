@@ -6,6 +6,8 @@ import {
   payloadHasDubAudio,
   payloadMatchesAnimeEarlyWin,
   payloadMatchesPlaybackPreferences,
+  payloadHasEnglishAudio,
+  payloadQualityIsCompetitive,
   pickScrapeQualityIndexForPreference,
   scoreAnimePlaybackRacePayload,
   scoreAnimeScrapePayload,
@@ -361,5 +363,173 @@ describe("playback preferences", () => {
     );
 
     expect(withDub).toBeGreaterThan(japaneseOnly);
+  });
+
+  it("uses the probed HLS master height when qualities carry no labels", () => {
+    const preferences = {
+      ...DEFAULT_PLAYBACK_PREFERENCES,
+      playbackQuality: "1080p" as const,
+    };
+
+    const measured = scoreAnimeScrapePayload(
+      {
+        streamKind: "hls",
+        maxVideoHeight: 1080,
+        subtitles: [{ lang: "English", url: "https://cdn.example/en.vtt" }],
+        preferredAudioLang: "jpn",
+      },
+      preferences,
+    );
+
+    const lowLabel = scoreAnimeScrapePayload(
+      {
+        streamKind: "hls",
+        qualities: [{ label: "720p", url: "https://cdn.example/720.m3u8" }],
+        subtitles: [{ lang: "English", url: "https://cdn.example/en.vtt" }],
+        preferredAudioLang: "jpn",
+      },
+      preferences,
+    );
+
+    expect(measured).toBeGreaterThan(lowLabel);
+  });
+
+  it("accepts cropped encodes in their nominal tier without accepting a lower tier", () => {
+    for (const [height, preference] of [
+      [1072, "1080p"],
+      [714, "720p"],
+    ] as const) {
+      expect(
+        payloadQualityIsCompetitive(
+          {
+            streamKind: "hls",
+            qualities: [
+              { label: `${height}p`, url: "https://cdn.example/index.m3u8" },
+            ],
+          },
+          preference,
+        ),
+      ).toBe(true);
+    }
+    expect(
+      payloadQualityIsCompetitive(
+        {
+          streamKind: "hls",
+          qualities: [{ label: "720p", url: "https://cdn.example/index.m3u8" }],
+        },
+        "1080p",
+      ),
+    ).toBe(false);
+  });
+
+  it("treats a measured target height as competitive and rejects an unlabeled adaptive master", () => {
+    expect(
+      payloadQualityIsCompetitive(
+        { streamKind: "hls", maxVideoHeight: 1080 },
+        "1080p",
+      ),
+    ).toBe(true);
+    expect(
+      payloadQualityIsCompetitive(
+        { streamKind: "hls", maxVideoHeight: 480 },
+        "1080p",
+      ),
+    ).toBe(false);
+    expect(
+      payloadQualityIsCompetitive(
+        { qualities: [{ label: "720p", url: "https://cdn.example/720.m3u8" }] },
+        "1080p",
+      ),
+    ).toBe(false);
+    expect(
+      payloadQualityIsCompetitive(
+        {
+          streamKind: "hls",
+          qualities: [{ label: "480p", url: "https://cdn.example/480.m3u8" }],
+        },
+        "1080p",
+      ),
+    ).toBe(false);
+    expect(payloadQualityIsCompetitive({ streamKind: "hls" }, "1080p")).toBe(
+      false,
+    );
+    expect(payloadQualityIsCompetitive({ streamKind: "dash" }, "1080p")).toBe(
+      false,
+    );
+    expect(
+      payloadQualityIsCompetitive(
+        { streamKind: "hls", maxVideoHeight: 0 },
+        "720p",
+      ),
+    ).toBe(false);
+    expect(payloadQualityIsCompetitive({ streamKind: "mp4" }, "1080p")).toBe(
+      false,
+    );
+    expect(payloadQualityIsCompetitive({ maxVideoHeight: 684 }, "720p")).toBe(
+      true,
+    );
+    expect(payloadQualityIsCompetitive({ maxVideoHeight: 683 }, "720p")).toBe(
+      false,
+    );
+  });
+
+  it("reads a 1080p token on a Direct file name and ignores a bare mkv", () => {
+    expect(
+      payloadQualityIsCompetitive(
+        {
+          streamKind: "mp4",
+          directFileName: "Over.the.Garden.Wall.S01E02.1080p.H.264.mkv",
+        },
+        "720p",
+      ),
+    ).toBe(true);
+    expect(
+      payloadQualityIsCompetitive(
+        { streamKind: "mp4", directFileName: "Movie.mkv" },
+        "720p",
+      ),
+    ).toBe(false);
+  });
+
+  it("detects English audio without treating subtitles as audio", () => {
+    expect(payloadHasEnglishAudio({ defaultAudioLang: "en" })).toBe(true);
+    expect(payloadHasEnglishAudio({ preferredAudioLang: "eng" })).toBe(true);
+    expect(payloadHasEnglishAudio({ audioLanguages: ["English"] })).toBe(true);
+    expect(
+      payloadHasEnglishAudio({
+        audioVersions: [{ lang: "en" }],
+      }),
+    ).toBe(true);
+    expect(payloadHasEnglishAudio({ defaultAudioLang: "fr" })).toBe(false);
+    expect(payloadHasEnglishAudio({})).toBe(false);
+  });
+
+  it("prefers a measured 1080p adaptive source over an explicit 720p sibling", () => {
+    const preferences = {
+      ...DEFAULT_PLAYBACK_PREFERENCES,
+      playbackQuality: "1080p" as const,
+    };
+
+    const adaptive1080 = scoreAnimeScrapePayload(
+      {
+        streamKind: "hls",
+        maxVideoHeight: 1080,
+        subtitles: [{ lang: "English", url: "https://cdn.example/en.vtt" }],
+        preferredAudioLang: "jpn",
+      },
+      preferences,
+    );
+
+    const explicit720 = scoreAnimeScrapePayload(
+      {
+        streamKind: "hls",
+        qualities: [{ label: "720p", url: "https://cdn.example/720.m3u8" }],
+        subtitles: [{ lang: "English", url: "https://cdn.example/en.vtt" }],
+        preferredAudioLang: "jpn",
+      },
+      preferences,
+    );
+
+    expect(adaptive1080).toBeGreaterThan(explicit720);
   });
 });

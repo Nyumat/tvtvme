@@ -12,6 +12,11 @@ export type PersonSearchResult = {
     title?: string;
     name?: string;
     poster_path?: string | null;
+    backdrop_path?: string | null;
+    popularity?: number;
+    vote_average?: number;
+    release_date?: string;
+    first_air_date?: string;
     media_type: string;
   }>;
   known_for_department?: string;

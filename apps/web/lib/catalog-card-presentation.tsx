@@ -15,16 +15,13 @@ import {
 } from "@/lib/carousel-layout";
 import { hasBackdropPath, hasPosterPath } from "@/lib/media-poster-path";
 import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
-import { readDeviceCatalogCardStyle } from "@/lib/user/catalog-card-style-store";
 import type { CatalogCardStyle } from "@/lib/user/user-settings-types";
 
 export type { CatalogCardStyle };
 
 const CatalogCardStyleContext = createContext<CatalogCardStyle | null>(null);
 
-// first paint has to match the html the server sent. the zustand store is
-// created without the request cookie, so reading it while hydrating rebuilds
-// the card tree. saved prefs apply after that snapshot commits.
+// Seed the operator default consistently on the server and client.
 export function CatalogCardStyleProvider({
   initialStyle,
   locked = false,
@@ -42,8 +39,7 @@ export function CatalogCardStyleProvider({
       document.documentElement.dataset.catalogCardStyle = next;
     };
 
-    const device = locked ? null : readDeviceCatalogCardStyle();
-    const next = device ?? initialStyle;
+    const next = initialStyle;
     publish(next);
     if (useAppSettingsStore.getState().catalogCardStyle !== next) {
       useAppSettingsStore.setState({ catalogCardStyle: next });
@@ -140,8 +136,8 @@ export const readYoutubeKeyForPreview = (item: unknown): string | undefined => {
 
 export type CardPreviewSource = {
   /**
-   * `stream` plays an IMDb MP4/HLS via VideasyStreamVideo; `youtube` plays the
-   * AniList/Jikan YouTube trailer through the shared IFrame API layer.
+   * `stream` plays an IMDb MP4/HLS trailer; `youtube` plays the AniList/Jikan
+   * YouTube trailer through the shared IFrame API layer.
    */
   kind: "stream" | "youtube";
   imdbId?: string;
@@ -174,8 +170,6 @@ export const readCardPreviewSource = (
     record.id > 0
       ? record.id
       : undefined;
-  // Unresolved AniList fallbacks keep the AniList id in `id`, so it must never
-  // be sent to TMDB as a TMDB id.
   const tmdbId =
     numericId && mediaType && record.isAniListFallback !== true
       ? numericId

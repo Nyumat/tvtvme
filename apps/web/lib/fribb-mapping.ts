@@ -16,6 +16,9 @@ import {
   type FribbTmdbEntry,
   type FribbTmdbMapping,
 } from "@/lib/fribb-core";
+import { fetchEffect, readJson, runEffect } from "@/lib/effect";
+import { applyHubDayCacheLife } from "@/lib/server/route-cache-life";
+import { shareResolved } from "@/lib/server/share-resolved";
 
 export type {
   FribbAnimeRow,
@@ -34,96 +37,51 @@ export {
 const FRIBB_URL =
   "https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-mini.json";
 const FRIBB_FETCH_TIMEOUT_MS = 8000;
-const FRIBB_MEMORY_TTL_MS = 60 * 60 * 24 * 1000;
 
-type FribbListCache = {
-  value: FribbAnimeRow[];
-  expiresAt: number;
-};
+let sharedFribbList: Promise<FribbAnimeRow[]> | null = null;
+let sharedFribbRawList: Promise<FribbMappingItem[]> | null = null;
+let sharedFribbMapping: Promise<Record<number, FribbTmdbEntry>> | null = null;
 
-type FribbRawListCache = {
-  value: FribbMappingItem[];
-  expiresAt: number;
-};
-
-type FribbMappingCache = {
-  value: Record<number, FribbTmdbEntry>;
-  expiresAt: number;
-};
-
-let cachedFribbList: FribbListCache | null = null;
-let inflightFribbList: Promise<FribbAnimeRow[]> | null = null;
-let cachedFribbRawList: FribbRawListCache | null = null;
-let inflightFribbRawList: Promise<FribbMappingItem[]> | null = null;
-let cachedFribbMapping: FribbMappingCache | null = null;
-let inflightFribbMapping: Promise<Record<number, FribbTmdbEntry>> | null = null;
-
-const loadFribbRawList = async (): Promise<FribbMappingItem[]> => {
+const loadFribbRawListUncached = async (): Promise<FribbMappingItem[]> => {
   const bundled = await readBundledJson<FribbMappingItem[]>(FRIBB_BUNDLED_FILE);
   if (bundled) {
     return bundled;
   }
 
-  const res = await fetch(FRIBB_URL, {
-    signal: AbortSignal.timeout(FRIBB_FETCH_TIMEOUT_MS),
-    cache: "no-store",
-  });
+  const res = await runEffect(
+    fetchEffect({
+      service: "fribb",
+      input: FRIBB_URL,
+      timeoutMs: FRIBB_FETCH_TIMEOUT_MS,
+      init: { cache: "no-store" },
+    }),
+  );
   if (!res.ok) {
     throw new Error(`Fribb mapping fetch failed with status ${res.status}`);
   }
 
-  return (await res.json()) as FribbMappingItem[];
+  return runEffect(readJson<FribbMappingItem[]>("fribb", res));
 };
 
-export const getFribbRawList = async (): Promise<FribbMappingItem[]> => {
-  const now = Date.now();
-  if (cachedFribbRawList && cachedFribbRawList.expiresAt > now) {
-    return cachedFribbRawList.value;
-  }
-
-  if (!inflightFribbRawList) {
-    inflightFribbRawList = loadFribbRawList()
-      .then((value) => {
-        cachedFribbRawList = {
-          value,
-          expiresAt: Date.now() + FRIBB_MEMORY_TTL_MS,
-        };
-        return value;
-      })
-      .finally(() => {
-        inflightFribbRawList = null;
-      });
-  }
-
-  return inflightFribbRawList;
+const loadFribbRawListCached = async (): Promise<FribbMappingItem[]> => {
+  "use cache";
+  applyHubDayCacheLife();
+  return loadFribbRawListUncached();
 };
 
-export const getFribbAnimeList = async (): Promise<FribbAnimeRow[]> => {
-  const now = Date.now();
-  if (cachedFribbList && cachedFribbList.expiresAt > now) {
-    return cachedFribbList.value;
-  }
-
-  if (!inflightFribbList) {
-    inflightFribbList = getFribbRawList()
-      .then(parseFribbAnimeList)
-      .then((value) => {
-        cachedFribbList = {
-          value,
-          expiresAt: Date.now() + FRIBB_MEMORY_TTL_MS,
-        };
-        return value;
-      })
-      .finally(() => {
-        inflightFribbList = null;
-      });
-  }
-
-  return inflightFribbList;
+const loadFribbAnimeListCached = async (): Promise<FribbAnimeRow[]> => {
+  "use cache";
+  applyHubDayCacheLife();
+  const raw = await loadFribbRawListCached();
+  return parseFribbAnimeList(raw);
 };
 
-const buildFribbMapping = async (): Promise<Record<number, FribbTmdbEntry>> => {
-  const data = await getFribbAnimeList();
+const buildFribbMappingCached = async (): Promise<
+  Record<number, FribbTmdbEntry>
+> => {
+  "use cache";
+  applyHubDayCacheLife();
+  const data = await loadFribbAnimeListCached();
   const mapping: Record<number, FribbTmdbEntry> = {};
 
   for (const item of data) {
@@ -149,30 +107,32 @@ const buildFribbMapping = async (): Promise<Record<number, FribbTmdbEntry>> => {
   return mapping;
 };
 
-export const getFribbMapping = async (): Promise<
-  Record<number, FribbTmdbEntry>
-> => {
-  const now = Date.now();
-  if (cachedFribbMapping && cachedFribbMapping.expiresAt > now) {
-    return cachedFribbMapping.value;
-  }
+export const getFribbRawList = (): Promise<FribbMappingItem[]> =>
+  shareResolved(
+    () => sharedFribbRawList,
+    (value) => {
+      sharedFribbRawList = value;
+    },
+    loadFribbRawListCached,
+  );
 
-  if (!inflightFribbMapping) {
-    inflightFribbMapping = buildFribbMapping()
-      .then((value) => {
-        cachedFribbMapping = {
-          value,
-          expiresAt: Date.now() + FRIBB_MEMORY_TTL_MS,
-        };
-        return value;
-      })
-      .finally(() => {
-        inflightFribbMapping = null;
-      });
-  }
+export const getFribbAnimeList = (): Promise<FribbAnimeRow[]> =>
+  shareResolved(
+    () => sharedFribbList,
+    (value) => {
+      sharedFribbList = value;
+    },
+    loadFribbAnimeListCached,
+  );
 
-  return inflightFribbMapping;
-};
+export const getFribbMapping = (): Promise<Record<number, FribbTmdbEntry>> =>
+  shareResolved(
+    () => sharedFribbMapping,
+    (value) => {
+      sharedFribbMapping = value;
+    },
+    buildFribbMappingCached,
+  );
 
 export const getTmdbIdFromFribb = async (
   anilistId: number,

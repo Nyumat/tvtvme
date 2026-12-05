@@ -5,7 +5,9 @@ const TAG = "RemotePlaybackController";
 
 type CastSession = {
   loadMedia: (
-    request: { media: { contentId: string; contentType: string; streamType: string } },
+    request: {
+      media: { contentId: string; contentType: string; streamType: string };
+    },
     success: () => void,
     error: (err: unknown) => void,
   ) => void;
@@ -124,7 +126,8 @@ export class RemotePlaybackController {
               },
             },
             () => resolve(),
-            (err) => reject(err instanceof Error ? err : new Error(String(err))),
+            (err) =>
+              reject(err instanceof Error ? err : new Error(String(err))),
           );
         },
         (err) => reject(err instanceof Error ? err : new Error(String(err))),
@@ -176,7 +179,8 @@ export class RemotePlaybackController {
       script.async = true;
       script.dataset.moviCast = "true";
       script.onload = () => resolve();
-      script.onerror = () => reject(new Error("Failed to load Cast sender SDK"));
+      script.onerror = () =>
+        reject(new Error("Failed to load Cast sender SDK"));
       document.head.appendChild(script);
     });
   }

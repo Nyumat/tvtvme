@@ -10,6 +10,9 @@ export interface WatchlistItem {
   userId: string;
   contentId: number;
   mediaType: "movie" | "tv";
+  contentCatalog?: "tmdb" | "anime";
+  anilistId?: number | null;
+  tmdbId?: number | null;
   status: WatchlistStatus;
   lastWatchedSeason: number | null;
   lastWatchedEpisode: number | null;

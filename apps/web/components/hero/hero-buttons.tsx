@@ -1,6 +1,7 @@
 "use client";
 
-import { fetchSeasonDetails } from "@/components/tvshow/tvshow-api";
+import { notifyPlaybackPrefetchIntent } from "@/lib/player/prefetch-policy";
+
 import { MalListPopoverButton } from "@/components/media/mal-list-popover-button";
 import { WatchlistButton } from "@/components/watchlist/watchlist";
 import { pages } from "@/config/pages";
@@ -18,6 +19,7 @@ import {
 import { resolveTvDetailCatalogFromPathname } from "@/lib/tv-detail-catalog";
 import { useTvDetailCatalog } from "@/hooks/use-tv-detail-catalog";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
+import { tvPlayTargetQueryOptions } from "@/lib/playback/tv-play-target-query";
 import { useMediaDetailTabStore } from "@/lib/stores/media-detail-tab-store";
 import {
   formatTvWatchLabel,
@@ -37,6 +39,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Youtube } from "lucide-react";
+import { navigateToHref } from "@/lib/view-transitions";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { useRef } from "react";
 interface HeroButtonsProps {
@@ -78,6 +82,7 @@ export function HeroButtons({
   } = useEpisodeStore();
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
   const watchClickGenerationRef = useRef(0);
   const catalog = useTvDetailCatalog();
   const hasAnilistId = typeof anilistId === "number" && anilistId > 0;
@@ -114,6 +119,23 @@ export function HeroButtons({
     (isTvWatchlistResume(watchTarget, watchlistItem) ||
       tvPlaybackResume ||
       watchTarget.source === "progress");
+  const coordsWatchTarget =
+    isHydrated && watchTarget && isTvCoordsWatchTarget(watchTarget)
+      ? watchTarget
+      : null;
+  const coordsPlayTarget = useQuery({
+    ...tvPlayTargetQueryOptions(queryClient, {
+      contentId,
+      pagePathname: pathname,
+      coords: coordsWatchTarget
+        ? {
+            seasonNumber: coordsWatchTarget.seasonNumber,
+            episodeNumber: coordsWatchTarget.episodeNumber,
+          }
+        : null,
+    }),
+    enabled: coordsWatchTarget != null,
+  }).data;
   const showEpisodeList = () => {
     const id = resolveTvDetailRouteId(pathname, contentId);
     const catalogRoot =
@@ -145,7 +167,7 @@ export function HeroButtons({
     };
 
     if (pathname !== basePath) {
-      router.push(basePath);
+      navigateToHref(router, basePath);
       window.setTimeout(scrollToEpisodePanel, 100);
       return;
     }
@@ -172,26 +194,30 @@ export function HeroButtons({
     let seasonEpisodes: Episode[] | undefined;
 
     if (isTvCoordsWatchTarget(watchTarget)) {
-      const seasonData = await fetchSeasonDetails(
-        String(contentId),
-        watchTarget.seasonNumber,
-      );
+      const playTarget = await queryClient
+        .fetchQuery(
+          tvPlayTargetQueryOptions(queryClient, {
+            contentId,
+            pagePathname: pathname,
+            coords: {
+              seasonNumber: watchTarget.seasonNumber,
+              episodeNumber: watchTarget.episodeNumber,
+            },
+          }),
+        )
+        .catch(() => null);
       if (isStale()) {
         return;
       }
 
-      const resolvedEpisode = seasonData?.episodes?.find(
-        (item) => item.episode_number === watchTarget.episodeNumber,
-      );
-
-      if (!resolvedEpisode) {
+      if (playTarget?.kind !== "ready") {
         showEpisodeList();
         return;
       }
 
-      episode = resolvedEpisode;
-      targetSeasonNumber = watchTarget.seasonNumber;
-      seasonEpisodes = seasonData?.episodes;
+      episode = playTarget.episode;
+      targetSeasonNumber = playTarget.seasonNumber;
+      seasonEpisodes = playTarget.seasonEpisodes;
     } else {
       episode = watchTarget.episode;
       targetSeasonNumber = watchTarget.seasonNumber;
@@ -331,11 +357,39 @@ export function HeroButtons({
     );
   };
 
+  const onPlaybackIntent = () => {
+    // A resume button may target a different episode than the one currently shown.
+    if (
+      mediaType === "tv" &&
+      (!watchTarget ||
+        !isSameTvWatchTarget(
+          watchTarget,
+          useEpisodeStore.getState(),
+          contentId,
+        ))
+    )
+      return;
+    notifyPlaybackPrefetchIntent();
+  };
+
   const getWatchButtonText = () => {
     if (isUpcoming) {
       return "Coming Soon";
     }
     if (mediaType === "tv") {
+      if (coordsWatchTarget && coordsPlayTarget) {
+        return coordsPlayTarget.kind === "ready"
+          ? formatTvWatchLabel(
+              {
+                source: "selection",
+                episode: coordsPlayTarget.episode,
+                seasonNumber: coordsPlayTarget.seasonNumber,
+              },
+              undefined,
+              { resume: coordsPlayTarget.resume },
+            )
+          : "Episodes";
+      }
       if (watchTarget) {
         return formatTvWatchLabel(watchTarget, undefined, {
           resume: tvResume,
@@ -391,6 +445,9 @@ export function HeroButtons({
       ) : (
         <button
           type="button"
+          onPointerEnter={onPlaybackIntent}
+          onFocus={onPlaybackIntent}
+          onPointerDown={onPlaybackIntent}
           onClick={handleWatchClick}
           className={watchButtonClassName}
         >
@@ -412,6 +469,19 @@ export function HeroButtons({
         <WatchlistButton
           contentId={contentId}
           mediaType={mediaType}
+          contentCatalog={
+            pathname.startsWith("/anime/")
+              ? "anime"
+              : pathname.startsWith("/tvshows/")
+                ? "tmdb"
+                : undefined
+          }
+          anilistId={
+            pathname.startsWith("/anime/")
+              ? (anilistId ?? defaultAnilistId ?? contentId)
+              : undefined
+          }
+          tmdbId={pathname.startsWith("/tvshows/") ? contentId : undefined}
           variant="outline"
           size="default"
           className="backdrop-blur-md bg-white/10 border border-white/30 text-white hover:bg-white/20 hover:border-white/40"

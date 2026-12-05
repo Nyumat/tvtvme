@@ -1,5 +1,6 @@
 import { auth } from "@/auth";
 import { db, watchlist } from "@/db";
+import { catalogFieldsForWrite } from "@/lib/content/content-catalog";
 import { scrobbleToMal } from "@/lib/mal/sync";
 import { eq, and } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
@@ -8,6 +9,9 @@ import { z } from "zod";
 const addWatchlistItemSchema = z.object({
   contentId: z.number().int().positive(),
   mediaType: z.enum(["movie", "tv"]),
+  contentCatalog: z.enum(["tmdb", "anime"]).optional(),
+  anilistId: z.number().int().positive().optional(),
+  tmdbId: z.number().int().positive().optional(),
   status: z
     .enum(["watching", "plan_to_watch", "on_hold", "dropped", "completed"])
     .optional(),
@@ -67,12 +71,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const catalogFields = catalogFieldsForWrite({
+      mediaType: validatedData.mediaType,
+      contentId: validatedData.contentId,
+      contentCatalog: validatedData.contentCatalog,
+      anilistId: validatedData.anilistId,
+      tmdbId: validatedData.tmdbId,
+    });
+
     const [newItem] = await db
       .insert(watchlist)
       .values({
         userId: session.user.id,
         contentId: validatedData.contentId,
         mediaType: validatedData.mediaType,
+        contentCatalog: catalogFields.contentCatalog,
+        anilistId: catalogFields.anilistId,
+        tmdbId: catalogFields.tmdbId,
         status: validatedData.status || "watching",
       })
       .returning();

@@ -1,23 +1,30 @@
 "use client";
 
 import type { YouTubePlayer } from "@/components/hero/youtube-types";
-import type { VideasyTrailerStreamStatus } from "@/hooks/use-videasy-trailer-stream";
-import { useVideasyTrailerStream } from "@/hooks/use-videasy-trailer-stream";
 import { useAdblockGateAction } from "@/components/providers/adblock-gate-provider";
+import { useMediaVideosQuery } from "@/hooks/use-media-videos-query";
 import {
-  extractVideoRowsFromMediaVideos,
-  selectPrimaryTrailerKey,
-} from "@/lib/select-primary-trailer-video";
+  prefetchTrailerStream,
+  useImdbTrailerStream,
+} from "@/hooks/use-imdb-trailer-stream";
+import {
+  detailHeroCanOfferTrailer,
+  extractDetailHeroTrailerVideos,
+  readDetailHeroImdbStreamSource,
+  resolveDetailHeroYoutubeTrailerKey,
+} from "@/lib/detail-hero-trailer";
 import { useEpisodeStore } from "@/lib/stores/episode-store";
-import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
-import { useFeatureFlags } from "@/components/providers/feature-flags-provider";
-import type { Episode, MediaItem } from "@/lib/domain/typings";
+import type { MediaItem } from "@/lib/domain/typings";
 import { isTVShow } from "@/lib/domain/typings";
 import { LegacyAnimationControls, useAnimation } from "framer-motion";
 import { stabilizeScrollTop } from "@/components/layout/route-scroll-reset";
 import { hasPlayIntent } from "@/lib/playback/detail-autoplay-href";
 import { usePlayIntentStore } from "@/lib/stores/play-intent-store";
-import { withPageTvApiPath } from "@/lib/tv-detail-catalog";
+import { tvPlayTargetQueryOptions } from "@/lib/playback/tv-play-target-query";
+import { resolveEpisodeAnimeSelection } from "@/lib/anime/episode-playback-source";
+import { useFeatureFlagsReady } from "@/components/providers/feature-flags-provider";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -28,29 +35,15 @@ import {
   useState,
 } from "react";
 import type { WatchlistItem } from "@/lib/domain/watchlist";
+import type { TrailerPickRow } from "@/lib/select-primary-trailer-video";
 import { useLocalTvWatchCoords } from "@/hooks/use-local-tv-watch-coords";
 import {
   hasTvAutoplayEligibility,
+  isTvCoordsWatchTarget,
+  linkedEpisodeCoords,
+  resolveTvWatchTarget,
   type LocalTvWatchCoords,
 } from "@/lib/tv-watch-target";
-
-const readImdbIdFromMediaItem = (
-  item: MediaItem | undefined,
-): string | undefined => {
-  if (!item) {
-    return undefined;
-  }
-  const fromExternal = (item as { external_ids?: { imdb_id?: string } })
-    .external_ids?.imdb_id;
-  if (typeof fromExternal === "string" && fromExternal.startsWith("tt")) {
-    return fromExternal;
-  }
-  const fromRoot = (item as { imdb_id?: string }).imdb_id;
-  if (typeof fromRoot === "string" && fromRoot.startsWith("tt")) {
-    return fromRoot;
-  }
-  return undefined;
-};
 
 export interface UseMediaHeroState {
   currentItemIndex: number;
@@ -90,11 +83,13 @@ export interface UseMediaHeroReturn
   extends UseMediaHeroState,
     UseMediaHeroComputed,
     UseMediaHeroActions {
-  videasyTrailerUrl: string | null;
-  videasyTrailerHlsUrl: string | null;
-  videasyTrailerStatus: VideasyTrailerStreamStatus;
-  handleVideasyStreamError: () => void;
   canPlayTrailer: boolean;
+  trailerVideos: TrailerPickRow[];
+  youtubeTrailerKey: string | undefined;
+  imdbMp4Url: string | null;
+  imdbHlsUrl: string | null;
+  handleImdbStreamError: () => void;
+  isImdbTrailerLoading: boolean;
 }
 
 export const useMediaHero = ({
@@ -111,20 +106,17 @@ export const useMediaHero = ({
   const [currentItemIndex, setCurrentItemIndex] = useState<number>(0);
   const [isPlayingVideo, setIsPlayingVideo] = useState<boolean>(false);
   const [isPlayingTrailer, setIsPlayingTrailer] = useState<boolean>(false);
-  const [isActiveHeroSlide, setIsActiveHeroSlide] = useState<boolean>(true);
   const [youtubePlayer, setYoutubePlayer] = useState<YouTubePlayer>(null);
   const historyLength =
     typeof window !== "undefined" ? window.history.length : 2;
   const controls = useAnimation();
   const gateAction = useAdblockGateAction();
+  const queryClient = useQueryClient();
+  const flagsReady = useFeatureFlagsReady();
 
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const autoplayHandledRef = useRef(false);
-  const disableHeroTrailers = useAppSettingsStore(
-    (state) => state.disableHeroTrailers,
-  );
-  const featureFlags = useFeatureFlags();
 
   useEffect(() => {
     autoplayHandledRef.current = false;
@@ -154,25 +146,6 @@ export const useMediaHero = ({
   );
   const localTvCoords = useLocalTvWatchCoords(currentItem?.id ?? 0);
 
-  useEffect(() => {
-    if (noSlide || isWatch) {
-      setIsActiveHeroSlide(true);
-      return;
-    }
-
-    setIsActiveHeroSlide(false);
-    const timer = window.setTimeout(() => {
-      setIsActiveHeroSlide(true);
-    }, 800);
-
-    return () => window.clearTimeout(timer);
-  }, [currentItemIndex, isWatch, noSlide]);
-
-  const imdbId = useMemo(
-    () => readImdbIdFromMediaItem(currentItem),
-    [currentItem],
-  );
-
   const mediaType = useMemo((): "tv" | "movie" | undefined => {
     if (passedMediaType) return passedMediaType;
     if (pathname.includes("/tvshows/")) return "tv";
@@ -186,29 +159,85 @@ export const useMediaHero = ({
     return undefined;
   }, [passedMediaType, pathname, media, currentItemIndex]);
 
-  const videasyEnabled =
-    !disableHeroTrailers &&
-    !featureFlags.staticHeroBackdrops &&
-    (mediaType === "movie" || mediaType === "tv") &&
-    !isPlayingVideo &&
-    isActiveHeroSlide &&
-    Boolean(imdbId);
+  const initialTrailerVideos = useMemo(
+    () => extractDetailHeroTrailerVideos(currentItem?.videos),
+    [currentItem?.videos],
+  );
+
+  const videosQueryEnabled = Boolean(
+    mediaType && currentItem?.id && Number.isInteger(currentItem.id),
+  );
+
+  const trailerVideosQuery = useMediaVideosQuery(
+    mediaType ?? "movie",
+    currentItem?.id ?? 0,
+    initialTrailerVideos,
+    videosQueryEnabled,
+  );
+
+  const trailerVideos = trailerVideosQuery.data ?? initialTrailerVideos;
+
+  const youtubeTrailerKey = useMemo(
+    () => resolveDetailHeroYoutubeTrailerKey(currentItem, trailerVideos),
+    [currentItem, trailerVideos],
+  );
+
+  const imdbStreamSource = useMemo(
+    () => readDetailHeroImdbStreamSource(currentItem, mediaType),
+    [currentItem, mediaType],
+  );
+
+  // YouTube used to skip this fetch. The file is the hero backdrop, and the
+  // fallback when an embed errors.
+  const wantsImdbStream = Boolean(imdbStreamSource);
+
+  useEffect(() => {
+    if (!videosQueryEnabled || !wantsImdbStream || !imdbStreamSource) {
+      return;
+    }
+    prefetchTrailerStream(imdbStreamSource);
+  }, [videosQueryEnabled, wantsImdbStream, imdbStreamSource]);
+
+  const imdbStreamEnabled = wantsImdbStream;
 
   const {
-    mp4Url: videasyTrailerUrl,
-    hlsUrl: videasyTrailerHlsUrl,
-    status: videasyTrailerStatus,
-    handleStreamError: handleVideasyStreamError,
-  } = useVideasyTrailerStream(
-    imdbId ? { kind: "stream", imdbId } : undefined,
-    videasyEnabled,
+    mp4Url: imdbMp4Url,
+    hlsUrl: imdbHlsUrl,
+    status: imdbStreamStatus,
+    handleStreamError: handleImdbStreamError,
+  } = useImdbTrailerStream(imdbStreamSource, imdbStreamEnabled, {
+    initialStreamDelayMs: isPlayingTrailer ? 0 : 2500,
+  });
+
+  const isImdbTrailerLoading =
+    isPlayingTrailer &&
+    !youtubeTrailerKey &&
+    imdbStreamStatus === "loading" &&
+    !imdbMp4Url &&
+    !imdbHlsUrl;
+
+  const canPlayTrailer = useMemo(
+    () =>
+      detailHeroCanOfferTrailer({
+        youtubeKey: youtubeTrailerKey,
+        streamSource: imdbStreamSource,
+        imdbStreamReady: imdbStreamStatus === "ready",
+        imdbHasStream: Boolean(imdbMp4Url || imdbHlsUrl),
+      }),
+    [
+      youtubeTrailerKey,
+      imdbStreamSource,
+      imdbStreamStatus,
+      imdbMp4Url,
+      imdbHlsUrl,
+    ],
   );
 
   const startPlayback = useCallback(() => {
     setIsPlayingTrailer(false);
     setIsPlayingVideo(true);
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("nyumatflix:watch-intent"));
+      window.dispatchEvent(new Event("tvtvme:watch-intent"));
     }
     onPlaybackStart?.();
   }, [onPlaybackStart]);
@@ -244,13 +273,10 @@ export const useMediaHero = ({
       !urlAutoplay && typeof window !== "undefined" && hasPlayIntent(pathname);
     const shouldAutoplay = urlAutoplay || storeIntent;
     if (!shouldAutoplay || !isWatch || autoplayHandledRef.current) return;
-    if (!watchlistResolved) return;
+    if (!watchlistResolved || !flagsReady) return;
 
-    let timer: ReturnType<typeof setTimeout> | null = null;
     let stabilize: { cancel: () => void } | null = null;
     let cancelled = false;
-
-    let seasonAbort: AbortController | null = null;
 
     const stripAutoplayParam = () => {
       autoplayHandledRef.current = true;
@@ -267,6 +293,9 @@ export const useMediaHero = ({
       const isTvAutoplay = passedMediaType === "tv" && currentItem;
       const tvLocalCoords: LocalTvWatchCoords | null =
         currentItem && localTvCoords ? localTvCoords : null;
+      const playbackCoords =
+        (urlAutoplay ? linkedEpisodeCoords(searchParams) : null) ??
+        tvLocalCoords;
 
       if (isTvAutoplay && !urlAutoplay && storeIntent) {
         const pending = usePlayIntentStore.getState().target;
@@ -278,134 +307,79 @@ export const useMediaHero = ({
 
       if (
         isTvAutoplay &&
-        !hasTvAutoplayEligibility(watchlistItem, tvLocalCoords)
+        !hasTvAutoplayEligibility(watchlistItem, playbackCoords)
       ) {
         stripAutoplayParam();
         return;
       }
 
       if (isTvAutoplay) {
-        seasonAbort = new AbortController();
-        try {
-          const progressSeason =
-            watchlistItem?.lastWatchedSeason ??
-            tvLocalCoords?.seasonNumber ??
-            null;
-          const progressEpisode =
-            watchlistItem?.lastWatchedEpisode ??
-            tvLocalCoords?.episodeNumber ??
-            null;
-          const nextEpisodePath = withPageTvApiPath(
-            `/api/tv/${currentItem.id}/next-episode`,
-            pathname,
-          );
-          const nextEpisodeUrl = new URL(
-            nextEpisodePath,
-            window.location.origin,
-          );
-          if (progressSeason != null) {
-            nextEpisodeUrl.searchParams.set(
-              "lastWatchedSeason",
-              String(progressSeason),
+        const episodeState = useEpisodeStore.getState();
+        const watchTarget = resolveTvWatchTarget(
+          currentItem.id,
+          episodeState,
+          watchlistItem,
+          null,
+          null,
+          playbackCoords,
+        );
+
+        if (watchTarget?.source !== "selection") {
+          const coords =
+            watchTarget && isTvCoordsWatchTarget(watchTarget)
+              ? {
+                  seasonNumber: watchTarget.seasonNumber,
+                  episodeNumber: watchTarget.episodeNumber,
+                }
+              : null;
+          const target = await queryClient
+            .fetchQuery(
+              tvPlayTargetQueryOptions(queryClient, {
+                contentId: currentItem.id,
+                pagePathname: pathname,
+                coords,
+              }),
+            )
+            .catch(() => null);
+          if (cancelled) return;
+
+          if (target?.kind !== "ready") {
+            stripAutoplayParam();
+            toast.message(
+              target?.kind === "caught-up"
+                ? "You're all caught up. Pick an episode to rewatch."
+                : "Couldn't find your episode. Pick one from the list.",
             );
-          }
-          if (progressEpisode != null) {
-            nextEpisodeUrl.searchParams.set(
-              "lastWatchedEpisode",
-              String(progressEpisode),
-            );
-          }
-          const nextEpisodeRes = await fetch(nextEpisodeUrl.toString(), {
-            signal: seasonAbort.signal,
-          });
-          if (!nextEpisodeRes.ok) {
             return;
           }
 
-          const nextEpisodeData = (await nextEpisodeRes.json()) as {
-            episodeInfo?: {
-              nextUnwatchedEpisode?: {
-                seasonNumber: number;
-                episodeNumber: number;
-              } | null;
-            } | null;
-          };
-
-          if (cancelled) {
-            return;
-          }
-
-          const nextCoords =
-            nextEpisodeData.episodeInfo?.nextUnwatchedEpisode ?? null;
-          if (!nextCoords) {
-            return;
-          }
-
-          const seasonPath = withPageTvApiPath(
-            `/api/tv/${currentItem.id}/season/${nextCoords.seasonNumber}`,
-            pathname,
+          const embeddedSelection = resolveEpisodeAnimeSelection(
+            target.episode,
+            { animeSeasonNumber: target.seasonNumber },
           );
-          const seasonRes = await fetch(seasonPath, {
-            signal: seasonAbort.signal,
-          });
-          if (!seasonRes.ok) {
-            return;
-          }
-
-          const seasonData = (await seasonRes.json()) as {
-            episodes?: Episode[];
-          };
-          if (cancelled) {
-            return;
-          }
-
-          if (
-            !Array.isArray(seasonData.episodes) ||
-            seasonData.episodes.length === 0
-          ) {
-            return;
-          }
-
-          const selectedEpisode =
-            seasonData.episodes.find(
-              (episode) => episode.episode_number === nextCoords.episodeNumber,
-            ) ?? seasonData.episodes[0];
-
-          if (!selectedEpisode) {
-            return;
-          }
-
-          useEpisodeStore
-            .getState()
-            .setSelectedEpisode(
-              selectedEpisode,
-              currentItem.id.toString(),
-              nextCoords.seasonNumber,
-              undefined,
-              false,
-              seasonData.episodes,
-            );
-        } catch {
-          void 0;
+          episodeState.setSelectedEpisode(
+            target.episode,
+            currentItem.id.toString(),
+            target.seasonNumber,
+            embeddedSelection?.animeInfo,
+            true,
+            target.seasonEpisodes,
+            embeddedSelection?.mapping,
+          );
         }
       }
 
       if (cancelled) return;
 
-      timer = setTimeout(() => {
-        if (cancelled) return;
-        autoplayHandledRef.current = true;
-        handleWatch({ skipAdblockCheck: true });
-        stripAutoplayParam();
-        stabilize = stabilizeScrollTop();
-      }, 500);
+      autoplayHandledRef.current = true;
+      handleWatch({ skipAdblockCheck: true });
+      stripAutoplayParam();
+      stabilize = stabilizeScrollTop();
     };
 
     void maybeAutoplay();
     return () => {
       cancelled = true;
-      seasonAbort?.abort();
-      if (timer) clearTimeout(timer);
       stabilize?.cancel();
     };
   }, [
@@ -418,50 +392,24 @@ export const useMediaHero = ({
     handleWatch,
     watchlistItem,
     watchlistResolved,
+    flagsReady,
     localTvCoords,
+    queryClient,
   ]);
 
   const handlePlayTrailer = useCallback(() => {
-    const rows = extractVideoRowsFromMediaVideos(currentItem?.videos);
-    const ytKey = selectPrimaryTrailerKey(rows);
-    const hasVideasy =
-      videasyTrailerStatus === "ready" &&
-      (Boolean(videasyTrailerUrl?.length) ||
-        Boolean(videasyTrailerHlsUrl?.length));
-    if (!ytKey && !hasVideasy) {
+    if (!canPlayTrailer) {
       return;
     }
 
     setIsPlayingTrailer(true);
-  }, [
-    currentItem,
-    videasyTrailerHlsUrl,
-    videasyTrailerStatus,
-    videasyTrailerUrl,
-  ]);
+  }, [canPlayTrailer]);
 
   const handleTrailerEnded = useCallback(() => {
     onPlaybackStop?.();
     setIsPlayingTrailer(false);
     setIsPlayingVideo(false);
   }, [onPlaybackStop]);
-
-  const canPlayTrailer = useMemo(() => {
-    const rows = extractVideoRowsFromMediaVideos(currentItem?.videos);
-    if (selectPrimaryTrailerKey(rows)) {
-      return true;
-    }
-    return (
-      videasyTrailerStatus === "ready" &&
-      (Boolean(videasyTrailerUrl?.length) ||
-        Boolean(videasyTrailerHlsUrl?.length))
-    );
-  }, [
-    currentItem,
-    videasyTrailerHlsUrl,
-    videasyTrailerStatus,
-    videasyTrailerUrl,
-  ]);
 
   return {
     currentItemIndex,
@@ -477,11 +425,13 @@ export const useMediaHero = ({
     handlePlayTrailer,
     handleTrailerEnded,
     setYoutubePlayer,
-    videasyTrailerUrl,
-    videasyTrailerHlsUrl,
-    videasyTrailerStatus,
-    handleVideasyStreamError,
     canPlayTrailer,
+    trailerVideos,
+    youtubeTrailerKey,
+    imdbMp4Url,
+    imdbHlsUrl,
+    handleImdbStreamError,
+    isImdbTrailerLoading,
   };
 };
 

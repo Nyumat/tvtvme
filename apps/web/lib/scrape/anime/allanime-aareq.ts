@@ -6,6 +6,7 @@
  * IV = sha256(epoch:buildId:qh:ts:k)[:12]. Persisted episode hashes 404; POST the
  * full GraphQL document with extensions.{k,aaReq}.
  */
+import { match } from "ts-pattern";
 import {
   createCipheriv,
   createDecipheriv,
@@ -27,13 +28,24 @@ const ALLANIME_API_HOSTS = [
 ] as const;
 
 export const ALLANIME_EPISODE_LANE = "k7";
-const FALLBACK_BUILD_ID = "140";
-export const ALLANIME_BOOT_PREFIX = "4X2PsZc2r:";
+const FALLBACK_BUILD_ID = "177";
+export const ALLANIME_BOOT_PREFIX = "I5AgJjIcVH:";
+/** Boot-token message order for the current AllAnime build. */
+export const ALLANIME_BOOT_MESSAGE_PARTS = [
+  "group",
+  "lane",
+  "host",
+  "buildId",
+  "epoch",
+] as const;
+export const ALLANIME_BOOT_MESSAGE_JOIN = "/";
+export const ALLANIME_KEY_GROUP = "mkissa";
+export const ALLANIME_BOOT_HOST = "mkissa.to";
 const LEGACY_MASK_PARAMS = {
-  saltMul: 250,
-  saltAdd: 54,
-  fragMul: 16,
-  fragAdd: 217,
+  saltMul: 20,
+  saltAdd: 73,
+  fragMul: 10,
+  fragAdd: 195,
 } as const;
 
 export type AllanimeMaskParams = {
@@ -41,19 +53,25 @@ export type AllanimeMaskParams = {
   saltAdd: number;
   fragMul: number;
   fragAdd: number;
+  /**
+   * New builds advertise `envXor`, but the live server derives its mask with 0,
+   * so the static value is treated as a decoy. Kept for future builds.
+   */
+  envXor?: number;
 };
 
 export type AllanimeBootTokenOptions = {
   bootPrefix?: string;
   keyGroup?: string;
   host?: string;
-  messageJoin?: ":" | ".";
+  messageJoin?: string;
+  messageParts?: readonly string[];
 };
 export const ALLANIME_FALLBACK_MASK_PARTS = [
-  "VfAQPinN3/Q=",
-  "R7d6L9MUgM8=",
-  "unPepPUGy18=",
-  "XXGHwHlzibA=",
+  "yWOoNgubFtM=",
+  "KSFXIy3z700=",
+  "wnO0Sm9WX3A=",
+  "aFA1PCbg7Dg=",
 ] as const;
 
 export const ALLANIME_EPISODE_QUERY_FALLBACK =
@@ -79,7 +97,8 @@ type CachedCrypto = {
   query: string;
   lane: string;
   bootPrefix: string;
-  bootMessageJoin: ":" | ".";
+  bootMessageJoin: string;
+  bootMessageParts: readonly string[];
   maskParams: AllanimeMaskParams;
 };
 
@@ -87,7 +106,8 @@ type AllanimeChunkCrypto = {
   buildId: string;
   maskParts: readonly string[];
   bootPrefix: string;
-  bootMessageJoin: ":" | ".";
+  bootMessageJoin: string;
+  bootMessageParts: readonly string[];
   maskParams: AllanimeMaskParams;
 };
 
@@ -138,7 +158,8 @@ export const deriveAllanimeMaskKey = (
       key[index] =
         (bytes[offset] ?? 0) ^
         (seed[index] ?? 0) ^
-        ((part * params.fragMul + offset * params.fragAdd) & 255);
+        ((part * params.fragMul + offset * params.fragAdd) & 255) ^
+        ((params.envXor ?? 0) & 255);
     }
   }
   return key;
@@ -169,14 +190,28 @@ export const buildAllanimeBootToken = (
   const bootPrefix = options.bootPrefix ?? ALLANIME_BOOT_PREFIX;
   const keyGroup = options.keyGroup ?? MKISSA_KEY_GROUP;
   const host = options.host ?? MKISSA_HOST;
-  const join = options.messageJoin ?? ".";
+  const join = options.messageJoin ?? ALLANIME_BOOT_MESSAGE_JOIN;
+  const parts = options.messageParts ?? ALLANIME_BOOT_MESSAGE_PARTS;
   const inner = createHmac("sha256", maskKey)
     .update(`${bootPrefix}${buildId}`)
     .digest();
-  const message =
-    join === ":"
-      ? [lane, buildId, keyGroup, host, String(epoch)].join(":")
-      : [keyGroup, host, lane, buildId, String(epoch)].join(".");
+
+  let message: string;
+  if (join === ".") {
+    message = [keyGroup, host, lane, buildId, String(epoch)].join(".");
+  } else if (join === ":") {
+    message = [lane, buildId, keyGroup, host, String(epoch)].join(":");
+  } else {
+    const values: Record<string, string> = {
+      group: keyGroup,
+      lane,
+      host,
+      buildId,
+      epoch: String(epoch),
+    };
+    message = parts.map((part) => values[part] ?? "").join(join);
+  }
+
   return createHmac("sha256", inner).update(message).digest("hex");
 };
 
@@ -486,6 +521,7 @@ const discoverModernAllanimeChunkLiterals = (
     maskParts,
     bootPrefix,
     bootMessageJoin,
+    bootMessageParts: ALLANIME_BOOT_MESSAGE_PARTS,
     maskParams: {
       saltMul: Number(mfMatch[1]),
       saltAdd: Number(mfMatch[2]),
@@ -498,6 +534,138 @@ const discoverModernAllanimeChunkLiterals = (
 export const isAllanimeCryptoChunk = (chunkJs: string): boolean =>
   chunkJs.includes("x-aa-boot") ||
   chunkJs.includes("client-crypto/v1/bootstrap");
+
+/**
+ * Current AllAnime build obfuscation (`tu` string table, `Un`/`At`/`cr`
+ * decoders, rotated table, `vm` mask array, `$f` meta object, `md` build id).
+ * The mask is derived with envXor = 0 (the advertised value is a decoy).
+ */
+const discoverNextAllanimeChunkLiterals = (
+  chunkJs: string,
+): AllanimeChunkCrypto | null => {
+  try {
+    const tableFn = chunkJs.match(
+      /function\s+(\w+)\(\)\{const e=\[([\s\S]*?)\];return\s+\1=function\(\)\{return e\},\1\(\)\}/,
+    );
+    if (!tableFn?.[1] || !tableFn[2]) {
+      return null;
+    }
+    const tableName = tableFn[1];
+    const table = eval(`[${tableFn[2]}]`) as unknown;
+    if (!Array.isArray(table)) {
+      return null;
+    }
+    const strings = table.map(String);
+
+    const un = chunkJs.match(
+      /function\s+(\w+)\(e,t\)\{return e=e-\(([^)]*)\),(\w+)\(\)\[e\]\}/,
+    );
+    if (!un?.[1] || !un[2]) {
+      return null;
+    }
+    const unOffset = Number(eval(un[2]));
+    if (!Number.isFinite(unOffset)) {
+      return null;
+    }
+
+    const at = chunkJs.match(
+      /function\s+(\w+)\(e,t\)\{return \w+\(t- -(\d+)\)\}/,
+    );
+    const cr = chunkJs.match(
+      /function\s+(\w+)\(e,t\)\{return \w+\(t-\{_\w+:(\d+)\}\._\w+\)\}/,
+    );
+    if (!at?.[1] || !cr?.[1]) {
+      return null;
+    }
+    const atName = at[1];
+    const crName = cr[1];
+    const atOffset = Number(at[2]);
+    const crOffset = Number(cr[2]);
+
+    const rot = chunkJs.match(
+      new RegExp(
+        `\\((function\\(e,t\\)\\{[\\s\\S]*?\\})\\)\\(${tableName},([^)]+)\\)`,
+      ),
+    );
+    if (!rot?.[1] || !rot[2]) {
+      return null;
+    }
+
+    const U = (x: number): string => strings[x - unOffset] ?? "";
+    const decodeAt = (_e: number, t: number): string => U(t + atOffset);
+    const decodeCr = (_e: number, t: number): string => U(t - crOffset);
+
+    const runner = new Function(
+      "table",
+      "Un",
+      `function ${tableName}(){ return table; }\n${rot[1]}(${tableName}, ${rot[2]});`,
+    ) as (table: string[], un: (x: number) => string) => void;
+    runner(strings, (x) => strings[x - unOffset] ?? "");
+
+    const buildMatch = chunkJs.match(
+      new RegExp(`const\\s+\\w+=${crName}\\((\\d+),(\\d+)\\)`),
+    );
+    if (!buildMatch?.[2]) {
+      return null;
+    }
+    const buildId = decodeCr(
+      Number(buildMatch[1]),
+      Number(buildMatch[2]),
+    ).trim();
+    if (!buildId) {
+      return null;
+    }
+
+    const meta = chunkJs.match(
+      /(\w+)=\[([^\]]*)\],\w+=\{v:1,saltMul:(\d+),saltAdd:(\d+),fragMul:(\d+),fragAdd:(\d+),bootPrefix:([^,]+),join:"([^"]*)",parts:\[([^\]]*)\]/,
+    );
+    if (!meta) {
+      return null;
+    }
+
+    const evalExpr = <T>(expr: string): T =>
+      new Function(atName, crName, `return (${expr});`)(
+        decodeAt,
+        decodeCr,
+      ) as T;
+    const evalArray = (body: string): unknown =>
+      new Function(atName, crName, `return [${body}];`)(decodeAt, decodeCr);
+
+    const maskParts = evalArray(meta[2]);
+    if (!Array.isArray(maskParts) || maskParts.length !== 4) {
+      return null;
+    }
+    const validParts = maskParts
+      .map(String)
+      .filter((part) => Buffer.from(part, "base64").length === 8);
+    if (validParts.length !== 4) {
+      return null;
+    }
+
+    const bootPrefix = evalExpr<string>(meta[7]);
+    const messageParts = evalArray(meta[9]);
+    if (!Array.isArray(messageParts)) {
+      return null;
+    }
+
+    return {
+      buildId,
+      maskParts: validParts,
+      bootPrefix,
+      bootMessageJoin: meta[8] || ALLANIME_BOOT_MESSAGE_JOIN,
+      bootMessageParts: messageParts.map(String),
+      maskParams: {
+        saltMul: Number(meta[3]),
+        saltAdd: Number(meta[4]),
+        fragMul: Number(meta[5]),
+        fragAdd: Number(meta[6]),
+        envXor: 0,
+      },
+    };
+  } catch {
+    return null;
+  }
+};
 
 const extractAllanimeWfEntries = (chunkJs: string): string[] => {
   const match = chunkJs.match(/wf=\[([\s\S]*?)\]/);
@@ -590,9 +758,13 @@ const fetchBootstrap = async (
   buildId: string,
   maskKey: Buffer,
   lane: string,
-  boot: Pick<AllanimeChunkCrypto, "bootPrefix" | "bootMessageJoin"> = {
+  boot: Pick<
+    AllanimeChunkCrypto,
+    "bootPrefix" | "bootMessageJoin" | "bootMessageParts"
+  > = {
     bootPrefix: ALLANIME_BOOT_PREFIX,
-    bootMessageJoin: ".",
+    bootMessageJoin: ALLANIME_BOOT_MESSAGE_JOIN,
+    bootMessageParts: ALLANIME_BOOT_MESSAGE_PARTS,
   },
 ): Promise<BootstrapPayload | null> => {
   const currentEpoch = Math.floor(Date.now() / WEEK_MS);
@@ -602,6 +774,9 @@ const fetchBootstrap = async (
     const token = buildAllanimeBootToken(maskKey, buildId, epoch, lane, {
       bootPrefix: boot.bootPrefix,
       messageJoin: boot.bootMessageJoin,
+      messageParts: boot.bootMessageParts,
+      keyGroup: MKISSA_KEY_GROUP,
+      host: MKISSA_HOST,
     });
     try {
       const response = await scrapeFetch(
@@ -708,6 +883,11 @@ const discoverChunkCrypto = async (): Promise<AllanimeChunkCrypto | null> => {
         continue;
       }
 
+      const next = discoverNextAllanimeChunkLiterals(js.text);
+      if (next) {
+        return next;
+      }
+
       const modern = discoverModernAllanimeChunkLiterals(js.text);
       if (modern) {
         return modern;
@@ -721,7 +901,8 @@ const discoverChunkCrypto = async (): Promise<AllanimeChunkCrypto | null> => {
         buildId,
         maskParts,
         bootPrefix: ALLANIME_BOOT_PREFIX,
-        bootMessageJoin: ".",
+        bootMessageJoin: ALLANIME_BOOT_MESSAGE_JOIN,
+        bootMessageParts: ALLANIME_BOOT_MESSAGE_PARTS,
         maskParams: LEGACY_MASK_PARAMS,
       };
     }
@@ -738,7 +919,10 @@ const fetchLiveCrypto = async (): Promise<CachedCrypto | null> => {
   const maskParts = discovered?.maskParts ?? ALLANIME_FALLBACK_MASK_PARTS;
   const maskParams = discovered?.maskParams ?? LEGACY_MASK_PARAMS;
   const bootPrefix = discovered?.bootPrefix ?? ALLANIME_BOOT_PREFIX;
-  const bootMessageJoin = discovered?.bootMessageJoin ?? ".";
+  const bootMessageJoin =
+    discovered?.bootMessageJoin ?? ALLANIME_BOOT_MESSAGE_JOIN;
+  const bootMessageParts =
+    discovered?.bootMessageParts ?? ALLANIME_BOOT_MESSAGE_PARTS;
   const query = ALLANIME_EPISODE_QUERY_FALLBACK;
   const lane = ALLANIME_EPISODE_LANE;
   const maskKey = deriveAllanimeMaskKey(maskParts, buildId, maskParams);
@@ -746,6 +930,7 @@ const fetchLiveCrypto = async (): Promise<CachedCrypto | null> => {
   const bootstrap = await fetchBootstrap(buildId, maskKey, lane, {
     bootPrefix,
     bootMessageJoin,
+    bootMessageParts,
   });
   if (!bootstrap) {
     return null;
@@ -766,6 +951,7 @@ const fetchLiveCrypto = async (): Promise<CachedCrypto | null> => {
     lane,
     bootPrefix,
     bootMessageJoin,
+    bootMessageParts,
     maskParams,
   };
 };
@@ -1038,19 +1224,16 @@ export const fetchAllanimeEpisodeSources = async (variables: {
     Boolean(scrapeProxyUrl()),
   );
 
-  switch (result.kind) {
-    case "ok":
-      return { sourceUrls: result.sourceUrls };
-    case "captcha":
-      throw new Error(result.message);
-    case "error":
-      if (result.lastError) {
-        throw new Error(result.lastError);
+  return match(result)
+    .with({ kind: "ok" }, (ok) => ({ sourceUrls: ok.sourceUrls }))
+    .with({ kind: "captcha" }, (captcha) => {
+      throw new Error(captcha.message);
+    })
+    .with({ kind: "error" }, (failed) => {
+      if (failed.lastError) {
+        throw new Error(failed.lastError);
       }
       return { sourceUrls: [] };
-    default: {
-      const exhaustive: never = result;
-      throw new Error(`Unhandled AllAnime episode result: ${exhaustive}`);
-    }
-  }
+    })
+    .exhaustive();
 };

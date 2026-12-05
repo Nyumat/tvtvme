@@ -1,53 +1,38 @@
 "use client";
 
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
 
-import {
-  clearSignedInLedger,
-  resetGuestLedger,
-} from "@/lib/playback/progress-ledger-facade";
+import { clearSignedInLedger } from "@/lib/playback/progress-ledger-facade";
 import { hydrateSignedInPlaybackLedger } from "@/lib/playback/hydrate-playback-ledger";
-import { hydrateUserSettings } from "@/lib/user/hydrate-user-settings";
-import { useAppSettingsStore } from "@/lib/stores/app-settings-store";
-import { readAmbientGlowClient } from "@/lib/user/ambient-glow-store";
-import {
-  persistCatalogCardStyleClient,
-  readCatalogCardStyleFromDocumentCookie,
-  readDeviceCatalogCardStyle,
-} from "@/lib/user/catalog-card-style-store";
+import { PLAYBACK_PROGRESS_SYNCED_EVENT } from "@/lib/playback/progress-change-events";
+import { queryKeys } from "@/lib/query-keys";
+import { prewarmPersonalizedHome } from "@/lib/personalization/personalized-home-client";
 
 export function StorageHydrationProvider() {
+  const queryClient = useQueryClient();
   const { data: session, status } = useSession();
 
-  // Reconcile the zustand snapshot with whatever the blocking <head> script
-  // restored (cookie/localStorage) before React's first client render. Store
-  // module state is created before that script runs on hard navigations.
   useEffect(() => {
-    const persistedStyle = readDeviceCatalogCardStyle();
-    const persistedGlow = readAmbientGlowClient();
-    const state = useAppSettingsStore.getState();
-    const next: {
-      catalogCardStyle?: typeof state.catalogCardStyle;
-      ambientGlow?: boolean;
-    } = {};
-
-    if (persistedStyle && persistedStyle !== state.catalogCardStyle) {
-      next.catalogCardStyle = persistedStyle;
-    }
-    if (
-      persistedStyle &&
-      readCatalogCardStyleFromDocumentCookie() !== persistedStyle
-    ) {
-      persistCatalogCardStyleClient(persistedStyle);
-    }
-    if (persistedGlow !== null && persistedGlow !== state.ambientGlow) {
-      next.ambientGlow = persistedGlow;
-    }
-    if (Object.keys(next).length > 0) {
-      useAppSettingsStore.setState(next);
-    }
-  }, []);
+    const onSynced = (event: Event) => {
+      const detail: unknown = (event as CustomEvent<unknown>).detail;
+      if (
+        !session?.user?.id ||
+        !detail ||
+        typeof detail !== "object" ||
+        !("userId" in detail) ||
+        detail.userId !== session.user.id
+      )
+        return;
+      // Refresh signed-in home rows only after a successful server save, not
+      // on each local playback tick. Inactive queries are just marked stale.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.watchlist() });
+    };
+    window.addEventListener(PLAYBACK_PROGRESS_SYNCED_EVENT, onSynced);
+    return () =>
+      window.removeEventListener(PLAYBACK_PROGRESS_SYNCED_EVENT, onSynced);
+  }, [queryClient, session?.user?.id]);
 
   useEffect(() => {
     if (status === "loading") {
@@ -57,15 +42,21 @@ export function StorageHydrationProvider() {
     const userId = session?.user?.id;
     if (!userId) {
       clearSignedInLedger();
-      resetGuestLedger();
       return;
     }
 
-    void Promise.all([
-      hydrateSignedInPlaybackLedger(userId),
-      hydrateUserSettings(userId),
-    ]);
-  }, [session?.user?.id, status]);
+    let active = true;
+    const controller = new AbortController();
+    void hydrateSignedInPlaybackLedger(userId, controller.signal)
+      .then(() => {
+        if (active) prewarmPersonalizedHome(queryClient, userId);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [queryClient, session?.user?.id, status]);
 
   return null;
 }

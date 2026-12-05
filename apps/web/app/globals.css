@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+@source not "../public/vendor";
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
@@ -213,19 +215,19 @@
 
   @keyframes search-dialog-in {
     from {
-      transform: translate3d(-50%, calc(-100% - 2rem), 0);
+      transform: translate3d(0, calc(-100% - 2rem), 0);
     }
     to {
-      transform: translate3d(-50%, 0, 0);
+      transform: translate3d(0, 0, 0);
     }
   }
 
   @keyframes search-dialog-out {
     from {
-      transform: translate3d(-50%, 0, 0);
+      transform: translate3d(0, 0, 0);
     }
     to {
-      transform: translate3d(-50%, calc(-100% - 2rem), 0);
+      transform: translate3d(0, calc(-100% - 2rem), 0);
     }
   }
 
@@ -599,6 +601,11 @@ html.ffs-admin-root body {
   }
 }
 
+/* Tailwind has no overflow-anchor utility. The hero uses this so the description toggle does not scroll the page. */
+@utility overflow-anchor-none {
+  overflow-anchor: none;
+}
+
 /* Full viewport width inside index-container (avoids blur-only side pillars when zoomed). */
 @utility index-hero-viewport-bleed {
   position: relative;
@@ -774,6 +781,154 @@ html.ffs-admin-root body {
 .cap-login-widget {
   display: block;
   width: 100%;
+}
+
+/* Route motion: Clean, isolated shared-element morph with smooth page crossfades.
+   Inspired by native HTTP 203 / live-transitions patterns. */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(.media-zoom) {
+  animation-duration: 360ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  overflow: clip;
+  z-index: 50;
+}
+
+::view-transition-old(.media-zoom),
+::view-transition-new(.media-zoom) {
+  animation-duration: 360ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  mix-blend-mode: normal;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+}
+
+::view-transition-group(.nav-forward),
+::view-transition-group(.nav-back),
+::view-transition-group(.nav-lateral),
+::view-transition-group(.nav-query) {
+  animation: none;
+}
+
+::view-transition-old(.nav-forward) {
+  mix-blend-mode: normal;
+  animation: 140ms ease-out both vt-page-fade-out;
+}
+
+::view-transition-new(.nav-forward) {
+  mix-blend-mode: normal;
+  animation: 220ms cubic-bezier(0.2, 0, 0, 1) 60ms both vt-page-fade-in;
+}
+
+::view-transition-old(.nav-back) {
+  mix-blend-mode: normal;
+  animation: 140ms ease-out both vt-page-fade-out;
+}
+
+::view-transition-new(.nav-back) {
+  mix-blend-mode: normal;
+  animation: 260ms cubic-bezier(0.2, 0, 0, 1) both vt-page-fade-in;
+}
+
+::view-transition-old(.nav-lateral) {
+  mix-blend-mode: normal;
+  animation: 140ms ease-out both vt-page-fade-out;
+}
+
+::view-transition-new(.nav-lateral) {
+  mix-blend-mode: normal;
+  animation: 200ms cubic-bezier(0.2, 0, 0, 1) both vt-page-fade-in;
+}
+
+/* Query updates (search, filters, sort) keep the old snapshot fully opaque and
+   fade the new one in over it, so the dark backdrop never shows through. */
+::view-transition-old(.nav-query) {
+  mix-blend-mode: normal;
+  animation: none;
+}
+
+::view-transition-new(.nav-query) {
+  mix-blend-mode: normal;
+  animation: 200ms cubic-bezier(0.2, 0, 0, 1) both vt-page-fade-in;
+}
+
+::view-transition-old(.tab-forward) {
+  animation: 120ms ease-out both vt-page-fade-out;
+}
+
+::view-transition-new(.tab-forward) {
+  animation: 180ms ease-out both vt-page-fade-in;
+}
+
+::view-transition-group(.tab-indicator) {
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  z-index: 60;
+}
+
+::view-transition-old(.tab-indicator),
+::view-transition-new(.tab-indicator) {
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes vt-page-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vt-page-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+::view-transition-group(site-header) {
+  animation: none;
+  z-index: 100;
+}
+
+::view-transition-old(site-header) {
+  display: none;
+}
+
+::view-transition-new(site-header) {
+  animation: none;
+}
+
+/* Keep the footer pinned like the header. Otherwise it joins the `root`
+   snapshot, where its `backdrop-filter` renders blank and it flashes out on
+   same-route tab swaps. */
+::view-transition-group(site-footer) {
+  animation: none;
+  z-index: 100;
+}
+
+::view-transition-old(site-footer) {
+  display: none;
+}
+
+::view-transition-new(site-footer) {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0s !important;
+  }
+}
+
+/* Pause competing micro-animations only while the route is transitioning. */
+html[data-native-view-transition-active="true"] [data-vt-suppress-motion] {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
 }
 
 cap-widget.cap-login {

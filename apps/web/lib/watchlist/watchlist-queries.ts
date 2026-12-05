@@ -1,3 +1,5 @@
+import { match } from "ts-pattern";
+
 import type { WatchlistItem } from "@/lib/domain/watchlist";
 import { queryStaleTime } from "@/lib/cache-policy";
 import { queryKeys } from "@/lib/query-keys";
@@ -20,13 +22,17 @@ export const summarizeWatchlist = (items: WatchlistItem[]): WatchlistSummary =>
   items.reduce(
     (summary, item) => {
       summary.total += 1;
-      if (item.status === "watching") {
-        summary.watching += 1;
-      } else if (item.status === "plan_to_watch" || item.status === "on_hold") {
-        summary.waiting += 1;
-      } else if (item.status === "completed" || item.status === "dropped") {
-        summary.finished += 1;
-      }
+      match(item.status)
+        .with("watching", () => {
+          summary.watching += 1;
+        })
+        .with("plan_to_watch", "on_hold", () => {
+          summary.waiting += 1;
+        })
+        .with("completed", "dropped", () => {
+          summary.finished += 1;
+        })
+        .exhaustive();
       return summary;
     },
     { ...emptySummary },

@@ -31,12 +31,25 @@ import { useSearchRecents } from "@/hooks/use-search-recents";
 import { useSearchPreview } from "@/hooks/use-search-preview";
 import { useAdblockGateAction } from "@/components/providers/adblock-gate-provider";
 import { useSearchDialogStore } from "@/lib/stores/search-dialog-store";
+import { useSearchPageQueryStore } from "@/lib/stores/search-page-query-store";
+import {
+  navigateReplaceWithTransition,
+  navigateToHref,
+} from "@/lib/view-transitions";
 import { cn } from "@/lib/utils";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { ArrowRight, Search, X } from "lucide-react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import {
+  forwardRef,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   getSearchResultHref,
   SearchAutocomplete,
@@ -44,6 +57,7 @@ import {
   type SearchAutocompleteSelection,
 } from "./search-autocomplete";
 import { SearchDialogEmpty } from "./search-dialog-empty";
+import { SearchPageHeroInput } from "./search-page-hero-input";
 import SearchResults from "./search-results";
 
 interface SearchComponentProps {
@@ -70,16 +84,17 @@ interface SearchExperienceProps {
   onResultsVisibleChange?: (hasResults: boolean) => void;
 }
 
-const SEARCH_FORM_CLASSNAME = "relative mx-auto w-full max-w-2xl";
-const SEARCH_INPUT_CLASSNAME =
-  "border-white/10 bg-white/[0.04] shadow-none backdrop-blur-sm placeholder:text-muted-foreground/70 focus-visible:border-white/15 focus-visible:bg-white/[0.06] focus-visible:ring-1 focus-visible:ring-white/10 focus-visible:ring-offset-0";
+/**
+ * Legacy catalog search styling (people board, etc.). The /search page uses
+ * {@link SearchPageHeroInput} instead, matching p-stream's rounded-[28px] bar.
+ */
+export const CATALOG_SEARCH_FORM_CLASSNAME = "relative w-full max-w-2xl";
+export const CATALOG_SEARCH_INPUT_CLASSNAME =
+  "h-14 w-full rounded-xl border border-white/10 bg-white/[0.04] py-3.5 pl-12 pr-12 text-base text-foreground shadow-none backdrop-blur-sm transition-all duration-200 placeholder:text-muted-foreground/70 hover:border-white/15 hover:bg-white/[0.06] focus-visible:border-white/15 focus-visible:bg-white/[0.06] focus-visible:ring-1 focus-visible:ring-white/10 focus-visible:ring-offset-0 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden";
 
-const SEARCH_DIALOG_SPRING = {
-  type: "spring" as const,
-  stiffness: 320,
-  damping: 32,
-  mass: 0.9,
-};
+export const SEARCH_PAGE_FORM_CLASSNAME =
+  "relative mx-auto w-full max-w-[600px]";
+export const SEARCH_PAGE_INPUT_CLASSNAME = "";
 
 export function SearchComponent({
   onSearch,
@@ -93,6 +108,8 @@ export function SearchComponent({
   const [isMounted, setIsMounted] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
+  const pathname = usePathname();
+  const setPageQuery = useSearchPageQueryStore((state) => state.setQuery);
 
   useEffect(() => {
     setIsMounted(true);
@@ -100,12 +117,16 @@ export function SearchComponent({
 
   const handleSearch = useCallback(
     (searchQuery: string) => {
-      if (searchQuery.trim()) {
-        onSearch?.(searchQuery);
-        router.push(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
+      const trimmedQuery = searchQuery.trim();
+      if (trimmedQuery) {
+        onSearch?.(trimmedQuery);
+        setPageQuery(trimmedQuery);
+        if (pathname !== "/search") {
+          navigateToHref(router, "/search");
+        }
       }
     },
-    [onSearch, router],
+    [onSearch, pathname, router, setPageQuery],
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -131,8 +152,8 @@ export function SearchComponent({
   return (
     <div
       className={cn(
-        "relative w-full max-w-lg mx-auto",
-        isLarge ? "max-w-3xl" : undefined,
+        "relative w-full max-w-lg",
+        isLarge ? "max-w-2xl" : undefined,
         className,
       )}
       suppressHydrationWarning
@@ -190,22 +211,12 @@ export function SearchComponent({
 }
 
 export function SearchPageClient() {
-  const searchParams = useSearchParams();
-  const urlQuery = searchParams.get("q") || "";
-  const router = useRouter();
-  const gateAction = useAdblockGateAction();
-
   return (
     <SearchExperience
-      key={urlQuery}
-      initialQuery={urlQuery}
-      onSubmit={(trimmedQuery) => {
-        gateAction(() => {
-          router.push(`/search?q=${encodeURIComponent(trimmedQuery)}`);
-        });
-      }}
-      formClassName={SEARCH_FORM_CLASSNAME}
-      inputClassName={SEARCH_INPUT_CLASSNAME}
+      autoFocus
+      formClassName={SEARCH_PAGE_FORM_CLASSNAME}
+      inputClassName={SEARCH_PAGE_INPUT_CLASSNAME}
+      placeholder="What do you want to watch?"
     />
   );
 }
@@ -222,17 +233,47 @@ function SearchExperience({
   variant = "page",
   onResultsVisibleChange,
 }: SearchExperienceProps) {
-  const [query, setQuery] = useState(initialQuery);
+  const isDialog = variant === "dialog";
+  const pageQuery = useSearchPageQueryStore((state) => state.query);
+  const setPageQuery = useSearchPageQueryStore((state) => state.setQuery);
+  const [dialogQuery, setDialogQuery] = useState(initialQuery);
+  const query = isDialog ? dialogQuery : pageQuery;
+  const setQuery = isDialog ? setDialogQuery : setPageQuery;
   const [isClearRecentsDialogOpen, setIsClearRecentsDialogOpen] =
     useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const isDialog = variant === "dialog";
+  const stickySentinelRef = useRef<HTMLDivElement>(null);
+  const [isSearchSticky, setIsSearchSticky] = useState(false);
+  const router = useRouter();
+  const strippedQueryParam = useRef(false);
   const { recentSearches, saveRecentSearch, clearRecentSearches } =
     useSearchRecents(true);
+
+  // Old links may still arrive as /search?q=. Apply that once, then drop it
+  // so typing never writes the query back into the address bar.
+  useLayoutEffect(() => {
+    if (isDialog || strippedQueryParam.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("q")?.trim() ?? "";
+    if (fromUrl) setPageQuery(fromUrl);
+    if (!params.has("q")) return;
+    strippedQueryParam.current = true;
+    params.delete("q");
+    const next = params.toString();
+    navigateReplaceWithTransition(
+      router,
+      `${window.location.pathname}${next ? `?${next}` : ""}${window.location.hash}`,
+      { skipTransition: true, scroll: false },
+    );
+  }, [isDialog, router, setPageQuery]);
   const debouncedQuery = useDebouncedValue(query, 300);
   const activeResultsQuery = debouncedQuery.trim();
   const showResults = activeResultsQuery.length >= 2;
   const showEmptyState = !showResults && query.trim().length === 0;
+  // 1 character used to render nothing at all — neither the empty state nor
+  // results — leaving a blank void under the input while typing.
+  const showShortQueryHint = !showResults && query.trim().length === 1;
+  const shortQueryHint = showShortQueryHint ? "Need 2 characters" : undefined;
 
   const handleSearch = useCallback(() => {
     if (query.trim()) {
@@ -267,29 +308,70 @@ function SearchExperience({
     focusOnSlash: !isDialog,
   });
 
+  useEffect(() => {
+    if (isDialog) return;
+    const node = stickySentinelRef.current;
+    if (!node) return;
+
+    // Negative rootMargin throws in this browser and took down the whole page.
+    const update = () => {
+      setIsSearchSticky(node.getBoundingClientRect().top < 14);
+    };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [isDialog]);
+
   return (
-    <motion.div
+    <div
       className={cn(
-        "w-full flex flex-col",
-        isDialog ? "h-full min-h-0 max-h-full overflow-hidden gap-3" : "gap-6",
+        "flex w-full flex-col",
+        isDialog ? "h-full min-h-0 max-h-full overflow-hidden gap-3" : "gap-0",
       )}
-      transition={{ type: "spring", stiffness: 260, damping: 30 }}
     >
+      {!isDialog ? (
+        <div className="relative z-30 mx-auto mt-[18vh] w-full max-w-[600px] px-8 sm:px-0">
+          <h1 className="sr-only">Search</h1>
+          <div
+            ref={stickySentinelRef}
+            className="pointer-events-none absolute top-0 h-px w-full"
+            aria-hidden
+          />
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              handleSearch();
+            }}
+          >
+            <div className="h-14">
+              <div className="sticky top-[14px] z-30">
+                <SearchPageHeroInput
+                  ref={inputRef}
+                  value={query}
+                  placeholder={placeholder}
+                  onValueChange={setQuery}
+                  onClear={() => setQuery("")}
+                  isSticky={isSearchSticky}
+                  hint={shortQueryHint}
+                />
+              </div>
+            </div>
+          </form>
+        </div>
+      ) : null}
       {isDialog && (
         <div className="mx-auto flex w-full max-w-none shrink-0 items-center justify-between gap-4 px-1">
           {showResults ? (
-            <motion.p
-              layout
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="text-base text-muted-foreground"
-            >
+            <p className="text-base text-muted-foreground">
               Results for{" "}
               <span className="text-lg font-semibold text-foreground">
                 &quot;{activeResultsQuery}&quot;
               </span>
-            </motion.p>
+            </p>
           ) : (
             <DialogTitle className="text-2xl font-semibold tracking-tight text-white">
               Search
@@ -302,28 +384,21 @@ function SearchExperience({
         </div>
       )}
 
-      <form
-        className={cn(isDialog && "shrink-0")}
-        onSubmit={(e) => {
-          e.preventDefault();
-          handleSearch();
-        }}
-      >
-        <motion.div
-          className={cn(
-            isDialog
-              ? "relative w-full"
-              : "relative mx-auto max-w-sm md:max-w-lg",
-            formClassName,
-          )}
+      {isDialog ? (
+        <form
+          className="shrink-0"
+          onSubmit={(event) => {
+            event.preventDefault();
+            handleSearch();
+          }}
         >
-          <div className="relative">
+          <div className="relative w-full">
             <Search
               className={cn(
-                "absolute top-1/2 z-10 -translate-y-1/2 text-muted-foreground",
-                isDialog ? "left-3.5 size-4" : "left-3.5 size-4",
+                "pointer-events-none absolute top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground left-3.5",
                 iconClassName,
               )}
+              aria-hidden
             />
             <Input
               ref={inputRef}
@@ -332,21 +407,32 @@ function SearchExperience({
               value={query}
               autoComplete="off"
               aria-label={placeholder}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
                   handleSearch();
                 }
               }}
+              aria-describedby={
+                shortQueryHint ? "search-short-query-hint" : undefined
+              }
               className={cn(
-                "w-full border text-base transition-all duration-200 placeholder:text-muted-foreground/60 text-foreground",
-                isDialog
-                  ? "h-12 rounded-md pl-10 pr-10 text-base [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
-                  : "h-12 rounded-md pl-10 pr-10 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden",
+                "h-12 w-full rounded-md border pl-10 text-base text-foreground transition-all duration-200 placeholder:text-muted-foreground/60 [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden",
+                shortQueryHint ? "pr-40" : "pr-10",
                 inputClassName,
               )}
             />
+            {shortQueryHint ? (
+              <span
+                id="search-short-query-hint"
+                data-testid="search-short-query-hint"
+                role="status"
+                className="pointer-events-none absolute right-10 top-1/2 max-w-[46%] -translate-y-1/2 truncate text-xs text-muted-foreground"
+              >
+                {shortQueryHint}
+              </span>
+            ) : null}
             {query ? (
               <button
                 type="button"
@@ -361,22 +447,25 @@ function SearchExperience({
               </button>
             ) : null}
           </div>
-        </motion.div>
-      </form>
+        </form>
+      ) : null}
 
       {showEmptyState && (
         <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={SEARCH_DIALOG_SPRING}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
           className={cn(
-            "mx-auto w-full max-w-none shrink-0",
-            !isDialog && "max-w-2xl",
+            isDialog
+              ? "min-h-0 w-full max-w-none flex-1 overflow-y-auto overscroll-contain"
+              : "mx-auto mt-5 w-full max-w-[600px] shrink-0 px-8 sm:px-0",
           )}
         >
           <SearchDialogEmpty
             recentSearches={recentSearches}
             onSelectQuery={handleRecentSearch}
+            variant={variant}
+            onNavigate={onAfterNavigation}
             onClearRecents={
               recentSearches.length > 0
                 ? () => setIsClearRecentsDialogOpen(true)
@@ -411,31 +500,24 @@ function SearchExperience({
         </AlertDialogContent>
       </AlertDialog>
 
-      <AnimatePresence mode="wait">
-        {showResults && (
-          <motion.div
-            key={activeResultsQuery}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-            className={cn(
-              isDialog && "min-h-0 flex-1 overflow-y-auto overscroll-contain",
-            )}
-          >
-            <SearchResults
-              query={activeResultsQuery}
-              hideTitle={isDialog}
-              onNavigate={isDialog ? onAfterNavigation : undefined}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </motion.div>
+      {showResults ? (
+        <div
+          className={cn(
+            isDialog && "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+          )}
+        >
+          <SearchResults
+            query={activeResultsQuery}
+            hideTitle={isDialog}
+            onNavigate={isDialog ? onAfterNavigation : undefined}
+          />
+        </div>
+      ) : null}
+    </div>
   );
 }
 
-export function SearchDialog({
+function SearchDialogInner({
   open,
   onOpenChange,
 }: {
@@ -477,7 +559,7 @@ export function SearchDialog({
         <DialogOverlay className="bg-black/70 backdrop-blur-md data-[state=closed]:motion-safe:animate-peek-overlay-out data-[state=open]:motion-safe:animate-peek-overlay-in" />
         <DialogPrimitive.Content
           className={cn(
-            "fixed left-1/2 top-[8vh] z-50 flex flex-col overflow-hidden rounded-lg border border-white/8 bg-[#09090b]/90 p-4 shadow-2xl shadow-black/50 outline-none backdrop-blur-xl will-change-transform sm:p-5",
+            "fixed left-1/2 top-[8vh] z-50 flex -translate-x-1/2 flex-col overflow-hidden rounded-lg border border-white/8 bg-[#09090b]/90 p-4 shadow-2xl shadow-black/50 outline-none backdrop-blur-xl will-change-transform sm:p-5",
             hasVisibleResults
               ? "w-[min(100%-1.5rem,68rem)] max-h-[min(88vh,940px)]"
               : "w-[min(100%-1.5rem,48rem)] max-h-[min(65vh,640px)]",
@@ -503,6 +585,20 @@ export function SearchDialog({
   );
 }
 
+export function SearchDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <SearchDialogInner open={open} onOpenChange={onOpenChange} />
+    </Suspense>
+  );
+}
+
 export interface NavbarSearchClientProps {
   className?: string;
   onAfterNavigation?: () => void;
@@ -523,6 +619,8 @@ export const NavbarSearchClient = forwardRef<
   const gateAction = useAdblockGateAction();
 
   const inputRef = (ref as React.RefObject<HTMLInputElement>) || innerRef;
+  const pathname = usePathname();
+  const setPageQuery = useSearchPageQueryStore((state) => state.setQuery);
 
   const { results, isLoading, error: previewError } = useSearchPreview(query);
   const showAutocomplete = isFocused && query.trim().length >= 2;
@@ -531,16 +629,19 @@ export const NavbarSearchClient = forwardRef<
     if (query.trim()) {
       gateAction(() => {
         onAfterNavigation?.();
-        router.push(`/search?q=${encodeURIComponent(query.trim())}`);
+        setPageQuery(query.trim());
+        if (pathname !== "/search") {
+          navigateToHref(router, "/search");
+        }
       });
     }
-  }, [gateAction, query, router, onAfterNavigation]);
+  }, [gateAction, onAfterNavigation, pathname, query, router, setPageQuery]);
 
   const handleAutocompleteSelect = useCallback(
     (selection: SearchAutocompleteSelection) => {
       if (selection.type === "result") {
         onAfterNavigation?.();
-        router.push(getSearchResultHref(selection.value));
+        navigateToHref(router, getSearchResultHref(selection.value));
         return;
       }
 

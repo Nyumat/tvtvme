@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { PlayableManifest } from "@nyumatflix/playback";
+import type { PlayableManifest } from "@tvtvme/playback";
 
 import { AmbientGlowLayer } from "@/components/media/ambient-glow-layer";
 import { PlayerSurface } from "@/components/media/player-surface";
@@ -26,6 +26,7 @@ import {
   decidePlaybackAutoStart,
   PLAYBACK_START_TIMEOUT_MS,
 } from "@/lib/playback/playbackStart";
+import { useResumePlayback } from "@/lib/playback/use-resume-playback";
 import { buildScrapeSubtitleTracks } from "@/lib/scrape/player-sources";
 import type { ScrapeSubtitle } from "@/lib/scrape/types";
 import { cn } from "@/lib/utils";
@@ -94,9 +95,21 @@ function ShakaScrapeEngineInstance({
   const onMediaReadyRef = useRef(onMediaReady);
   onMediaReadyRef.current = onMediaReady;
 
-  const markMediaReady = useCallback(() => {
+  const publishMediaReady = useCallback(() => {
     createMediaReadyHandler(() => onMediaReadyRef.current?.(true), readyRef)();
   }, []);
+  const syncResumeRef = useRef<
+    (currentTime?: number) => { hold: boolean; persist: boolean }
+  >(() => ({ hold: false, persist: true }));
+  const markMediaReady = useCallback(
+    (currentTime?: number) => {
+      if (syncResumeRef.current(currentTime).hold) {
+        return;
+      }
+      publishMediaReady();
+    },
+    [publishMediaReady],
+  );
 
   const reportFatal = useCallback(() => {
     if (fatalReportedRef.current) {
@@ -153,6 +166,13 @@ function ShakaScrapeEngineInstance({
     resumeTime,
     readLivePlayhead(playheadKey),
   );
+  const { sync: syncResume } = useResumePlayback({
+    targetSeconds: startAt,
+    resetKey: playbackUrl,
+    getMedia: () => videoRef.current,
+    onHoldReleased: publishMediaReady,
+  });
+  syncResumeRef.current = syncResume;
 
   const textTracks = useMemo(
     () => buildScrapeSubtitleTracks(subtitles, referer),
@@ -324,23 +344,6 @@ function ShakaScrapeEngineInstance({
     return () => window.clearTimeout(failTimeout);
   }, [autoPlay, playbackUrl, reportFatal]);
 
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || startAt <= 0) {
-      return;
-    }
-
-    const apply = () => {
-      if (!Number.isFinite(video.duration) || video.duration <= 0) {
-        return;
-      }
-      video.currentTime = Math.min(startAt, video.duration);
-    };
-
-    video.addEventListener("loadedmetadata", apply);
-    return () => video.removeEventListener("loadedmetadata", apply);
-  }, [startAt]);
-
   return (
     <div className={cn("relative h-full w-full", className)}>
       <AmbientGlowLayer getVideo={getVideoElement} />
@@ -360,9 +363,11 @@ function ShakaScrapeEngineInstance({
               duration: video.duration || 0,
             });
             attemptPlaybackStart();
+            syncResume(video.currentTime);
           }}
-          onCanPlay={() => {
+          onCanPlay={(event) => {
             attemptPlaybackStart();
+            syncResume(event.currentTarget.currentTime);
           }}
           onDurationChange={(event) => {
             const video = event.currentTarget;
@@ -371,21 +376,24 @@ function ShakaScrapeEngineInstance({
               duration: state.duration || video.duration || 0,
             }));
           }}
-          onPlaying={() => {
+          onPlaying={(event) => {
             startedRef.current = true;
-            markMediaReady();
+            markMediaReady(event.currentTarget.currentTime);
           }}
           onTimeUpdate={(e) => {
             const video = e.currentTarget;
-            if (video.currentTime > 0) {
-              markMediaReady();
+            const status = syncResume(video.currentTime);
+            if (!status.hold && video.currentTime > 0) {
+              publishMediaReady();
             }
             setPlaybackState((state) => ({
               currentTime: video.currentTime,
               duration: state.duration || video.duration || 0,
             }));
-            rememberLivePlayhead(playheadKey, video.currentTime);
-            persist(video.currentTime, video.duration || 0);
+            if (status.persist) {
+              rememberLivePlayhead(playheadKey, video.currentTime);
+              persist(video.currentTime, video.duration || 0);
+            }
           }}
           onEnded={(e) => {
             const video = e.currentTarget;

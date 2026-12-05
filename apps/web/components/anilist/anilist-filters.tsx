@@ -10,6 +10,7 @@ import {
   parseAniListSearchParams,
   type AniListSearchParams,
 } from "@/lib/anilist-shared";
+import { navigateReplaceWithTransition } from "@/lib/view-transitions/navigate";
 import { cn } from "@/lib/utils";
 import { Badge, badgeVariants } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -105,7 +106,7 @@ export const AniListFilters = ({ serverParams }: AniListFiltersProps) => {
   };
 
   const applyFilters = () => {
-    router.replace(buildAniListUrl(draft));
+    navigateReplaceWithTransition(router, buildAniListUrl(draft));
   };
 
   return (

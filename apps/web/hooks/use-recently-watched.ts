@@ -26,18 +26,24 @@ import { watchlistQueryOptions } from "@/lib/watchlist/watchlist-queries";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
 import { useMemo } from "react";
+import { getSignedInLedgerUserId } from "@/lib/playback/progress-ledger-facade";
 
 export function useRecentlyWatched(
   scope: RecentlyWatchedScope = "all",
   options?: { enabled?: boolean },
 ) {
   const enabled = options?.enabled ?? true;
-  const { status: sessionStatus } = useSession();
+  const { data: session, status: sessionStatus } = useSession();
+  const userId = session?.user?.id;
   const isSignedIn = useSignedInWatchlistEnabled(enabled);
   const hydrated = useIsHydrated();
   const progressRevision = usePlaybackProgressRevision();
-  const { markComplete, pendingCompleteKey, dismissRevision } =
-    useContinueWatchingActions();
+  const {
+    markComplete,
+    removeFromHistory,
+    pendingCompleteKey,
+    dismissRevision,
+  } = useContinueWatchingActions();
   const mediaTypes = mediaTypesForScope(scope);
   const collectLimit =
     scope === "tv" || scope === "anime"
@@ -46,21 +52,33 @@ export function useRecentlyWatched(
 
   const watchlistQuery = useQuery({
     ...watchlistQueryOptions(),
+    queryKey: [...queryKeys.watchlist(), "account", userId ?? null],
     enabled: isSignedIn,
   });
 
   const stubs = useMemo(() => {
-    if (!enabled || !hydrated) {
+    if (
+      !enabled ||
+      !hydrated ||
+      sessionStatus === "loading" ||
+      getSignedInLedgerUserId() !== (userId ?? null)
+    ) {
       return null;
     }
-    return collectLocalRecentlyWatchedStubs(watchlistQuery.data ?? [], {
-      limit: collectLimit,
-      mediaTypes,
-      dismissals: readContinueWatchingDismissals(),
-    });
+    return collectLocalRecentlyWatchedStubs(
+      isSignedIn ? (watchlistQuery.data ?? []) : [],
+      {
+        limit: collectLimit,
+        mediaTypes,
+        dismissals: readContinueWatchingDismissals(),
+      },
+    );
   }, [
     enabled,
     hydrated,
+    userId,
+    isSignedIn,
+    sessionStatus,
     watchlistQuery.data,
     collectLimit,
     mediaTypes,
@@ -147,6 +165,7 @@ export function useRecentlyWatched(
     ? false
     : !hydrated ||
       sessionStatus === "loading" ||
+      getSignedInLedgerUserId() !== (userId ?? null) ||
       (isSignedIn && watchlistQuery.isLoading) ||
       isEnrichmentLoading;
 
@@ -155,6 +174,7 @@ export function useRecentlyWatched(
     isLoading,
     isSignedIn,
     markComplete,
+    removeFromHistory,
     pendingCompleteKey,
   };
 }

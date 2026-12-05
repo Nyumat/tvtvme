@@ -51,7 +51,15 @@ export async function GET(request: Request) {
     if (isAnime) {
       const rows = await fetchAnimeShowcaseRows(
         pageKey === "anime-movie" ? "movie" : "series",
+        url.searchParams.get("genre") ?? undefined,
       );
+      // Other genres are metadata-only; the requested genre must be usable.
+      if (!rows.some((row) => row.items.length > 0)) {
+        return NextResponse.json(
+          { error: "Anime categories are temporarily unavailable" },
+          { status: 503, headers: { "Cache-Control": "no-store" } },
+        );
+      }
       return NextResponse.json({ rows }, { headers: catalogCacheHeaders() });
     }
 
@@ -60,6 +68,7 @@ export async function GET(request: Request) {
         pageKey,
         TMDB_WATCH_REGION,
         parseExcludeIds(url.searchParams.get("excludeIds")),
+        url.searchParams.get("genre") ?? undefined,
       ),
       pageKey === "movies" ? "movie" : "tv",
     );
@@ -75,7 +84,7 @@ export async function GET(request: Request) {
     console.error("Error in catalog showcase API route:", error);
     return NextResponse.json(
       { error: "Internal server error" },
-      { status: 500 },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

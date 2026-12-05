@@ -7,6 +7,7 @@ import {
 import {
   buildAnimePlaybackProviderOrder,
   buildGroupedAnimePlaybackProviderOptions,
+  filterAnimePlaybackProvidersForInput,
   shouldIncludeTmdbPlaybackProxies,
   withManualDirectMenuOption,
   type AnimePlaybackChainContext,
@@ -47,6 +48,25 @@ describe("anime-playback-chain", () => {
         isAdultAnime: true,
       }),
     ).toBe(false);
+  });
+
+  it("omits TMDB fallback providers when no TMDB episode input resolved", () => {
+    const order = buildAnimePlaybackProviderOrder({
+      mappingConfidence: "high",
+      isAdultAnime: false,
+      anilistGenres: ["Action"],
+    });
+
+    const filtered = filterAnimePlaybackProvidersForInput(order, false);
+
+    expect(filtered).toEqual(
+      filterAnimeProvidersForTest({
+        mappingConfidence: "high",
+        isAdultAnime: false,
+        anilistGenres: ["Action"],
+      }),
+    );
+    expect(filtered).not.toContain("direct");
   });
 
   it("builds anime-only provider order for low-confidence shows", () => {
@@ -135,8 +155,11 @@ describe("anime-playback-chain", () => {
       "anizone",
       "allmanga",
       "animegg",
+      "wco",
       "kyren",
+      "anikino",
       "justanime",
+      "animetvplus",
     ]);
   });
 
@@ -187,7 +210,7 @@ describe("anime-playback-chain", () => {
         anilistGenres: ["Action"],
       },
       {
-        tmdbOrder: ["bingr", "videasy", "direct"],
+        tmdbOrder: ["bingr", "vidsrc", "direct"],
       },
     );
 
@@ -241,8 +264,11 @@ describe("anime-playback-chain", () => {
       "anizone",
       "allmanga",
       "animeonsen",
+      "wco",
       "kyren",
+      "anikino",
       "justanime",
+      "animetvplus",
     ]);
   });
 

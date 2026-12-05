@@ -40,11 +40,16 @@ const rootPkgPath = join(ROOT, "package.json");
 
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith("--")));
-const positional = args.filter((a) => !a.startsWith("--") && !a.startsWith("-"));
+const positional = args.filter(
+  (a) => !a.startsWith("--") && !a.startsWith("-"),
+);
 const DRY = flags.has("--dry");
 const targetsArg = args.find((a) => a.startsWith("--targets="));
 const TARGETS = targetsArg
-  ? targetsArg.slice("--targets=".length).split(",").map((s) => s.trim())
+  ? targetsArg
+      .slice("--targets=".length)
+      .split(",")
+      .map((s) => s.trim())
   : ["chrome", "vscode", "desktop"];
 
 const C = {
@@ -197,9 +202,16 @@ function bumpLockVersion(relPath) {
   if (!own || own === next) return;
   const re = new RegExp(`("version"\\s*:\\s*")${escapeRe(own)}(")`, "g");
   let n = 0;
-  const out = txt.replace(re, (full, a, b) => (n++ < 2 ? `${a}${next}${b}` : full));
+  const out = txt.replace(re, (full, a, b) =>
+    n++ < 2 ? `${a}${next}${b}` : full,
+  );
   if (n > 0 && !DRY) writeFileSync(p, out);
-  if (n > 0) console.log(C.g(`  ✓ ${relPath} ${C.dim(`(${Math.min(n, 2)} field${n > 1 ? "s" : ""})`)}`));
+  if (n > 0)
+    console.log(
+      C.g(
+        `  ✓ ${relPath} ${C.dim(`(${Math.min(n, 2)} field${n > 1 ? "s" : ""})`)}`,
+      ),
+    );
 }
 
 function escapeRe(s) {
@@ -231,11 +243,15 @@ function stampChangelog(relPath) {
   const nextSec = body.search(/\n## \[/);
   const notes = (nextSec >= 0 ? body.slice(0, nextSec) : body).trim();
   if (!notes) {
-    console.log(C.y(`  ! ${relPath}: Unreleased is EMPTY — add notes before releasing`));
+    console.log(
+      C.y(`  ! ${relPath}: Unreleased is EMPTY — add notes before releasing`),
+    );
   }
   const out = txt.replace(re, `## [Unreleased]\n\n## [${next}] - ${today}\n`);
   if (!DRY) writeFileSync(p, out);
-  console.log(C.g(`  ✓ ${relPath}  ${C.dim("[Unreleased] →")} [${next}] - ${today}`));
+  console.log(
+    C.g(`  ✓ ${relPath}  ${C.dim("[Unreleased] →")} [${next}] - ${today}`),
+  );
 }
 
 /** VitePress nav: bump the version-dropdown label and mark the new version
@@ -299,11 +315,15 @@ run("npm run build:ts");
 // Each target's build.sh honours SKIP_BUILD=1 so the bundle isn't rebuilt N×.
 if (TARGETS.includes("chrome")) {
   step("Sync → chrome-extension");
-  run("bash chrome-extension/build.sh", { env: { ...process.env, SKIP_BUILD: "1" } });
+  run("bash chrome-extension/build.sh", {
+    env: { ...process.env, SKIP_BUILD: "1" },
+  });
 }
 if (TARGETS.includes("vscode")) {
   step("Sync → vscode-extension (copy + compile)");
-  run("bash vscode-extension/build.sh", { env: { ...process.env, SKIP_BUILD: "1" } });
+  run("bash vscode-extension/build.sh", {
+    env: { ...process.env, SKIP_BUILD: "1" },
+  });
 }
 if (TARGETS.includes("desktop")) {
   step("Sync → desktop app (renderer/vendor/element.js)");
@@ -353,10 +373,18 @@ if (flags.has("--commit")) {
 console.log(C.b(`\n✓ Release ${next} prepared${DRY ? " (dry run)" : ""}.`));
 const todo = [];
 if (!flags.has("--package"))
-  todo.push("package distributables:  npm run release -- " + next + " --package");
-todo.push("write the release notes under ## [Unreleased] BEFORE bumping (the script stamps them)");
-if (!flags.has("--commit")) todo.push('commit:  git add -A && git commit -m "chore(release): ' + next + '"');
-if (!flags.has("--deploy")) todo.push("deploy web:  npm run app:release   (outward)");
+  todo.push(
+    "package distributables:  npm run release -- " + next + " --package",
+  );
+todo.push(
+  "write the release notes under ## [Unreleased] BEFORE bumping (the script stamps them)",
+);
+if (!flags.has("--commit"))
+  todo.push(
+    'commit:  git add -A && git commit -m "chore(release): ' + next + '"',
+  );
+if (!flags.has("--deploy"))
+  todo.push("deploy web:  npm run app:release   (outward)");
 todo.push("publish vsix / chrome zip manually (outward)");
 console.log(C.dim("\nnext steps:"));
 todo.forEach((t) => console.log(C.dim("  • " + t)));

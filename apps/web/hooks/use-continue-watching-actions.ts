@@ -8,6 +8,11 @@ import {
 } from "@/lib/playback/continue-watching-dismiss";
 import { watchlistStatusAfterComplete } from "@/lib/playback/continue-watching-complete";
 import type { RecentlyWatchedItem } from "@/lib/playback/recently-watched";
+import {
+  getSignedInLedgerUserId,
+  removeTitleFromPlaybackLedger,
+} from "@/lib/playback/progress-ledger-facade";
+import { removeVidsrcTitleProgress } from "@/lib/playback/vidsrc-progress-storage";
 import { queryKeys } from "@/lib/query-keys";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSession } from "next-auth/react";
@@ -17,7 +22,8 @@ import { toast } from "sonner";
 export function useContinueWatchingActions() {
   const queryClient = useQueryClient();
   const { data: session } = useSession();
-  const isSignedIn = Boolean(session?.user?.id);
+  const userId = session?.user?.id ?? null;
+  const isSignedIn = Boolean(userId);
   const [pendingCompleteKey, setPendingCompleteKey] = useState<string | null>(
     null,
   );
@@ -28,7 +34,7 @@ export function useContinueWatchingActions() {
       setPendingCompleteKey(
         continueWatchingTitleKey(item.mediaType, item.contentId),
       );
-      dismissContinueWatchingTitle(
+      const dismissSaved = dismissContinueWatchingTitle(
         item.mediaType,
         item.contentId,
         Math.max(Date.now(), item.updatedAt),
@@ -47,6 +53,10 @@ export function useContinueWatchingActions() {
 
       try {
         if (isSignedIn) {
+          const dismissed = await dismissSaved;
+          if (!dismissed) {
+            throw new Error("Failed to dismiss continue watching");
+          }
           await applyContinueWatchingComplete({
             contentId: item.contentId,
             mediaType: item.mediaType,
@@ -84,8 +94,46 @@ export function useContinueWatchingActions() {
     [isSignedIn, queryClient],
   );
 
+  const removeFromHistory = useCallback(
+    async ({ mediaType, contentId }: RecentlyWatchedItem) => {
+      if (getSignedInLedgerUserId() !== userId) return;
+      setPendingCompleteKey(continueWatchingTitleKey(mediaType, contentId));
+      const title = { mediaType, contentId };
+
+      try {
+        if (userId) {
+          const response = await fetch("/api/watchlist/progress", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(title),
+          });
+          if (!response.ok) throw new Error("Failed to remove watch history");
+        } else {
+          removeVidsrcTitleProgress(title);
+        }
+
+        removeTitleFromPlaybackLedger(title, userId);
+        if (userId) {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: queryKeys.watchlist() }),
+            queryClient.invalidateQueries({
+              queryKey: queryKeys.personalizedHome(),
+            }),
+          ]);
+        }
+        toast.success("Removed from watch history");
+      } catch {
+        toast.error("Couldn't remove from watch history");
+      } finally {
+        setPendingCompleteKey(null);
+      }
+    },
+    [queryClient, userId],
+  );
+
   return {
     markComplete,
+    removeFromHistory,
     pendingCompleteKey,
     dismissRevision,
   };

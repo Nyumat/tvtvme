@@ -414,21 +414,6 @@ npm run build:ts
 npm run dev
 ```
 
-## AI assistants
-
-[AGENTS.md](./AGENTS.md) is a tour of the architecture, public API, and the
-non-obvious tradeoffs (4K rate cap, ambient-mode cost, `.ts` long-GOP handling,
-audio threshold ↔ AudioContext `latencyHint` coupling, etc.). It's written for
-AI coding assistants — Claude, Cursor, Codex, Copilot — but humans onboarding
-to the codebase will find it useful too.
-
-The file ships inside the npm package as well, so when you install
-`movi-player` you can point your assistant at
-`node_modules/movi-player/AGENTS.md` (most tools either pick it up
-automatically from the workspace or accept it via an `@-mention`). Filename
-follows the [AGENTS.md convention](https://agents.md/) so newer tools that
-auto-discover it work out of the box.
-
 ## License
 
 Apache 2.0 -- [Ujjawal Kashyap](https://github.com/mrujjwalg)

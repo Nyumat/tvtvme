@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { useActiveMediaTransitionStore } from "@/hooks/use-media-view-transition-name";
 import { sortWithProfilePathFirst } from "@/lib/media-poster-path";
 import { cn } from "@/lib/utils";
 import type { Cast } from "@/tmdb/models";
@@ -12,6 +13,21 @@ import {
 } from "@/components/media/media-shared";
 
 const COLLAPSED_ROWS = 3;
+
+const RETURNING_PERSON_NAME = /^person-(\d+)$/;
+
+/**
+ * The person the user is navigating back from, if any. Used to make sure the
+ * cast member that owns the returning morph name is actually rendered, even
+ * when it would normally sit behind the collapsed "read more" state.
+ */
+function useReturningPersonId() {
+  return useActiveMediaTransitionStore((state) => {
+    const name = state.returningSharedName;
+    if (!name) return null;
+    return name.match(RETURNING_PERSON_NAME)?.[1] ?? null;
+  });
+}
 
 const getColumnCount = () => {
   if (typeof window === "undefined") return 5;
@@ -28,11 +44,18 @@ type ExpandableCastGridProps = {
 };
 
 export function ExpandableCastGrid({ cast }: ExpandableCastGridProps) {
-  const [isExpanded, setIsExpanded] = useState(false);
+  const returningPersonId = useReturningPersonId();
   const [columnCount, setColumnCount] = useState(getColumnCount);
   const sortedCast = useMemo(() => sortWithProfilePathFirst(cast), [cast]);
   const collapsedCount = columnCount * COLLAPSED_ROWS;
   const canExpand = sortedCast.length > collapsedCount;
+  const [isExpanded, setIsExpanded] = useState(() => {
+    if (!returningPersonId) return false;
+    const returningIndex = sortedCast.findIndex(
+      (member) => String(member.id) === returningPersonId,
+    );
+    return returningIndex >= collapsedCount;
+  });
   const visibleCast =
     isExpanded || !canExpand ? sortedCast : sortedCast.slice(0, collapsedCount);
 

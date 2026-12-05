@@ -3,9 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   engineSourceUrl,
   isStreamPlayable,
+  looksLikeHeavyBrowserFile,
   nextFallbackEngine,
   orderDirectStreamsForScrape,
+  releaseSpokenLanguageCode,
   pickMoviTrackPrefs,
+  pickMuxedAudioTrackId,
   playbackEngineCandidates,
   selectInitialEngine,
 } from "../src/playback";
@@ -181,7 +184,7 @@ describe("direct engine playback", () => {
     expect(playbackEngineCandidates(stream)).toEqual(["vidstack-hls"]);
   });
 
-  it("prefers vidstack for light extended mkv when WebCodecs is available", () => {
+  it("starts a light extended mkv in movi when WebCodecs is available", () => {
     const previous = globalThis.VideoDecoder;
     // @ts-expect-error test shim
     globalThis.VideoDecoder = class VideoDecoder {};
@@ -194,11 +197,14 @@ describe("direct engine playback", () => {
         fallbackUrl: "/api/direct/transcode/playlist?u=x",
       });
       expect(playbackEngineCandidates(stream)).toEqual([
+        "movi",
         "vidstack-hls",
         "vidstack-direct",
-        "movi",
       ]);
-      expect(selectInitialEngine(stream)).toBe("vidstack-hls");
+      expect(selectInitialEngine(stream)).toBe("movi");
+      expect(
+        selectInitialEngine(stream, { userPlayerEngine: "vidstack" }),
+      ).toBe("movi");
     } finally {
       if (previous === undefined) {
         // @ts-expect-error test cleanup
@@ -209,7 +215,7 @@ describe("direct engine playback", () => {
     }
   });
 
-  it("ignores hls-first hints on mkv and prefers server transcode", () => {
+  it("plays a light mkv in movi even when the hint says hls-first", () => {
     const previous = globalThis.VideoDecoder;
     // @ts-expect-error test shim
     globalThis.VideoDecoder = class VideoDecoder {};
@@ -222,15 +228,13 @@ describe("direct engine playback", () => {
         name: "movie.1080p.WEB-DL.H.265-FLUX.mkv",
         fallbackUrl: "/api/direct/transcode/playlist?u=x",
       });
-      expect(selectInitialEngine(stream)).toBe("vidstack-hls");
+      expect(selectInitialEngine(stream)).toBe("movi");
       expect(playbackEngineCandidates(stream)).toEqual([
+        "movi",
         "vidstack-hls",
         "vidstack-direct",
-        "movi",
       ]);
-      expect(nextFallbackEngine(stream, "movi", new Set(["movi"]))).toBe(
-        "vidstack-hls",
-      );
+      expect(nextFallbackEngine(stream, "movi", new Set(["movi"]))).toBeNull();
     } finally {
       if (previous === undefined) {
         // @ts-expect-error test cleanup
@@ -309,9 +313,9 @@ describe("direct engine playback", () => {
         name: "movie.1080p.WEB-DL.H.265-FLUX.mkv",
         fallbackUrl: "/api/direct/transcode/playlist?u=x",
       });
-      expect(
-        selectInitialEngine(stream, { userPlayerEngine: "movi" }),
-      ).toBe("movi");
+      expect(selectInitialEngine(stream, { userPlayerEngine: "movi" })).toBe(
+        "movi",
+      );
     } finally {
       if (previous === undefined) {
         // @ts-expect-error test cleanup
@@ -426,6 +430,191 @@ describe("anime direct scrape track prefs", () => {
     );
   });
 
+  it("prefers a larger H.264 encode over a smaller HEVC file", () => {
+    const hevc = {
+      name: "Show.S03E01.1080p.HEVC.x265.mkv",
+      fileName: "Show.S03E01.1080p.HEVC.x265.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 740_000_000,
+    };
+    const h264 = {
+      name: "Show.S03E01.720p.WEBRip.X264.mkv",
+      fileName: "Show.S03E01.720p.WEBRip.X264.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 1_561_000_000,
+    };
+
+    expect(orderDirectStreamsForScrape([hevc, h264], false)[0]?.name).toBe(
+      h264.name,
+    );
+  });
+
+  it("prefers a smaller untagged x264 encode over an Italian browser mp4", () => {
+    const italian = {
+      name: "Show.S01E01.Italian.1080p.mp4",
+      fileName: "Show.S01E01.ITA.1080p.mp4",
+      playback: "direct" as const,
+      browserPlayable: true,
+      size: 1_400_000_000,
+    };
+    const untagged = {
+      name: "Show.S01E01.720p.WEBRip.X264.mkv",
+      fileName: "Show.S01E01.720p.WEBRip.X264.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 700_000_000,
+    };
+
+    expect(
+      orderDirectStreamsForScrape([italian, untagged], false)[0]?.name,
+    ).toBe(untagged.name);
+  });
+
+  it("prefers an Italian browser mp4 over an English remux", () => {
+    const italian = {
+      name: "Show.S01E01.Italian.1080p.mp4",
+      fileName: "Show.S01E01.ITA.1080p.mp4",
+      playback: "direct" as const,
+      browserPlayable: true,
+      size: 1_400_000_000,
+    };
+    const remux = {
+      name: "Show.S01E01.ENG.2160p.BluRay.REMUX.mkv",
+      fileName: "Show.S01E01.English.2160p.REMUX.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 20_000_000_000,
+    };
+
+    const ordered = orderDirectStreamsForScrape([remux, italian], false);
+    expect(ordered[0]?.name).toBe(italian.name);
+    expect(ordered.at(-1)?.name).toBe(remux.name);
+  });
+
+  it("puts a 1080p x264 encode ahead of a size-less UHD HDR file", () => {
+    const uhd = {
+      name: "Your Name (2016 Blu-Ray) UHD HDR.mkv",
+      fileName: "Твоё имя (Your Name) (2016 Blu-Ray) UHD HDR.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 0,
+    };
+    const x264 = {
+      name: "Movie.2016.1080p.BluRay.x264.AAC.mkv",
+      fileName: "Movie.2016.1080p.BluRay.x264.AAC.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+    };
+    const plain4k = {
+      name: "Movie.2016.2160p.x264.AAC.mkv",
+      fileName: "Movie.2016.2160p.x264.AAC.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+    };
+    const underscore4k = {
+      name: "Movie_2016_2160p_x264_AAC.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+    };
+    const nostromo = {
+      name: "Your Name 2016 2160p_DCPRip_4k_Upscale_DV_HDR10Plus_x265.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 0,
+    };
+    const untagged = {
+      name: "Your.Name.2016.1080p.BluRay.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+    };
+
+    expect(looksLikeHeavyBrowserFile(uhd)).toBe(true);
+    expect(looksLikeHeavyBrowserFile({ name: uhd.name })).toBe(true);
+    expect(looksLikeHeavyBrowserFile(nostromo)).toBe(true);
+    expect(looksLikeHeavyBrowserFile(x264)).toBe(false);
+    expect(looksLikeHeavyBrowserFile(plain4k)).toBe(false);
+    expect(looksLikeHeavyBrowserFile(underscore4k)).toBe(false);
+    expect(
+      looksLikeHeavyBrowserFile({
+        name: "You.Can.See.Everything.2026.2160p.SDR.AV1.Opus.mkv",
+      }),
+    ).toBe(true);
+    expect(
+      looksLikeHeavyBrowserFile({
+        name: "Show.S01E01.1080p.WEB.AV1.Opus.mkv",
+      }),
+    ).toBe(false);
+    expect(orderDirectStreamsForScrape([uhd, x264], false)[0]?.name).toBe(
+      x264.name,
+    );
+    expect(orderDirectStreamsForScrape([uhd, plain4k], false)[0]?.name).toBe(
+      plain4k.name,
+    );
+    expect(orderDirectStreamsForScrape([nostromo, x264], false)[0]?.name).toBe(
+      x264.name,
+    );
+    expect(orderDirectStreamsForScrape([uhd, untagged], false)[0]?.name).toBe(
+      untagged.name,
+    );
+  });
+
+  it("puts a light English dub ahead of an unlabeled file and a heavy English file", () => {
+    const dubbed = {
+      name: "A.Silent.Voice.2016.Dubbed.1080p.x264.mp4",
+      playback: "direct" as const,
+      browserPlayable: true,
+      size: 1_400_000_000,
+    };
+    const untagged = {
+      name: "A.Silent.Voice.2016.1080p.BluRay.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 2_000_000_000,
+    };
+    const heavyEnglish = {
+      name: "A.Silent.Voice.2016.ENG.2160p.UHD.HDR.mkv",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 0,
+    };
+    expect(releaseSpokenLanguageCode(dubbed.name)).toBe("en");
+    expect(releaseSpokenLanguageCode("Movie.2016.French.Dubbed.1080p.mkv")).toBe(
+      "fr",
+    );
+    expect(releaseSpokenLanguageCode(untagged.name)).toBeNull();
+    const ordered = orderDirectStreamsForScrape(
+      [heavyEnglish, untagged, dubbed],
+      false,
+      true,
+    );
+    expect(ordered.map((stream) => stream.name)).toEqual([
+      dubbed.name,
+      untagged.name,
+      heavyEnglish.name,
+    ]);
+  });
+
+  it("ranks a 1080p H.264 file ahead of an English title with no resolution", () => {
+    const mystery = {
+      name: "You Can See Everything [2026, documentary, WEBRip] Original Eng + Sub (Eng, Rus)",
+      resolution: "Unknown",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 2_160_000_000,
+    };
+    const h264 = {
+      name: "You.Can.See.Everything.2026.1080p.AMZN.WEB.DL.DDP5.1.H.264-N4B1L.mkv",
+      resolution: "1080p",
+      playback: "extended" as const,
+      browserPlayable: false,
+      size: 12_890_000_000,
+    };
+    const ordered = orderDirectStreamsForScrape([mystery, h264], false, true);
+    expect(ordered[0]?.name).toBe(h264.name);
+  });
+
   it("selects english audio for dub and japanese audio plus english subs for sub", () => {
     const audio = [
       { lang: "jpn", label: "Japanese" },
@@ -441,5 +630,15 @@ describe("anime direct scrape track prefs", () => {
       audioLang: "jpn",
       subtitleLang: "en",
     });
+  });
+
+  it("picks the English muxed audio track ahead of a Spanish default and a commentary", () => {
+    expect(
+      pickMuxedAudioTrackId([
+        { id: 1, language: "spa", label: "Español AC-3 2.0" },
+        { id: 2, language: "eng", label: "Inglés AC-3 2.0" },
+        { id: 3, language: "eng", label: "Commentary" },
+      ]),
+    ).toBe(2);
   });
 });

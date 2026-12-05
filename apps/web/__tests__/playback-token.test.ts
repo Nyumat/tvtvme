@@ -73,23 +73,18 @@ describe("scrape playback tokens", () => {
     expect(decodeScrapePlaybackToken(token)).toBeNull();
   });
 
-  it("still reads refresh metadata from an unsigned legacy token", () => {
+  it("reads signed refresh metadata from play URLs", () => {
     const refresh = {
-      providerId: "vidking" as const,
-      mediaType: "movie" as const,
-      tmdbId: 395992,
-      seedFetchedAt: 1,
+      providerId: "vidsrc" as const,
+      tokenHost: "vidsrc.net",
+      masterTemplate: "https://vidsrc.net/embed/{id}",
+      playerOrigin: "https://vidsrc.net",
+      playerReferer: "https://vidsrc.net/",
     };
     const playUrl = buildScrapePlayUrl({
       url: "https://cdn.example.com/master.m3u8",
       refresh,
     });
     expect(extractScrapePlaybackRefreshFromPlayUrl(playUrl)).toEqual(refresh);
-
-    expect(
-      extractScrapePlaybackRefreshFromPlayUrl(
-        "/api/scrape/play/eyJ1cmwiOiJodHRwczovL2V4YW1wbGUuY29tL21hc3Rlci5tM3U4IiwicmVmcmVzaCI6eyJwcm92aWRlciI6InZpZGtpbmciLCJ0b2tlbiI6ImFiYyJ9fQ/asset.m3u8",
-      ),
-    ).toEqual({ provider: "vidking", token: "abc" });
   });
 });

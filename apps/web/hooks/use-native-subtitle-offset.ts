@@ -26,7 +26,9 @@ const trackKeyFor = (track: TextTrack | null): string => {
     return "default";
   }
 
-  return track.label.trim() || track.language.trim() || "default";
+  return (
+    track.id.trim() || track.label.trim() || track.language.trim() || "default"
+  );
 };
 
 const showingSubtitleTrack = (video: HTMLVideoElement): TextTrack | null =>
@@ -115,11 +117,16 @@ export function useNativeSubtitleOffset(
       }
     };
 
+    const onLoad = (event: Event) => {
+      if (event.target instanceof HTMLTrackElement) syncFromPlayer();
+    };
+    video.addEventListener("load", onLoad, true);
     video.textTracks.addEventListener("addtrack", syncFromPlayer);
     video.textTracks.addEventListener("change", syncFromPlayer);
     syncFromPlayer();
 
     return () => {
+      video.removeEventListener("load", onLoad, true);
       video.textTracks.removeEventListener("addtrack", syncFromPlayer);
       video.textTracks.removeEventListener("change", syncFromPlayer);
     };

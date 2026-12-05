@@ -1,11 +1,12 @@
 /**
- * Cache-first service worker scoped (by pathname check) to the movi-player
- * vendor bundle. All other requests pass through untouched. URLs carry a
- * content-hash `?v=` query, so a new movi build is a new cache entry; stale
- * entries for the same pathname are evicted on write.
+ * Cache-first service worker scoped (by pathname check) to the player
+ * vendor bundle at /vendor/player/. All other requests pass through
+ * untouched. URLs carry a content-hash `?v=` query, so a new movi build
+ * is a new cache entry; stale entries for the same pathname are evicted
+ * on write.
  */
-const CACHE_NAME = "movi-player-vendor-v1";
-const VENDOR_PATH = "/vendor/movi-player/";
+const CACHE_NAME = "movi-player-vendor-v2";
+const VENDOR_PATH = "/vendor/player/";
 
 self.addEventListener("install", () => {
   self.skipWaiting();

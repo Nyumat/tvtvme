@@ -1,5 +1,8 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "remoteCache": {
+    "enabled": true
+  },
   "tasks": {
     "build:wasm": {
       "cache": true,
@@ -7,11 +10,20 @@
     },
     "build": {
       "dependsOn": ["^build", "^copy:vendor"],
-      "outputs": ["dist/**", ".next/**", "public/vendor/player/**"]
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        "!.next/cache/**",
+        "public/vendor/player/**"
+      ]
     },
-    "@nyumatflix/player#build": {
+    "@tvtvme/player#build": {
       "dependsOn": ["build:wasm"],
-      "outputs": ["dist/**", "../../apps/web/public/vendor/player/**", "../../apps/web/lib/player/player-asset.generated.ts"]
+      "outputs": [
+        "dist/**",
+        "../../apps/web/public/vendor/player/**",
+        "../../apps/web/lib/player/player-asset.generated.ts"
+      ]
     },
     "copy:vendor": {
       "dependsOn": ["build"],
@@ -25,9 +37,44 @@
       "cache": false,
       "persistent": true
     },
-    "@nyumatflix/web#build": {
+    "@tvtvme/web#build": {
       "dependsOn": ["^build", "^copy:vendor"],
-      "outputs": [".next/**", "public/vendor/player/**"]
+      "env": [
+        "TMDB_API_KEY",
+        "CAP_API_ENDPOINT",
+        "NEXT_PUBLIC_CDN_ORIGIN",
+        "NEXT_PUBLIC_UMAMI_URL"
+      ],
+      "passThroughEnv": [
+        "SKIP_ENSURE_ENV",
+        "SKIP_CLEAN_NEXT",
+        "NEXT_TELEMETRY_DISABLED"
+      ],
+      "inputs": ["$TURBO_DEFAULT$", "public/vendor/player/**"],
+      "outputs": [".next/**", "!.next/cache/**", "public/vendor/player/**"]
+    },
+    "build:docker": {
+      "dependsOn": [],
+      "outputs": [".next/**", "!.next/cache/**"]
+    },
+    "@tvtvme/web#build:docker": {
+      "dependsOn": [
+        "@calluspirates/shared#build",
+        "@tvtvme/playback#build"
+      ],
+      "env": [
+        "TMDB_API_KEY",
+        "CAP_API_ENDPOINT",
+        "NEXT_PUBLIC_CDN_ORIGIN",
+        "NEXT_PUBLIC_UMAMI_URL"
+      ],
+      "passThroughEnv": [
+        "SKIP_ENSURE_ENV",
+        "SKIP_CLEAN_NEXT",
+        "NEXT_TELEMETRY_DISABLED"
+      ],
+      "inputs": ["$TURBO_DEFAULT$", "public/vendor/player/**"],
+      "outputs": [".next/**", "!.next/cache/**", "public/vendor/player/**"]
     },
     "test": {
       "dependsOn": ["^build"]

@@ -32,7 +32,12 @@ const catalogHost = (() => {
 
 export const isCatalogSubtitle = (track: ScrapeSubtitle): boolean => {
   try {
-    return new URL(track.url).host === catalogHost;
+    return (
+      track.provenance !== undefined ||
+      [catalogHost, "sub.vdrk.site", "cache.vdrk.site"].includes(
+        new URL(track.url).host,
+      )
+    );
   } catch {
     return track.url.includes(catalogHost);
   }

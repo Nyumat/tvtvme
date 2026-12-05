@@ -10,7 +10,7 @@ import type { DirectPlaybackTarget } from "@/lib/direct/client-streams";
 import { directDiscoveryEventPath } from "@/lib/direct/discovery-paths";
 import { ensureDirectSession } from "@/lib/direct/session";
 import { consumeSseFrames, type SseFrame } from "@/lib/direct/sse-frames";
-import type { DirectStream, DirectStreamsResponse } from "@nyumatflix/playback";
+import type { DirectStream, DirectStreamsResponse } from "@tvtvme/playback";
 
 export { consumeSseFrames, type SseFrame };
 export { directDiscoveryEventPath } from "@/lib/direct/discovery-paths";

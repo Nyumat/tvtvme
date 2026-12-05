@@ -1,3 +1,4 @@
+import { isBonusPlaybackName } from "./titleMatchHelpers.js";
 function streamBlob(stream) {
     return [stream.fileName, stream.name, stream.description]
         .filter((part) => Boolean(part?.trim()))
@@ -36,6 +37,9 @@ export function isIncompatibleDolbyVision(stream) {
     return !hasHdr10CompatibleFallback(blob);
 }
 export function shouldSkipBrowserPlayback(stream) {
+    if (isBonusPlaybackName(stream.fileName?.trim() || stream.name)) {
+        return true;
+    }
     return (isTooHeavyForBrowserPlayback(stream) || isIncompatibleDolbyVision(stream));
 }
 export function streamSizeBytes(stream) {
@@ -98,7 +102,15 @@ export function inferPlaybackEngineHint(stream) {
     if (prefersProgressiveTranscode(stream)) {
         return "hls-first";
     }
-    // MKV / HEVC / other extended: proxy bytes, decode in the browser via movi.
+    // Extended remux / MKV / heavy codecs: prefer MediaFlow HLS over movi on proxied CDN bytes.
+    if (stream.playback === "extended") {
+        const blob = streamBlob(stream);
+        if (isRemuxRelease(stream) ||
+            hasHeavyCodecTags(stream) ||
+            /\.mkv(?:[?#]|$)/i.test(blob)) {
+            return "hls-first";
+        }
+    }
     return "movi-first";
 }
 export function requiresExtendedPlayback(name) {
@@ -122,6 +134,8 @@ export function requiresExtendedPlayback(name) {
     return false;
 }
 export function isBrowserPlayableRelease(name, mime) {
+    if (isBonusPlaybackName(name))
+        return false;
     if (requiresExtendedPlayback(name))
         return false;
     if (/\.(mp4|m4v|webm)(?:[?#]|$)/i.test(name))

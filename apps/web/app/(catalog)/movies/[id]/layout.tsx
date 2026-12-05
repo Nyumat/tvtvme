@@ -19,11 +19,14 @@ import { applyCatalogHourCacheLife } from "@/lib/server/route-cache-life";
 import type { MediaItem } from "@/lib/domain/typings";
 import { isAnime } from "@/utils/anilist-helpers";
 import { isUpcomingMovie } from "@/utils/movie-helpers";
-import { dehydrate, QueryClient } from "@tanstack/react-query";
+import { createServerQueryClient } from "@/lib/server/server-query-client";
+import { dehydrate } from "@tanstack/react-query";
 import { HydrationBoundary } from "@tanstack/react-query";
 import { notFound } from "next/navigation";
 import { getSnapshotStaticMovieIds } from "@/lib/server/hub-snapshots";
 import { Suspense, type ReactNode } from "react";
+
+export const prefetch = "partial" as const;
 
 export function generateStaticParams() {
   return getSnapshotStaticMovieIds().map((id) => ({
@@ -93,8 +96,24 @@ type CachedMovieDetailLayoutData = {
   overrides: HeroBackdropOverridesConfig;
   numericMovieId: number;
   isUpcoming: boolean;
-  dehydratedState: ReturnType<typeof dehydrate>;
 };
+
+const MOVIE_DETAIL_UNAVAILABLE = "MovieDetailUnavailableError";
+
+/**
+ * `notFound()` inside `"use cache"` is stored for `cacheLife("hours")`.
+ * A transient TMDB miss then replays the catalog 404 while `generateMetadata`
+ * (outside this cache) still shows the real title. Throw instead so the miss
+ * is not stored; the caller turns it into `notFound()`.
+ */
+const unavailableMovieDetail = (id: string): never => {
+  const error = new Error(`Movie detail unavailable: ${id}`);
+  error.name = MOVIE_DETAIL_UNAVAILABLE;
+  throw error;
+};
+
+const isUnavailableMovieDetail = (error: unknown): boolean =>
+  error instanceof Error && error.name === MOVIE_DETAIL_UNAVAILABLE;
 
 async function loadCachedMovieDetailLayout(
   id: string,
@@ -102,26 +121,22 @@ async function loadCachedMovieDetailLayout(
   "use cache";
   applyCatalogHourCacheLife();
 
-  const movie = await getCachedMovieDetail(id);
+  const [movie, overrides] = await Promise.all([
+    getCachedMovieDetail(id),
+    getHeroBackdropOverrides(),
+  ]);
 
   if (!movie || !("title" in movie)) {
-    notFound();
-  }
-  if ("adult" in movie && movie.adult) {
-    notFound();
+    throw unavailableMovieDetail(id);
   }
 
   const numericMovieId = Number.parseInt(id, 10);
   const isUpcoming = isUpcomingMovie(movie);
-  const overrides = await getHeroBackdropOverrides();
   const heroMovieBase = applyHeroBackdropOverride(movie, overrides, {
     mediaType: "movie",
     tmdbId: Number.isInteger(numericMovieId) ? numericMovieId : null,
     anilistId: null,
   });
-
-  const queryClient = new QueryClient();
-  await hydrateMovieDetailQueries(queryClient, id, movie);
 
   return {
     movie,
@@ -129,7 +144,6 @@ async function loadCachedMovieDetailLayout(
     overrides,
     numericMovieId,
     isUpcoming,
-    dehydratedState: dehydrate(queryClient),
   };
 }
 
@@ -142,10 +156,21 @@ async function MovieDetailLayoutContent({
   id: string;
   search: DetailRouteSearchParams;
 }) {
-  const cached = await loadCachedMovieDetailLayout(id);
+  let cached: CachedMovieDetailLayoutData;
+  try {
+    cached = await loadCachedMovieDetailLayout(id);
+  } catch (error) {
+    if (isUnavailableMovieDetail(error)) {
+      notFound();
+    }
+    throw error;
+  }
+
+  const queryClient = await createServerQueryClient();
+  await hydrateMovieDetailQueries(queryClient, id, cached.movie);
 
   return (
-    <HydrationBoundary state={cached.dehydratedState}>
+    <HydrationBoundary state={dehydrate(queryClient)}>
       <MovieDetailSearchParamsLayer
         movie={cached.movie}
         heroMovieBase={cached.heroMovieBase}
@@ -170,7 +195,9 @@ async function MovieDetailLayoutGate({
   const { id } = await params;
 
   return (
-    <DetailRouteSearchParamsBoundary>
+    <DetailRouteSearchParamsBoundary
+      fallback={<DetailPageLoading mediaType="movie" />}
+    >
       {(search) => (
         <MovieDetailLayoutContent id={id} search={search}>
           {children}
@@ -182,10 +209,8 @@ async function MovieDetailLayoutGate({
 
 export default function MovieDetailLayout(props: Props) {
   return (
-    <Suspense fallback={<DetailPageLoading mediaType="movie" />}>
-      <MovieDetailLayoutGate params={props.params}>
-        {props.children}
-      </MovieDetailLayoutGate>
-    </Suspense>
+    <MovieDetailLayoutGate params={props.params}>
+      {props.children}
+    </MovieDetailLayoutGate>
   );
 }

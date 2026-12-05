@@ -2,6 +2,27 @@ import { resolveHlsPlaylistUrl } from "./hls-url";
 
 const HLS_URI_ATTRIBUTE_PATTERN = /\bURI=(?:"([^"]+)"|'([^']+)')/i;
 
+export const extractHlsVariantUrls = (
+  body: string,
+  playlistUrl: string,
+  limit: number,
+): string[] => {
+  const variants = new Set<string>();
+  let expectsVariant = false;
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("#EXT-X-STREAM-INF:")) {
+      expectsVariant = true;
+    } else if (expectsVariant && line && !line.startsWith("#")) {
+      expectsVariant = false;
+      const url = resolveHlsPlaylistUrl(line, playlistUrl);
+      if (url) variants.add(url);
+      if (variants.size >= limit) break;
+    }
+  }
+  return [...variants];
+};
+
 export type HlsProbeTargets = {
   childPlaylist: string | null;
   requiredAssets: string[];

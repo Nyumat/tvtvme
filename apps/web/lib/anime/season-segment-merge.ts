@@ -3,7 +3,10 @@ import {
   type AniBridgeSeasonMappings,
   collectAniBridgeTmdbSeasons,
 } from "@/lib/anime/anibridge-season-segments";
-import { extendMappingSegmentsWithKnownSpecialSequels } from "@/lib/anime/special-sequel-appendix";
+import {
+  extendMappingSegmentsWithSpecialChain,
+  tagSpecialMappingSegments,
+} from "@/lib/anime/special-seasons";
 import {
   appendMappingSegmentsBeyond,
   buildFribbSeasonSegments,
@@ -66,7 +69,10 @@ export const mergeBundledSeasonSegments = (input: {
   }
 
   return {
-    segments: extendMappingSegmentsWithKnownSpecialSequels(segments),
+    segments: extendMappingSegmentsWithSpecialChain(
+      tagSpecialMappingSegments(segments, input.fribbRows),
+      input,
+    ),
     source,
   };
 };

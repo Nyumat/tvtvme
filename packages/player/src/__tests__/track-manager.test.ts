@@ -10,7 +10,7 @@ const videoTrack = (
   id,
   type: "video",
   codec: "avc1",
-  width: height * 16 / 9,
+  width: (height * 16) / 9,
   height,
   frameRate: 30,
   bitRate,
@@ -42,6 +42,19 @@ describe("TrackManager.selectHighestVideoTrack", () => {
 
     expect(manager.selectHighestVideoTrack()).toBe(true);
     expect(manager.getActiveVideoTrack()?.id).toBe(1);
+  });
+
+  it("skips a tiles playlist even when it advertises 1080p", () => {
+    const manager = new TrackManager();
+    manager.setTracks([
+      videoTrack(-1, 0),
+      { ...videoTrack(0, 1080), url: "https://cdn.example/tiles.m3u8" },
+      { ...videoTrack(1, 720), url: "https://cdn.example/video_720p.m3u8" },
+    ]);
+
+    expect(manager.selectHighestVideoTrack()).toBe(true);
+    expect(manager.getActiveVideoTrack()?.id).toBe(1);
+    expect(manager.getActiveVideoTrack()?.height).toBe(720);
   });
 
   it("falls back to Auto when no manual renditions exist", () => {

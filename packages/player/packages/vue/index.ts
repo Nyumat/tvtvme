@@ -67,7 +67,8 @@ export const MoviPlayer = defineComponent({
       const el = elRef.value;
       if (!el) return;
       const bridge = (dom: string, vue: string) => {
-        const l: EventListener = (e) => emit(vue as any, (e as CustomEvent).detail);
+        const l: EventListener = (e) =>
+          emit(vue as any, (e as CustomEvent).detail);
         el.addEventListener(dom, l);
         listeners.push([dom, l]);
       };

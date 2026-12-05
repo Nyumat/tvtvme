@@ -8,8 +8,11 @@ import { firstOkInBatches } from "../race-first";
 import { rankSourcesHlsFirst } from "../source-resolve";
 import {
   decryptXPassDataResponse,
+  extractXPassDataBuild,
   extractXPassDataUrl,
+  extractXPassPlayerScriptPath,
   playlistPathsFromXPassBackups,
+  XPASS_DATA_BUILD,
 } from "../xpass-data";
 import type { ScrapeMediaInput, ScrapeQuality, ScrapeResult } from "../types";
 import { scrapeVidSrcMirrorEmbed } from "./vidsrc";
@@ -36,11 +39,53 @@ const PLAYLIST_PATH_FALLBACK =
   /(?:mvid|meg\/(?:tv|movie)|vip|mdata|vxr|vrk)\/[^"'\s<>]+\/playlist\.json/g;
 
 const MAX_XPASS_PLAYLISTS = 12;
+/**
+ * Walk this many playlist files, three at a time, and stop at the first that
+ * plays. Stranger Things' first servers 403 the segment; a later one plays.
+ */
+const MAX_XPASS_PLAYLIST_ATTEMPTS = 8;
 export const XPASS_PLAYABLE_CANDIDATE_BATCH = 3;
 
 const xpassFetchOptions = {
   timeoutMs: SCRAPE_PLAY_PROBE_TIMEOUT_MS,
   retryAttempts: SCRAPE_PLAY_PROBE_RETRY_ATTEMPTS,
+};
+
+const XPASS_BUILD_TTL_MS = 60 * 60_000;
+let cachedXPassBuild: { value: string; expiresAt: number } = {
+  value: XPASS_DATA_BUILD,
+  expiresAt: Date.now() + XPASS_BUILD_TTL_MS,
+};
+
+const refreshXPassDataBuild = async (signal?: AbortSignal): Promise<string> => {
+  try {
+    const boot = await scrapeFetchText(
+      `${XPASS_ORIGIN}/static/mainmini.js`,
+      { Referer: `${XPASS_ORIGIN}/` },
+      { ...xpassFetchOptions, signal },
+    );
+    const playerPath =
+      boot.status === 200 ? extractXPassPlayerScriptPath(boot.text) : null;
+    if (!playerPath) {
+      return cachedXPassBuild.value;
+    }
+    const player = await scrapeFetchText(
+      new URL(playerPath, XPASS_ORIGIN).toString(),
+      { Referer: `${XPASS_ORIGIN}/` },
+      { ...xpassFetchOptions, signal },
+    );
+    const build =
+      player.status === 200 ? extractXPassDataBuild(player.text) : null;
+    if (build) {
+      cachedXPassBuild = {
+        value: build,
+        expiresAt: Date.now() + XPASS_BUILD_TTL_MS,
+      };
+    }
+  } catch {
+    void 0;
+  }
+  return cachedXPassBuild.value;
 };
 
 type XPassBackupEntry = {
@@ -96,6 +141,7 @@ export const extractXPassPlaylistPath = (html: string): string | null =>
 const resolveXPassPlaylistPaths = async (
   embedHtml: string,
   embedPageUrl: string,
+  signal?: AbortSignal,
 ): Promise<string[]> => {
   const inlinePaths = extractXPassPlaylistPaths(embedHtml);
   if (inlinePaths.length > 0) {
@@ -121,7 +167,7 @@ const resolveXPassPlaylistPaths = async (
         Referer: embedPageUrl,
         Accept: "*/*",
       },
-      xpassFetchOptions,
+      { ...xpassFetchOptions, signal },
     );
   } catch {
     return [];
@@ -131,14 +177,33 @@ const resolveXPassPlaylistPaths = async (
     return [];
   }
 
-  try {
-    const hostname = dataUrl.hostname.toLowerCase();
-    const backups = await decryptXPassDataResponse(encrypted.text, {
+  const hostname = dataUrl.hostname.toLowerCase();
+  const decryptBackups = (build: string) =>
+    decryptXPassDataResponse(encrypted.text, {
       hostname,
       dataPathname: dataUrl.pathname,
       token,
       embedContext: embedPageUrl,
+      build,
     });
+
+  try {
+    const backups = await decryptBackups(cachedXPassBuild.value);
+    return playlistPathsFromXPassBackups(backups).slice(0, MAX_XPASS_PLAYLISTS);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (
+      message.includes("not allowed") ||
+      message.includes("invalid") ||
+      message.includes("expired")
+    ) {
+      return [];
+    }
+  }
+
+  try {
+    const build = await refreshXPassDataBuild(signal);
+    const backups = await decryptBackups(build);
     return playlistPathsFromXPassBackups(backups).slice(0, MAX_XPASS_PLAYLISTS);
   } catch {
     return [];
@@ -151,7 +216,7 @@ const resolveImdbId = async (
   const response = await scrapeFetchText(
     `${TWOEMBED_API}/movie?tmdb_id=${input.tmdbId}`,
     { Accept: "application/json" },
-    xpassFetchOptions,
+    { ...xpassFetchOptions, signal: input.signal },
   );
 
   if (response.status !== 200) {
@@ -166,16 +231,20 @@ const resolveImdbId = async (
   }
 };
 
-/** TV embeds use TMDB ids — IMDB paths can resolve to tmdb 0 on niche/anime titles. */
+/**
+ * TV embeds use TMDB ids — IMDB paths can resolve to tmdb 0 on niche/anime titles.
+ * Movies start with TMDB and can retry with IMDb if validation fails.
+ */
 export const buildXPassEmbedPath = (
   input: ScrapeMediaInput,
   imdbId: string | null,
 ): string | null => {
   if (input.mediaType === "movie") {
-    if (!imdbId) {
+    const id = imdbId?.trim() || String(input.tmdbId);
+    if (!id) {
       return null;
     }
-    return `e/movie/${imdbId}?autostart=true`;
+    return `e/movie/${id}?autostart=true`;
   }
 
   return `e/tv/${input.tmdbId}/${input.seasonNumber ?? 1}/${input.episodeNumber ?? 1}?autostart=true`;
@@ -202,132 +271,188 @@ const tryVidSrcMirrorFallback = async (
     : { ok: false, providerId: "2embed", error };
 };
 
+const qualitiesFromXPassPlaylist = (
+  text: string,
+  seenUrls: Set<string>,
+): ScrapeQuality[] => {
+  let payload: XPassPlaylist;
+  try {
+    payload = JSON.parse(text) as XPassPlaylist;
+  } catch {
+    return [];
+  }
+
+  const sources =
+    payload.playlist?.flatMap((entry) => entry.sources ?? []) ?? [];
+  const streamSources = rankSourcesHlsFirst(
+    sources.filter((source) =>
+      isPlayableCandidate(source.file ?? source.url ?? ""),
+    ),
+    (source) => source.file ?? source.url ?? null,
+  );
+
+  const ranked: ScrapeQuality[] = [];
+  for (const source of streamSources) {
+    const candidate = source.file ?? source.url ?? "";
+    if (!candidate || seenUrls.has(candidate)) {
+      continue;
+    }
+    seenUrls.add(candidate);
+    ranked.push({
+      label: source.label?.trim() || `Source ${ranked.length + 1}`,
+      url: candidate,
+      referer: XPASS_ORIGIN,
+    });
+  }
+  return ranked;
+};
+
+const openXPassEmbed = async (
+  embedPath: string,
+  signal?: AbortSignal,
+): Promise<{ embedPageUrl: string; playlistPaths: string[] } | null> => {
+  const embedPageUrl = `${XPASS_ORIGIN}/${embedPath}`;
+  const embedPage = await scrapeFetchText(
+    embedPageUrl,
+    { Referer: `${XPASS_ORIGIN}/` },
+    { ...xpassFetchOptions, signal },
+  );
+  if (embedPage.status !== 200) {
+    return null;
+  }
+
+  const playlistPaths = await resolveXPassPlaylistPaths(
+    embedPage.text,
+    embedPageUrl,
+    signal,
+  );
+  if (playlistPaths.length === 0) {
+    return null;
+  }
+  return { embedPageUrl, playlistPaths };
+};
+
+const probeXPassPlaylist = async (
+  playlistPath: string,
+  embedPageUrl: string,
+  seenUrls: Set<string>,
+  signal?: AbortSignal,
+): Promise<{
+  winner: ScrapeQuality;
+  alternates: ScrapeQuality[];
+} | null> => {
+  let playlistResponse: { status: number; text: string };
+  try {
+    playlistResponse = await scrapeFetchText(
+      `${XPASS_ORIGIN}/${playlistPath}`,
+      {
+        Referer: embedPageUrl,
+        Accept: "application/json",
+      },
+      { ...xpassFetchOptions, signal },
+    );
+  } catch {
+    return null;
+  }
+
+  if (playlistResponse.status !== 200) {
+    return null;
+  }
+
+  const candidates = qualitiesFromXPassPlaylist(
+    playlistResponse.text,
+    seenUrls,
+  );
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const winner = await firstOkInBatches(
+    candidates,
+    async (quality, candidateSignal) => {
+      const ok = await probeScrapePlaybackPath(
+        {
+          url: quality.url,
+          referer: quality.referer ?? XPASS_ORIGIN,
+        },
+        "hls",
+        { signal: candidateSignal },
+      );
+      return ok ? quality : null;
+    },
+    XPASS_PLAYABLE_CANDIDATE_BATCH,
+    { signal },
+  );
+  if (!winner) {
+    return null;
+  }
+
+  return {
+    winner: winner.item,
+    alternates: candidates.filter((quality) => quality.url !== winner.item.url),
+  };
+};
+
 export async function scrapeXPass(
   input: ScrapeMediaInput,
 ): Promise<ScrapeResult> {
   const providerId = "2embed";
 
   try {
-    const imdbId =
-      input.mediaType === "movie" ? await resolveImdbId(input) : null;
-
-    const embedPath = buildXPassEmbedPath(input, imdbId);
-    if (!embedPath) {
-      return { ok: false, providerId, error: "2Embed IMDB id not found" };
-    }
-
-    const embedPageUrl = `${XPASS_ORIGIN}/${embedPath}`;
-
-    const embedPage = await scrapeFetchText(
-      embedPageUrl,
-      {
-        Referer: `${XPASS_ORIGIN}/`,
-      },
-      xpassFetchOptions,
-    );
-
-    if (embedPage.status !== 200) {
-      return {
-        ok: false,
-        providerId,
-        error: `XPass embed failed (${embedPage.status})`,
-      };
-    }
-
-    const playlistPaths = await resolveXPassPlaylistPaths(
-      embedPage.text,
-      embedPageUrl,
-    );
-    if (playlistPaths.length === 0) {
-      return tryVidSrcMirrorFallback(input, "XPass playlist path missing");
-    }
-
-    const rankedCandidates: ScrapeQuality[] = [];
+    const primaryPath = buildXPassEmbedPath(input, null);
     const seenUrls = new Set<string>();
 
-    for (const playlistPath of playlistPaths) {
-      let playlistResponse: { status: number; text: string };
-      try {
-        playlistResponse = await scrapeFetchText(
-          `${XPASS_ORIGIN}/${playlistPath}`,
-          {
-            Referer: embedPageUrl,
-            Accept: "application/json",
-          },
-          xpassFetchOptions,
-        );
-      } catch {
-        continue;
-      }
-
-      if (playlistResponse.status !== 200) {
-        continue;
-      }
-
-      let payload: XPassPlaylist;
-      try {
-        payload = JSON.parse(playlistResponse.text) as XPassPlaylist;
-      } catch {
-        continue;
-      }
-
-      const sources =
-        payload.playlist?.flatMap((entry) => entry.sources ?? []) ?? [];
-      const streamSources = rankSourcesHlsFirst(
-        sources.filter((source) =>
-          isPlayableCandidate(source.file ?? source.url ?? ""),
-        ),
-        (source) => source.file ?? source.url ?? null,
+    const probeEmbed = (
+      opened: NonNullable<Awaited<ReturnType<typeof openXPassEmbed>>>,
+    ) =>
+      firstOkInBatches(
+        opened.playlistPaths.slice(0, MAX_XPASS_PLAYLIST_ATTEMPTS),
+        (playlistPath, signal) =>
+          probeXPassPlaylist(
+            playlistPath,
+            opened.embedPageUrl,
+            seenUrls,
+            signal,
+          ),
+        XPASS_PLAYABLE_CANDIDATE_BATCH,
+        { signal: input.signal },
       );
 
-      for (const source of streamSources) {
-        const candidate = source.file ?? source.url ?? "";
-        if (!candidate || seenUrls.has(candidate)) {
-          continue;
+    let opened = primaryPath
+      ? await openXPassEmbed(primaryPath, input.signal)
+      : null;
+    let probed = opened ? await probeEmbed(opened) : null;
+    if (!probed && input.mediaType === "movie" && !input.signal?.aborted) {
+      const imdbId = await resolveImdbId(input);
+      const imdbPath = imdbId ? buildXPassEmbedPath(input, imdbId) : null;
+      if (imdbPath && imdbPath !== primaryPath) {
+        const alternate = await openXPassEmbed(imdbPath, input.signal);
+        if (alternate) {
+          opened = alternate;
+          probed = await probeEmbed(alternate);
         }
-        seenUrls.add(candidate);
-        rankedCandidates.push({
-          label:
-            source.label?.trim() || `Source ${rankedCandidates.length + 1}`,
-          url: candidate,
-          referer: XPASS_ORIGIN,
-        });
       }
     }
 
-    const winner = await firstOkInBatches(
-      rankedCandidates,
-      async (quality) => {
-        const ok = await probeScrapePlaybackPath(
-          {
-            url: quality.url,
-            referer: quality.referer ?? XPASS_ORIGIN,
-          },
-          "hls",
-        );
-        return ok ? quality : null;
-      },
-      XPASS_PLAYABLE_CANDIDATE_BATCH,
-    );
-
-    if (!winner) {
+    if (!probed) {
       return tryVidSrcMirrorFallback(
         input,
-        "2Embed returned no playable internal servers",
+        opened
+          ? "2Embed returned no playable internal servers"
+          : "XPass playlist path missing",
       );
     }
-
-    const alternates = rankedCandidates.filter(
-      (quality) => quality.url !== winner.item.url,
-    );
 
     return {
       ok: true,
       providerId,
-      streamUrl: winner.item.url,
+      streamUrl: probed.value.winner.url,
       validated: true,
-      referer: winner.item.referer ?? XPASS_ORIGIN,
-      qualities: alternates.length > 0 ? alternates : undefined,
+      referer: probed.value.winner.referer ?? XPASS_ORIGIN,
+      qualities:
+        probed.value.alternates.length > 0
+          ? probed.value.alternates
+          : undefined,
     };
   } catch (error) {
     return {
