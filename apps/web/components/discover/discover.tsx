@@ -107,10 +107,11 @@ export const DiscoverFilterDate: React.FC<DiscoverFilterDateProps> = ({
   );
 
   React.useEffect(() => {
-    if (selected) {
-      setDisplayMonth(selected);
+    const date = value ? parseIsoLocalDate(value) : undefined;
+    if (date) {
+      setDisplayMonth(date);
     }
-  }, [selected]);
+  }, [value]);
 
   const years = React.useMemo(
     () =>

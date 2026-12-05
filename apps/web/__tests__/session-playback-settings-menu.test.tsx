@@ -12,14 +12,37 @@ const { SessionPlaybackSettingsMenu } = await import(
   "@/components/media/controls/session-playback-settings-menu"
 );
 
+// Vidstack's slider schedules animation frames that can land after teardown.
+const pendingFrames = new Set<ReturnType<typeof setTimeout>>();
+const stubAnimationFrames = () => {
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    const id = setTimeout(() => {
+      pendingFrames.delete(id);
+      callback(performance.now());
+    }, 16);
+    pendingFrames.add(id);
+    return id as unknown as number;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    const timer = id as unknown as ReturnType<typeof setTimeout>;
+    clearTimeout(timer);
+    pendingFrames.delete(timer);
+  });
+};
+
 afterEach(() => {
+  for (const id of pendingFrames) clearTimeout(id);
+  pendingFrames.clear();
   cleanup();
+  for (const id of pendingFrames) clearTimeout(id);
+  pendingFrames.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
 
 it("does not restore Vidstack's saved caption styling through its settings menu", async () => {
+  stubAnimationFrames();
   vi.stubGlobal(
     "VTTCue",
     class {
