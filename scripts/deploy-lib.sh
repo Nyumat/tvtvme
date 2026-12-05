@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-DOCKER_REPO="${DOCKER_REPO:-whotypes/nyumatflix}"
+DOCKER_REPO="${DOCKER_REPO:-whotypes/tvtvme}"
 DEPLOY_HISTORY_FILE="${DEPLOY_HISTORY_FILE:-}"
 
 resolve_deploy_git_meta() {
@@ -148,9 +148,9 @@ PY
 }
 
 current_deploy_labels() {
-  local container="${CONTAINER_NAME:-nyumatflix}"
+  local container="${CONTAINER_NAME:-tvtvme}"
   sudo docker inspect "$container" --format \
-    '{{index .Config.Labels "nyumatflix.deploy.sha"}}|{{index .Config.Labels "nyumatflix.deploy.short_sha"}}|{{index .Config.Labels "nyumatflix.deploy.message"}}|{{index .Config.Labels "nyumatflix.deploy.author"}}|{{index .Config.Labels "nyumatflix.deploy.at"}}|{{index .Config.Labels "nyumatflix.deploy.source"}}|{{.Config.Image}}' \
+    '{{index .Config.Labels "tvtvme.deploy.sha"}}|{{index .Config.Labels "tvtvme.deploy.short_sha"}}|{{index .Config.Labels "tvtvme.deploy.message"}}|{{index .Config.Labels "tvtvme.deploy.author"}}|{{index .Config.Labels "tvtvme.deploy.at"}}|{{index .Config.Labels "tvtvme.deploy.source"}}|{{.Config.Image}}' \
     2>/dev/null || true
 }
 

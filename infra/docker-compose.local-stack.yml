@@ -1,3 +1,4 @@
+# Keep the local project identity stable: fixed-name containers already belong to it.
 name: nyumatflix
 
 services:
@@ -30,6 +31,14 @@ services:
     extends:
       file: infra/docker-compose.ffs.yml
       service: flipt
+    # Override the inherited bind: extends rebases its source under infra/.
+    volumes:
+      - type: bind
+        source: ./flipt/config.yaml
+        target: /etc/flipt/config/default.yml
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "127.0.0.1:8090:8080"
 
@@ -47,10 +56,10 @@ networks:
   betterome:
     external: true
   cap:
-    name: nyumatflix-cap
+    name: tvtvme-cap
 
 volumes:
   flipt-data:
-    name: ${FLIPT_VOLUME_NAME:-nyumatflix_flipt-data}
+    name: ${FLIPT_VOLUME_NAME:-tvtvme_flipt-data}
   cap-valkey-data:
-    name: nyumatflix-cap-valkey-data
+    name: tvtvme-cap-valkey-data

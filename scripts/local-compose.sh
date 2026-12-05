@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run any local NyumatFlix service under one Docker Compose project.
+# Run any local tvtvme service under one Docker Compose project.
 
 set -euo pipefail
 

@@ -70,7 +70,7 @@ if [[ -z "$site_endpoint" || -z "$secret_key" ]]; then
   auth_header="$(printf '{"token":"%s","hash":"%s"}' "$auth_token" "$auth_hash" | openssl base64 -A)"
 
   cors_json="$(printf '%s' "$CORS_ORIGINS" | python3 -c 'import json,sys; print(json.dumps([v.strip() for v in sys.stdin.read().split(",") if v.strip()]))')"
-  key_response="$({ printf '{"name":"NyumatFlix","instrumentation":true,"corsOrigins":%s}' "$cors_json"; } | \
+  key_response="$({ printf '{"name":"tvtvme","instrumentation":true,"corsOrigins":%s}' "$cors_json"; } | \
     curl -fsS --max-time 10 -H "Authorization: Bearer $auth_header" \
       -H 'Content-Type: application/json' --data-binary @- \
       "$INTERNAL_BASE_URL/server/keys")"

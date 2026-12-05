@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Push repo .env.prod managed keys to the NyumatFlix production runtime env.
+# Push repo .env.prod managed keys to the tvtvme production runtime env.
 # Usage: ./scripts/sync-prod-env.sh push
 
 set -euo pipefail
@@ -7,7 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 SSH_HOST="${SSH_HOST:-leetbot}"
-REMOTE_DIR="${REMOTE_APP_DIR:-apps/nyumatflix}"
+REMOTE_DIR="${REMOTE_APP_DIR:-apps/tvtvme}"
 SEED_ENV_FILE="${SEED_ENV_FILE:-$ROOT/.env.prod}"
 MANAGED_KEYS_FILE="${MANAGED_KEYS_FILE:-$SCRIPT_DIR/prod-env-managed-keys.txt}"
 
@@ -30,6 +30,8 @@ push_env() {
     "$ROOT/infra/docker-compose.imgproxy.yml" \
     "$ROOT/infra/docker-compose.cap.yml" \
     "$ROOT/infra/docker-compose.crowdsec.yml" \
+    "$ROOT/infra/docker-compose.turbo-cache.yml" \
+    "$ROOT/infra/turbo-cache.env.example" \
     "${SSH_HOST}:~/${REMOTE_DIR}/infra/"
   rsync -avz \
     "$ROOT/scripts/crowdsec/" \
@@ -42,33 +44,34 @@ push_env() {
     "$MANAGED_KEYS_FILE" \
     "$ROOT/scripts/reconcile-prod-infra.sh" \
     "$ROOT/scripts/infra-health.sh" \
-    "$ROOT/scripts/nyumatflix-infra-watchdog.sh" \
-    "$ROOT/scripts/nyumatflix-infra-watchdog.service" \
-    "$ROOT/scripts/nyumatflix-infra-watchdog.timer" \
-    "$ROOT/scripts/nyumatflix-watchdog.sh" \
-    "$ROOT/scripts/nyumatflix-watchdog.service" \
-    "$ROOT/scripts/nyumatflix-watchdog.timer" \
+    "$ROOT/scripts/tvtvme-infra-watchdog.sh" \
+    "$ROOT/scripts/tvtvme-infra-watchdog.service" \
+    "$ROOT/scripts/tvtvme-infra-watchdog.timer" \
+    "$ROOT/scripts/tvtvme-watchdog.sh" \
+    "$ROOT/scripts/tvtvme-watchdog.service" \
+    "$ROOT/scripts/tvtvme-watchdog.timer" \
     "$ROOT/scripts/install-prod-watchdogs.sh" \
     "$ROOT/scripts/reconcile-cap.sh" \
     "$ROOT/scripts/reconcile-crowdsec.sh" \
     "$ROOT/scripts/lock-cap-cors.sh" \
     "$ROOT/scripts/update-cap-key-cors.sh" \
-    "$ROOT/scripts/nginx-nyumatflix.conf" \
-    "$ROOT/scripts/nginx-nyumatflix-limits.conf" \
+    "$ROOT/scripts/nginx-tvtvme.conf" \
+    "$ROOT/scripts/nginx-tvtvme-limits.conf" \
     "$ROOT/scripts/nginx-crowdsec-bouncer.conf" \
     "$ROOT/scripts/deploy.sh" \
     "$ROOT/scripts/deploy-lib.sh" \
     "$ROOT/scripts/verify-scrape-route.sh" \
     "$ROOT/scripts/bunny-purge-catalog.sh" \
+    "$ROOT/scripts/turbo-remote-cache.sh" \
     "${SSH_HOST}:~/${REMOTE_DIR}/scripts/"
   if [[ -d "$ROOT/flipt" ]]; then
     rsync -avz "$ROOT/flipt/" "${SSH_HOST}:~/${REMOTE_DIR}/flipt/"
   fi
 
-  ssh "$SSH_HOST" "chmod +x \"\$HOME/${REMOTE_DIR}/scripts/deploy.sh\" \"\$HOME/${REMOTE_DIR}/scripts/deploy-lib.sh\" \"\$HOME/${REMOTE_DIR}/scripts/verify-scrape-route.sh\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-prod-infra.sh\" \"\$HOME/${REMOTE_DIR}/scripts/infra-health.sh\" \"\$HOME/${REMOTE_DIR}/scripts/nyumatflix-infra-watchdog.sh\" \"\$HOME/${REMOTE_DIR}/scripts/install-prod-watchdogs.sh\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-cap.sh\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-crowdsec.sh\" \"\$HOME/${REMOTE_DIR}/scripts/lock-cap-cors.sh\" \"\$HOME/${REMOTE_DIR}/scripts/update-cap-key-cors.sh\""
-  ssh "$SSH_HOST" "NYUMATFLIX_ROOT=\"\$HOME/${REMOTE_DIR}\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-prod-infra.sh\" ensure"
+  ssh "$SSH_HOST" "chmod +x \"\$HOME/${REMOTE_DIR}/scripts/deploy.sh\" \"\$HOME/${REMOTE_DIR}/scripts/deploy-lib.sh\" \"\$HOME/${REMOTE_DIR}/scripts/turbo-remote-cache.sh\" \"\$HOME/${REMOTE_DIR}/scripts/verify-scrape-route.sh\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-prod-infra.sh\" \"\$HOME/${REMOTE_DIR}/scripts/infra-health.sh\" \"\$HOME/${REMOTE_DIR}/scripts/tvtvme-infra-watchdog.sh\" \"\$HOME/${REMOTE_DIR}/scripts/install-prod-watchdogs.sh\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-cap.sh\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-crowdsec.sh\" \"\$HOME/${REMOTE_DIR}/scripts/lock-cap-cors.sh\" \"\$HOME/${REMOTE_DIR}/scripts/update-cap-key-cors.sh\""
+  ssh "$SSH_HOST" "TVTVME_ROOT=\"\$HOME/${REMOTE_DIR}\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-prod-infra.sh\" ensure"
   ssh "$SSH_HOST" "CAP_ENV_FILE=\"\$HOME/${REMOTE_DIR}/.env\" \"\$HOME/${REMOTE_DIR}/scripts/reconcile-cap.sh\" ensure"
-  ssh "$SSH_HOST" "sudo NYUMATFLIX_ROOT=\"\$HOME/${REMOTE_DIR}\" \"\$HOME/${REMOTE_DIR}/scripts/install-prod-watchdogs.sh\" || true"
+  ssh "$SSH_HOST" "sudo TVTVME_ROOT=\"\$HOME/${REMOTE_DIR}\" \"\$HOME/${REMOTE_DIR}/scripts/install-prod-watchdogs.sh\" || true"
   echo "production env synced"
 }
 

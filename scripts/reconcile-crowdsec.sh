@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reconcile self-hosted CrowdSec + nginx bouncer for NyumatFlix.
+# Reconcile self-hosted CrowdSec + nginx bouncer for tvtvme.
 # Usage: reconcile-crowdsec.sh ensure | update | status | bouncer-key
 
 set -euo pipefail
@@ -7,8 +7,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 COMPOSE_FILE="${CROWDSEC_COMPOSE_FILE:-$ROOT/infra/docker-compose.crowdsec.yml}"
-PROJECT="${CROWDSEC_COMPOSE_PROJECT:-nyumatflix-crowdsec}"
-ENV_FILE="${CROWDSEC_ENV_FILE:-$HOME/apps/nyumatflix/.env}"
+PROJECT="${CROWDSEC_COMPOSE_PROJECT:-tvtvme-crowdsec}"
+ENV_FILE="${CROWDSEC_ENV_FILE:-$HOME/apps/tvtvme/.env}"
 ACQUIS_DIR="${CROWDSEC_ACQUIS_DIR:-$ROOT/scripts/crowdsec/acquis.d}"
 
 read_env_value() {
@@ -64,7 +64,7 @@ ensure_bouncer_key() {
   done
 
   local key
-  key="$(compose exec -T crowdsec cscli bouncers add nyumatflix-nginx -o raw 2>/dev/null | tr -d '\r' || true)"
+  key="$(compose exec -T crowdsec cscli bouncers add tvtvme-nginx -o raw 2>/dev/null | tr -d '\r' || true)"
   if [[ -z "$key" ]]; then
     key="$(compose exec -T crowdsec cscli bouncers list -o raw 2>/dev/null | awk -F',' 'NR==2 {print $1}' || true)"
   fi

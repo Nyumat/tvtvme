@@ -1,7 +1,7 @@
 services:
   crowdsec:
     image: crowdsecurity/crowdsec:v1.6.2
-    container_name: nyumatflix-crowdsec
+    container_name: tvtvme-crowdsec
     restart: unless-stopped
     environment:
       COLLECTIONS: crowdsecurity/nginx crowdsecurity/http-cve crowdsecurity/base-http-scenarios
@@ -17,7 +17,7 @@ services:
 
   crowdsec-nginx-bouncer:
     image: fbonalair/traefik-crowdsec-bouncer:latest
-    container_name: nyumatflix-crowdsec-nginx-bouncer
+    container_name: tvtvme-crowdsec-nginx-bouncer
     restart: unless-stopped
     profiles:
       - bouncer
@@ -39,4 +39,4 @@ volumes:
 
 networks:
   crowdsec:
-    name: nyumatflix-crowdsec
+    name: tvtvme-crowdsec

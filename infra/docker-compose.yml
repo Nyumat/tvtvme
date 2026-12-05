@@ -1,7 +1,7 @@
 services:
   flaresolverr:
     image: flaresolverr/flaresolverr:latest
-    container_name: nyumatflix-flaresolverr
+    container_name: tvtvme-flaresolverr
     restart: unless-stopped
     environment:
       LOG_LEVEL: ${FLARESOLVERR_LOG_LEVEL:-info}
@@ -17,11 +17,11 @@ services:
 
   imgproxy:
     image: darthsim/imgproxy:latest
-    container_name: nyumatflix-imgproxy
+    container_name: tvtvme-imgproxy
     restart: unless-stopped
     environment:
       IMGPROXY_BIND: ":8081"
-      IMGPROXY_ALLOWED_SOURCES: https://image.tmdb.org/,https://s4.anilist.co/,https://media.kitsu.app/,https://img.youtube.com/,https://nyumatflix.com/,https://www.nyumatflix.com/
+      IMGPROXY_ALLOWED_SOURCES: https://image.tmdb.org/,https://s4.anilist.co/,https://media.kitsu.app/,https://img.youtube.com/,https://tvtvme.com/,https://www.tvtvme.com/,https://nyumatflix.com/,https://www.nyumatflix.com/
       IMGPROXY_ENABLE_AVIF_DETECTION: "true"
       IMGPROXY_ENABLE_WEBP_DETECTION: "true"
       IMGPROXY_MAX_SRC_RESOLUTION: 50
@@ -42,7 +42,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: nyumatflix:local
+    image: tvtvme:local
     restart: unless-stopped
     init: true
     mem_limit: 3g

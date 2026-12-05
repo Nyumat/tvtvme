@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# Reconcile NyumatFlix's long-lived production dependencies on the VPS.
+# Reconcile tvtvme's long-lived production dependencies on the VPS.
 # Usage: reconcile-prod-infra.sh ensure | update | status
 
 set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -n "${NYUMATFLIX_ROOT:-}" ]]; then
-  ROOT="$NYUMATFLIX_ROOT"
+if [[ -n "${TVTVME_ROOT:-}" ]]; then
+  ROOT="$TVTVME_ROOT"
 else
   ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 fi
 
 DOCKER_NETWORK="${DOCKER_NETWORK:-betterome}"
 SCRAPE_PROJECT="${SCRAPE_PROJECT:-gluetun}"
-FLIPT_PROJECT="${FLIPT_PROJECT:-nyumatflix}"
-IMGPROXY_PROJECT="${IMGPROXY_PROJECT:-nyumatflix}"
+FLIPT_PROJECT="${FLIPT_PROJECT:-tvtvme}"
+IMGPROXY_PROJECT="${IMGPROXY_PROJECT:-tvtvme}"
 GLUETUN_ENV_FILE="${GLUETUN_ENV_FILE:-$HOME/apps/gluetun/.env}"
 GLUETUN_SEED_ENV_FILE="${GLUETUN_SEED_ENV_FILE:-$HOME/apps/gluetun/.env.seed}"
-APP_ENV_FILE="${APP_ENV_FILE:-$HOME/apps/nyumatflix/.env}"
+APP_ENV_FILE="${APP_ENV_FILE:-$HOME/apps/tvtvme/.env}"
 SCRAPE_COMPOSE_FILE="${SCRAPE_COMPOSE_FILE:-$ROOT/infra/docker-compose.scrape.yml}"
 FLIPT_COMPOSE_FILE="${FLIPT_COMPOSE_FILE:-$ROOT/infra/docker-compose.ffs.yml}"
 IMGPROXY_COMPOSE_FILE="${IMGPROXY_COMPOSE_FILE:-$ROOT/infra/docker-compose.imgproxy.yml}"
@@ -158,7 +158,7 @@ ensure_env_files() {
 }
 
 sync_managed_app_env_from_seed() {
-  local root="${NYUMATFLIX_ROOT:-$ROOT}"
+  local root="${TVTVME_ROOT:-$ROOT}"
   local seed="$root/.env.prod"
   local keys_file="$root/scripts/prod-env-managed-keys.txt"
   [[ -f "$seed" && -f "$keys_file" ]] || return 0
@@ -213,7 +213,7 @@ maybe_recreate_gluetun_on_env_drift() {
 infra_compose() {
   [[ "$FLIPT_PROJECT" == "$IMGPROXY_PROJECT" ]] || \
     die "FLIPT_PROJECT ($FLIPT_PROJECT) and IMGPROXY_PROJECT ($IMGPROXY_PROJECT) must match so Flipt and imgproxy share one Compose project"
-  sudo env "FLIPT_VOLUME_NAME=${FLIPT_VOLUME_NAME:-nyumatflix_flipt-data}" \
+  sudo env "FLIPT_VOLUME_NAME=${FLIPT_VOLUME_NAME:-tvtvme_flipt-data}" \
     docker compose --project-directory "$ROOT" --env-file "$APP_ENV_FILE" \
     -p "$FLIPT_PROJECT" -f "$FLIPT_COMPOSE_FILE" -f "$IMGPROXY_COMPOSE_FILE" "$@"
 }
@@ -229,7 +229,7 @@ ensure_flipt_volume_name() {
     export FLIPT_VOLUME_NAME="$mounted"
     return
   fi
-  export FLIPT_VOLUME_NAME="${FLIPT_VOLUME_NAME:-nyumatflix_flipt-data}"
+  export FLIPT_VOLUME_NAME="${FLIPT_VOLUME_NAME:-tvtvme_flipt-data}"
 }
 
 validate_compose() {
@@ -276,7 +276,7 @@ verify_runtime_dependencies() {
   fi
   sudo docker logs --tail 50 gluetun >&2 || true
   sudo docker logs --tail 50 flaresolverr >&2 || true
-  sudo docker logs --tail 50 nyumatflix-imgproxy >&2 || true
+  sudo docker logs --tail 50 tvtvme-imgproxy >&2 || true
   die "production dependency verification failed: ${failure:-unknown check}"
 }
 
@@ -302,7 +302,7 @@ wait_for_imgproxy() {
     fi
     sleep 2
   done
-  sudo docker logs --tail 50 nyumatflix-imgproxy >&2 || true
+  sudo docker logs --tail 50 tvtvme-imgproxy >&2 || true
   die "imgproxy did not become healthy"
 }
 
@@ -311,7 +311,8 @@ print_status() {
     --filter name=^/gluetun$ \
     --filter name=^/flaresolverr$ \
     --filter name=^/flipt$ \
-    --filter name=^/nyumatflix-imgproxy$ \
+    --filter name=^/tvtvme-imgproxy$ \
+    --filter name=^/tvtvme-turbo-cache$ \
     --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
   # shellcheck disable=SC1091
   source "$SCRIPT_DIR/infra-health.sh"
@@ -339,7 +340,7 @@ reconcile() {
   validate_compose
   reconcile_container_owner gluetun gluetun
   reconcile_container_owner flaresolverr flaresolverr
-  reconcile_container_owner nyumatflix-imgproxy imgproxy "$IMGPROXY_PROJECT"
+  reconcile_container_owner tvtvme-imgproxy imgproxy "$IMGPROXY_PROJECT"
 
   if [[ "$update_images" == "true" ]]; then
     scrape_compose pull
@@ -354,7 +355,16 @@ reconcile() {
   wait_for_service_url flipt http://flipt:8080/health
   wait_for_imgproxy
   verify_runtime_dependencies
+  ensure_turbo_remote_cache
   print_status
+}
+
+ensure_turbo_remote_cache() {
+  local script="$SCRIPT_DIR/turbo-remote-cache.sh"
+  [[ -x "$script" ]] || return 0
+  [[ -f "$ROOT/infra/docker-compose.turbo-cache.yml" ]] || return 0
+  echo "ensuring turborepo remote cache"
+  TVTVME_ROOT="$ROOT" "$script" remote-up
 }
 
 main() {
