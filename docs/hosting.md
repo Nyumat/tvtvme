@@ -1,6 +1,6 @@
 # tvtvme setup and hosting reference
 
-Companion to [README](../README.md). Commands assume the repository root unless stated otherwise. The independent VPS walkthrough uses your own domain, credentials, registry, and managed PostgreSQL database. It has been checked against the source, not executed against a new server.
+Local setup is in [development](./development.md). Commands assume the repository root unless stated otherwise. The VPS walkthrough uses your own domain, credentials, registry, and managed PostgreSQL database. It was checked against the source, and has not been run on a new server.
 
 [Infrastructure](#infrastructure) · [Deploy your fork](#deploy-your-fork) · [Maintained workflow](#maintained-deployment-workflow) · [Development and FAQ](#development-and-faq)
 
