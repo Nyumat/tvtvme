@@ -26,4 +26,4 @@ When creating an issue, please use the labels feature to add the appropriate lab
 
 Most of the codebase is written in TypeScript, so please ensure that your changes are in line with the project's TypeScript configuration. This is probably the most important thing to consider when contributing to the codebase.
 
-For everything else, the `README.md` file is a good place to start. If there's something you're not sure about, feel free to ask in the issues section. This could be a good opportunity to contribute to the project by making documentation for contributors better!
+For everything else, start with [docs/development.md](./docs/development.md). If you're not sure about something, ask in an issue.
