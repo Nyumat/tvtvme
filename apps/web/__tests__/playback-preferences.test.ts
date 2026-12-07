@@ -6,6 +6,7 @@ import {
   payloadHasDubAudio,
   payloadMatchesAnimeEarlyWin,
   payloadMatchesPlaybackPreferences,
+  getPayloadMaxQualityHeight,
   payloadHasEnglishAudio,
   payloadQualityIsCompetitive,
   pickScrapeQualityIndexForPreference,
@@ -471,6 +472,31 @@ describe("playback preferences", () => {
     expect(payloadQualityIsCompetitive({ maxVideoHeight: 683 }, "720p")).toBe(
       false,
     );
+  });
+
+  it("does not let a sibling /720p/ url raise the playing 480 url", () => {
+    expect(
+      getPayloadMaxQualityHeight({
+        playUrl: "https://cdn.example/480/index.m3u8",
+      }),
+    ).toBe(480);
+    const payload = {
+      playUrl: "https://cdn.example/480/index.m3u8",
+      maxVideoHeight: 480,
+      qualities: [
+        { label: "720p", url: "https://cdn.example/720p/index.m3u8" },
+      ],
+    };
+    expect(getPayloadMaxQualityHeight(payload)).toBe(480);
+    expect(payloadQualityIsCompetitive(payload, "720p")).toBe(false);
+  });
+
+  it("treats a 480p file name as a known height below 720", () => {
+    const payload = {
+      directFileName: "Show.S01E02.480p.WEB-DL.mkv",
+    };
+    expect(getPayloadMaxQualityHeight(payload)).toBe(480);
+    expect(payloadQualityIsCompetitive(payload, "720p")).toBe(false);
   });
 
   it("reads a 1080p token on a Direct file name and ignores a bare mkv", () => {

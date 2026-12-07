@@ -601,7 +601,7 @@ describe("720p English play race", () => {
     }
   });
 
-  it("lets a measured proxy win over a faster Direct file", async () => {
+  it("scores a faster measured Direct file with the English proxies", async () => {
     const winner = await runLookup(
       ["direct", "cineruv"],
       async (body) => {
@@ -623,7 +623,7 @@ describe("720p English play race", () => {
         preferredAudioLang: "en",
       }),
     );
-    expect(winner?.providerId).toBe("cineruv");
+    expect(winner?.providerId).toBe("direct");
   });
 
   it("settles the proxy race while Direct discovery is still pending", async () => {

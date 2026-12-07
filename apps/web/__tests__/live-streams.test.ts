@@ -3,6 +3,7 @@ import { proxyLivePlayResponse } from "@/lib/live/preview-upstream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildLiveChannelsResponse,
+  dedupeLiveChannels,
   mergeLiveChannelGuides,
 } from "@/lib/live/guide-utils";
 import { loadLiveChannelsFromOpenPlaylists } from "@/lib/live/open-playlists";
@@ -11,6 +12,8 @@ import {
   registerOpenStreamUrl,
   resetOpenStreamRegistry,
 } from "@/lib/live/open-stream-registry";
+import { pickDefaultLiveChannel } from "@/lib/live/defaults";
+import { buildSamsungLiveChannels } from "@/lib/live/samsung-streams";
 import {
   buildLivePlayUrl,
   decodeLiveStreamToken,
@@ -92,6 +95,61 @@ describe("live stream refresh", () => {
     expect(isAllowedOpenStreamUrl("https://hls-beacons.example/hit.ts")).toBe(
       false,
     );
+    const withBeaconDuration = `#EXTM3U\n#EXTINF:6,\n${segment}\n#EXTINF:1,\nhttps://hls-beacons.xumo.com/hlsstream/v1/beacon?url=1\n`;
+    const stripped = rewriteLivePlaylist(withBeaconDuration, master);
+    expect(stripped).toContain(buildLivePlayUrl(segment));
+    expect(stripped).not.toContain("beacon");
+    expect(stripped.match(/#EXTINF/g)).toHaveLength(1);
+  });
+  it("plays the Samsung anime block with Hunter x Hunter first", () => {
+    const plutoHidive: LiveChannel = {
+      id: "open-pluto-animexhidive",
+      name: "ANIME x HIDIVE",
+      category: "anime",
+      categoryName: "Anime",
+      country: "US",
+      logoUrl: null,
+      playUrl: "/pluto",
+      sourceUrl: "https://pluto.example/hidive.m3u8",
+      sourceHost: "pluto.example",
+      availability: "ready",
+      unavailableReason: null,
+      kind: "channel",
+      startsAt: null,
+      label: "Pluto TV",
+      searchText: "anime x hidive",
+      programs: [program],
+    };
+    const cnn: LiveChannel = {
+      ...plutoHidive,
+      id: "cnn",
+      name: "CNN",
+      playUrl: "/cnn",
+      sourceUrl: "https://example.com/cnn.m3u8",
+      sourceHost: "example.com",
+      programs: undefined,
+      label: null,
+    };
+    const guide = dedupeLiveChannels([
+      plutoHidive,
+      cnn,
+      ...buildSamsungLiveChannels(),
+    ]);
+
+    expect(guide.slice(0, 6).map((channel) => channel.name)).toEqual([
+      "Hunter x Hunter",
+      "Naruto",
+      "ANIME x HIDIVE",
+      "JoJo's Bizarre Adventure",
+      "FilmRise Anime",
+      "RetroCrush",
+    ]);
+    expect(guide[2]?.id).toBe("samsung-anime-x-hidive");
+    expect(guide[2]?.programs).toEqual([program]);
+    expect(
+      guide.filter((channel) => channel.name === "ANIME x HIDIVE"),
+    ).toHaveLength(1);
+    expect(pickDefaultLiveChannel(guide)?.name).toBe("Hunter x Hunter");
   });
   it("accepts bounded session URLs while rejecting unrelated hosts", () => {
     const source = `https://cfd.prd.pluto.tv/master.m3u8?jwt=${"a".repeat(4000)}`;

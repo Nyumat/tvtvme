@@ -57,6 +57,7 @@ const ADAPTIVE_QUALITY_NEUTRAL_HEIGHT = 720;
 
 export type ScorableAnimeScrapePayload = {
   streamKind?: string;
+  playUrl?: string;
   qualities?: ScrapeQuality[];
   subtitles?: ScrapeSubtitle[];
   preferredAudioLang?: string;
@@ -132,15 +133,52 @@ export const payloadHasInPlayerSubtitleSwitching = (
   );
 };
 
+/** Indexer tokens on a Direct file. Marketing copy in an HLS label does not count. */
+const releaseHeightsFromName = (name: string | undefined): number[] => {
+  if (!name) {
+    return [];
+  }
+  return [...name.matchAll(/\b(2160|1440|1080|720|576|480|360|240)p\b/gi)]
+    .map((match) => Number.parseInt(match[1] ?? "", 10))
+    .filter((height) => Number.isFinite(height) && height > 0);
+};
+
+const FOLDER_HEIGHT = /\/(2160|1440|1080|720|576|480|360|240)p?\//i;
+
+const statedHeightsFromPlayUrl = (url: string | undefined): number[] => {
+  if (!url) {
+    return [];
+  }
+  const heights = releaseHeightsFromName(url);
+  const folder = url.match(FOLDER_HEIGHT);
+  if (folder?.[1]) {
+    const height = Number.parseInt(folder[1], 10);
+    if (Number.isFinite(height) && height > 0) {
+      heights.push(height);
+    }
+  }
+  return heights;
+};
+
 const qualityHeightsFromPayload = (
   qualities: ScrapeQuality[] | undefined,
+  playUrl?: string,
 ): number[] => {
   const heights: number[] = [];
+  const playStatesHeight = statedHeightsFromPlayUrl(playUrl).length > 0;
 
   for (const quality of qualities ?? []) {
+    if (playUrl && playStatesHeight && quality.url !== playUrl) {
+      continue;
+    }
+
     const parsed = parseQualityLabel(quality.label);
     if (parsed?.height) {
       heights.push(parsed.height);
+      continue;
+    }
+
+    if (playUrl && quality.url !== playUrl) {
       continue;
     }
 
@@ -206,7 +244,10 @@ export const matchesAudioPreference = (
 export const getPayloadMaxQualityHeight = (
   payload: ScorableAnimeScrapePayload,
 ): number => {
-  const heights = qualityHeightsFromPayload(payload.qualities);
+  const heights = [
+    ...statedHeightsFromPlayUrl(payload.playUrl),
+    ...qualityHeightsFromPayload(payload.qualities, payload.playUrl),
+  ];
   if (
     typeof payload.maxVideoHeight === "number" &&
     payload.maxVideoHeight > 0
@@ -223,16 +264,6 @@ export const getPayloadMaxQualityHeight = (
   }
 
   return 0;
-};
-
-/** Indexer tokens on a Direct file. Marketing copy in an HLS label does not count. */
-const releaseHeightsFromName = (name: string | undefined): number[] => {
-  if (!name) {
-    return [];
-  }
-  return [...name.matchAll(/\b(2160|1440|1080|720)p\b/gi)]
-    .map((match) => Number.parseInt(match[1] ?? "", 10))
-    .filter((height) => Number.isFinite(height) && height > 0);
 };
 
 export type EnglishAudioPayload = {

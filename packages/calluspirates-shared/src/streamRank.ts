@@ -203,15 +203,55 @@ function playbackTier(stream: StreamRankInput): number {
 const FOREIGN_LANG_TOKEN =
   /^(?:ita|italian|fre|fra|french|truefrench|vf|spa|spanish|castellano|latino|ger|deu|german|hin|hindi|por|portuguese|rus|russian|jpn|jap|japanese|kor|korean|chi|zho|chinese|ara|arabic|tur|turkish|pol|polish|dut|nld|dutch|tamil|telugu|malayalam|indo|indonesian|ukr|ukrainian|heb|hebrew|swe|swedish|nor|norwegian|dan|danish|fin|finnish|hun|hungarian|cze|czech|rum|romanian|bul|bulgarian|srp|serbian|hrv|croatian|ell|greek|fas|persian|farsi|thai|vie|vietnamese)$/i;
 
+const FOREIGN_LANG_WORD =
+  /^(?:italian|french|spanish|german|hindi|portuguese|russian|japanese|korean|chinese|arabic|turkish|polish|dutch|tamil|telugu|malayalam|indonesian|ukrainian|hebrew|swedish|norwegian|danish|finnish|hungarian|czech|romanian|bulgarian|serbian|croatian|greek|persian|farsi|thai|vietnamese)$/i;
+
 const ENGLISH_LANG_TOKEN = /^(?:en|eng|english)$/i;
+
+const RELEASE_TAG =
+  /^(?:480p|720p|1080p|2160p|4k|bluray|webrip|webdl|hdtv|dvdrip|brrip|x264|x265|h264|h265|hevc|av1|dts|aac|truehd|atmos|multi|dual|dub|sub|amzn|nf|dsnp|hmax)$/i;
+
+const YEAR_TOKEN = /^(?:19|20)\d{2}$/;
+
+function isReleaseTagToken(tokens: string[], index: number): boolean {
+  if (index < 0 || index >= tokens.length) return false;
+  const token = tokens[index];
+  if (RELEASE_TAG.test(token)) return true;
+  const prev = tokens[index - 1];
+  const next = tokens[index + 1];
+  return (
+    (token === "blu" && next === "ray") ||
+    (token === "ray" && prev === "blu") ||
+    (token === "web" && next === "dl") ||
+    (token === "dl" && prev === "web") ||
+    (token === "h" && (next === "264" || next === "265")) ||
+    ((token === "264" || token === "265") && prev === "h")
+  );
+}
+
+function releaseTagBeside(
+  tokens: string[],
+  index: number,
+  step: -1 | 1,
+): boolean {
+  let cursor = index + step;
+  const token = tokens[cursor];
+  if (token && YEAR_TOKEN.test(token)) cursor += step;
+  return isReleaseTagToken(tokens, cursor);
+}
 
 export function isForeignOnlyReleaseName(value: string): boolean {
   const tokens = value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   let foreign = false;
   let english = false;
-  for (const token of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
     if (ENGLISH_LANG_TOKEN.test(token)) english = true;
-    else if (FOREIGN_LANG_TOKEN.test(token)) foreign = true;
+    else if (FOREIGN_LANG_WORD.test(token)) {
+      if (releaseTagBeside(tokens, i, -1) || releaseTagBeside(tokens, i, 1)) {
+        foreign = true;
+      }
+    } else if (FOREIGN_LANG_TOKEN.test(token)) foreign = true;
   }
   return foreign && !english;
 }

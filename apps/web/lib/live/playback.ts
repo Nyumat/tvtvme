@@ -134,8 +134,34 @@ const resolvePlaylistLine = (line: string, manifestUrl: string) => {
   }
 };
 
+const isBeaconUri = (line: string) => {
+  const trimmed = line.trim();
+  return (
+    Boolean(trimmed) && !trimmed.startsWith("#") && /beacon/i.test(trimmed)
+  );
+};
+
+export const stripBeaconEntries = (content: string) => {
+  const kept: string[] = [];
+
+  for (const line of content.split(/\r?\n/)) {
+    if (!isBeaconUri(line)) {
+      kept.push(line);
+      continue;
+    }
+
+    const previous = kept.at(-1);
+
+    if (previous?.includes("#EXTINF")) {
+      kept.pop();
+    }
+  }
+
+  return kept.join("\n");
+};
+
 export const rewriteLivePlaylist = (content: string, manifestUrl: string) =>
-  content
+  stripBeaconEntries(content)
     .split(/\r?\n/)
     .map((line) => {
       if (line.trim().startsWith("#")) {

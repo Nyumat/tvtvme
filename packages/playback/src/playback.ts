@@ -151,6 +151,9 @@ const isHeavyBrowserDecode = (
 };
 
 function canUseMoviEngine(stream: DirectStream): boolean {
+  if (looksLikeHeavyBrowserFile(stream)) {
+    return false;
+  }
   if (!isHeavyBrowserDecode(stream)) {
     return true;
   }
@@ -590,7 +593,6 @@ function buildEngineCandidates(
       appendTranscodeAndMovi(stream, add, options);
       return candidates;
     }
-
     addMovi();
     return candidates;
   }

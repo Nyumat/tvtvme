@@ -62,6 +62,7 @@ export type SourceLookupCache = {
   replace: (key: string, winner: SourceLookupWinner) => void;
   evict: (key: string) => void;
   clear: () => void;
+  retain: (key: string) => () => void;
 };
 
 export const createSourceLookupCache = ({
@@ -77,13 +78,14 @@ export const createSourceLookupCache = ({
 } = {}): SourceLookupCache => {
   const resolved = new Map<string, ResolvedLookup>();
   const inFlight = new Map<string, InFlightLookup>();
+  const holds = new Map<string, number>();
 
   const peek = (key: string): SourceLookupWinner | null => {
     const entry = resolved.get(key);
     if (!entry) {
       return null;
     }
-    if (now() - entry.resolvedAt > ttlMs) {
+    if ((holds.get(key) ?? 0) <= 0 && now() - entry.resolvedAt > ttlMs) {
       resolved.delete(key);
       return null;
     }
@@ -94,12 +96,30 @@ export const createSourceLookupCache = ({
     resolved.delete(key);
     resolved.set(key, { winner, resolvedAt: now() });
     while (resolved.size > maxEntries) {
-      const oldest = resolved.keys().next().value;
+      let oldest: string | undefined;
+      for (const candidate of resolved.keys()) {
+        if ((holds.get(candidate) ?? 0) <= 0) {
+          oldest = candidate;
+          break;
+        }
+      }
       if (oldest === undefined) {
         return;
       }
       resolved.delete(oldest);
     }
+  };
+
+  const retain = (key: string) => {
+    holds.set(key, (holds.get(key) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (holds.get(key) ?? 1) - 1;
+      if (next <= 0) holds.delete(key);
+      else holds.set(key, next);
+    };
   };
 
   const start = (key: string, run: SourceLookupRunner): InFlightLookup => {
@@ -123,7 +143,7 @@ export const createSourceLookupCache = ({
         if (inFlight.get(key) === entry) {
           inFlight.delete(key);
         }
-        if (!winner || controller.signal.aborted) {
+        if (!winner) {
           return null;
         }
         store(key, winner);
@@ -235,6 +255,7 @@ export const createSourceLookupCache = ({
     peek,
     isInFlight: (key) => inFlight.has(key),
     replace,
+    retain,
     evict: (key) => {
       resolved.delete(key);
     },
@@ -244,6 +265,7 @@ export const createSourceLookupCache = ({
       }
       inFlight.clear();
       resolved.clear();
+      holds.clear();
     },
   };
 };

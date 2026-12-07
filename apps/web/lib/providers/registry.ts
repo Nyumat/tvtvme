@@ -35,8 +35,7 @@ export type AnimeScrapeProviderId =
   | "anikuro"
   | "animepahe"
   | "hentaini"
-  | "animetvplus"
-  | "animekai"; // scrape implemented; disabled in ANIME_SCRAPE_PROVIDER_REGISTRY
+  | "animetvplus";
 
 export type EmbedProviderId =
   | "vidsrc"
@@ -136,11 +135,9 @@ export const TMDB_SCRAPE_PROVIDER_REGISTRY: ProviderDefinition[] = [
  * Embed-only (not scraped): hentaini (iframe), animepahe (VidNest animepahe route).
  * Removed from scrape: anikuro (redundant allmanga wrapper), animestream
  * (Indonesian hardsub-only, no English/softsub/dub variants).
- * Disabled (code kept): animekai — MegaUp mirrors unreachable from current egress.
  */
 export const ANIME_SCRAPE_PROVIDER_REGISTRY: ProviderDefinition[] = [
   provider("kickassanime", "KickAssAnime", { embed: false, animeScrape: true }),
-  // animekai: keep scrapeAnimekai; omit from race until MegaUp mirrors work
   provider("anizone", "AniZone", { embed: false, animeScrape: true }),
   provider("allmanga", "AllManga", { embed: false, animeScrape: true }),
   provider("animeonsen", "AnimeOnsen", { embed: false, animeScrape: true }),

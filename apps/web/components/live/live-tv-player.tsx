@@ -11,7 +11,14 @@ import {
   type MediaProviderAdapter,
 } from "@vidstack/react";
 import Hls from "hls.js";
-import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { LiveTvShell } from "@/components/live/live-tv-shell";
 import { LiveVideoLayout } from "@/components/live/live-video-layout";
@@ -20,6 +27,7 @@ import { useMoviPreview } from "@/hooks/use-movi-preview";
 import { mergeScrapeHlsClientAuthConfig } from "@/lib/api/scrape-hls-client-auth";
 import { buildLiveHlsConfig } from "@/lib/live/adaptive-hls";
 import { buildLiveChannelShareUrl } from "@/lib/live/channel-slugs";
+import { ensureHevcFallback } from "@/lib/live/hevc-fallback";
 import type { LiveChannel, LiveChannelsResponse } from "@/lib/live/types";
 
 import "./live-hls-player.css";
@@ -65,8 +73,51 @@ const configureHlsProvider = (
   provider.config = mergeScrapeHlsClientAuthConfig(config);
 };
 
+const useHevcFallbackReady = () => {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+
+    void ensureHevcFallback().finally(() => {
+      if (live) {
+        setReady(true);
+      }
+    });
+
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  return ready;
+};
+
 export function LiveTvPlayer(props: LiveTvPlayerProps) {
   const moviPreview = useMoviPreview();
+  const hevcReady = useHevcFallbackReady();
+
+  if (!hevcReady) {
+    return (
+      <LiveTvShell
+        categories={props.categories}
+        channels={props.channels}
+        channelCount={props.channelCount}
+        loadingMoreChannels={props.loadingMoreChannels}
+        onRefresh={props.onRefresh}
+        onSelectChannel={props.onSelectChannel}
+        refreshing={props.refreshing}
+        selectedChannel={props.selectedChannel}
+        selectedChannelId={props.selectedChannelId}
+        shareUrl={
+          props.selectedChannel
+            ? buildLiveChannelShareUrl(props.selectedChannel)
+            : null
+        }
+        player={<div className="h-full w-full bg-black" />}
+      />
+    );
+  }
 
   if (moviPreview) {
     return <MoviLivePlayer {...props} />;
@@ -92,6 +143,17 @@ function VidstackLiveTvPlayer({
   const { hlsConfig, playerKey, onHlsError, onPlaying } =
     useAdaptiveLiveHls(playUrl);
   const mediaRef = useRef<MediaPlayerInstance | null>(null);
+  const detachHevcRef = useRef<(() => void) | null>(null);
+  const hevcGenerationRef = useRef(0);
+
+  useEffect(
+    () => () => {
+      hevcGenerationRef.current += 1;
+      detachHevcRef.current?.();
+      detachHevcRef.current = null;
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     playbackRef.current = {
@@ -143,6 +205,20 @@ function VidstackLiveTvPlayer({
             load="eager"
             logLevel="silent"
             onHlsError={onHlsError}
+            onHlsInstance={(instance) => {
+              // Vidstack passes the hls.js instance itself, not the DOM event.
+              const generation = hevcGenerationRef.current + 1;
+              hevcGenerationRef.current = generation;
+              detachHevcRef.current?.();
+              detachHevcRef.current = null;
+              void ensureHevcFallback().then((handle) => {
+                if (hevcGenerationRef.current !== generation) {
+                  return;
+                }
+                detachHevcRef.current =
+                  handle?.attachComputeAware(instance) ?? null;
+              });
+            }}
             onPlaying={onPlaying}
             onProviderChange={handleProviderChange}
           >

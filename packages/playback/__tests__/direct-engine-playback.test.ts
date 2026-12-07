@@ -326,7 +326,7 @@ describe("direct engine playback", () => {
     }
   });
 
-  it("plays a 4k hevc remux with movi when that is all we have", () => {
+  it("does not open a 4k hevc remux in movi", () => {
     const stream = baseStream({
       playback: "extended",
       browserPlayable: false,
@@ -335,9 +335,8 @@ describe("direct engine playback", () => {
         "Game.of.Thrones.S01E03.Lord.Snow.2160p.BluRay.HDR10.10bit.x265.HEVC.TrueHD.Atmos.7.1-PHOCiS.mkv",
       size: 4_742_854_249,
     });
-    expect(selectInitialEngine(stream)).toBe("movi");
-    expect(isStreamPlayable(stream)).toBe(true);
-    expect(engineSourceUrl(stream, "movi")).toBe(stream.url);
+    expect(selectInitialEngine(stream)).toBeNull();
+    expect(isStreamPlayable(stream)).toBe(false);
   });
 
   it("prefers server transcode over movi for heavy remux with fallback", () => {
@@ -379,7 +378,7 @@ describe("direct engine playback", () => {
     ).toBe("vidstack-direct");
   });
 
-  it("treats notWebReady remux as playable via movi", () => {
+  it("does not open a notWebReady remux in movi", () => {
     const previous = globalThis.VideoDecoder;
     // @ts-expect-error test shim
     globalThis.VideoDecoder = class VideoDecoder {};
@@ -392,8 +391,8 @@ describe("direct engine playback", () => {
         name: "Avatar.2160p.UHD.BluRay.REMUX.HEVC.mkv",
         fileName: "Avatar.2160p.UHD.BluRay.REMUX.HEVC.mkv",
       });
-      expect(selectInitialEngine(stream)).toBe("movi");
-      expect(isStreamPlayable(stream)).toBe(true);
+      expect(selectInitialEngine(stream)).toBeNull();
+      expect(isStreamPlayable(stream)).toBe(false);
     } finally {
       if (previous === undefined) {
         // @ts-expect-error test cleanup

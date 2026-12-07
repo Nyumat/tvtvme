@@ -1,25 +1,19 @@
 #!/usr/bin/env bun
 /**
  * Live smoke for enabled in-house scrape (VidLink).
- * Hexa is in the TMDB scrape race; pass `--disabled` to probe AnimeKai manually.
+ * Hexa is in the TMDB scrape race.
  *
- * Usage: cd apps/web && bun scripts/verify-enc-dec-providers.mts [--e2e] [--disabled]
+ * Usage: cd apps/web && bun scripts/verify-enc-dec-providers.mts [--e2e]
  */
 import { config as loadEnv } from "dotenv";
 import { resolve } from "node:path";
 
-import { encryptAnimeKai } from "../lib/scrape/anime/animekai-cipher-core.ts";
-import { readBundledKaiDbEntry } from "../lib/scrape/anime/kai-db-bundled.ts";
-import { decryptMegaupPayloadCore } from "../lib/scrape/megaup-cipher-core.ts";
 import { encryptVidlinkMediaId } from "../lib/scrape/vidlink-cipher.ts";
 import {
   encHexaCapToken,
   resetHexaWasmSessionForTests,
 } from "../lib/scrape/hexa-wasm-session.ts";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
-
-const MEGAUP_USER_AGENT =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 
 loadEnv({ path: resolve(process.cwd(), ".env") });
 loadEnv({ path: resolve(process.cwd(), ".env.local"), override: true });
@@ -30,7 +24,6 @@ const USER_AGENT =
 type SmokeRow = { id: string; ok: boolean; ms: number; detail: string };
 
 const movieInput = { mediaType: "movie" as const, tmdbId: 550 };
-const includeDisabled = process.argv.includes("--disabled");
 
 const runSmoke = async (
   id: string,
@@ -147,22 +140,6 @@ const smokeHexaEnc = async (): Promise<string> => {
   return `token=${token.slice(0, 12)}…`;
 };
 
-const smokeAnimekaiDb = async (): Promise<string> => {
-  const entry = await readBundledKaiDbEntry(21);
-  if (!entry) {
-    throw new Error("bundled kai db missing anilist 21");
-  }
-  const encPlaintext =
-    entry.info?.content_id?.trim() ||
-    entry.episodes?.["1"]?.["1"]?.token?.trim() ||
-    entry.info?.kai_id?.trim();
-  if (!encPlaintext) {
-    throw new Error("kai db missing enc-kai plaintext for anilist 21");
-  }
-  const encId = encryptAnimeKai(encPlaintext);
-  return `plain=${encPlaintext.slice(0, 12)}… enc=${encId.slice(0, 10)}…`;
-};
-
 const e2eVidlinkMovie = async (): Promise<string> => {
   const token = encryptVidlinkMediaId(movieInput.tmdbId);
   const apiUrl = `https://vidlink.pro/api/b/movie/${token}?multiLang=1`;
@@ -198,69 +175,6 @@ const e2eHexaMovie550 = async (): Promise<string> => {
   return `stream=${result.streamUrl.slice(0, 72)}…`;
 };
 
-const e2eAnimekaiMegaup = async (): Promise<string> => {
-  const entry = await readBundledKaiDbEntry(21);
-  if (!entry) {
-    throw new Error("bundled kai db missing anilist 21");
-  }
-  const mirrors = entry.info?.mirrors?.megaup ?? [];
-  const mediaPath = entry.episodes?.["1"]?.["1"]?.sources?.softsub?.server1;
-  if (!mediaPath) {
-    throw new Error("kai db missing megaup path for ep1");
-  }
-
-  let lastError = "megaup unavailable";
-  for (const mirrorRaw of mirrors) {
-    const mirror = mirrorRaw.replace(/\/$/, "");
-    const mediaUrl = `${mirror}/${mediaPath.replace(/^\//, "")}`;
-    const referer = `${mirror}/`;
-    try {
-      let mediaResponse = await proxiedFetch(mediaUrl, {
-        headers: {
-          Accept: "application/json",
-          Referer: referer,
-          "User-Agent": MEGAUP_USER_AGENT,
-        },
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (!mediaResponse.ok && mediaResponse.status >= 500) {
-        mediaResponse = await fetch(mediaUrl, {
-          headers: {
-            Accept: "application/json",
-            Referer: referer,
-            "User-Agent": MEGAUP_USER_AGENT,
-          },
-          signal: AbortSignal.timeout(12_000),
-        });
-      }
-      if (!mediaResponse.ok) {
-        lastError = `megaup media HTTP ${mediaResponse.status} (${mirror})`;
-        continue;
-      }
-      const envelope = (await mediaResponse.json()) as { result?: string };
-      if (!envelope.result) {
-        lastError = `megaup missing result (${mirror})`;
-        continue;
-      }
-      const decrypted = decryptMegaupPayloadCore(envelope.result, {
-        userAgent: MEGAUP_USER_AGENT,
-        mediaId: mediaPath.split("/").pop(),
-      });
-      const streamUrl = findPlayableUrl(decrypted);
-      if (!streamUrl) {
-        lastError = `megaup decrypt missing URL (${mirror})`;
-        continue;
-      }
-      return `mirror=${new URL(mirror).hostname} ${streamUrl.slice(0, 60)}…`;
-    } catch (error) {
-      lastError =
-        error instanceof Error ? error.message : `megaup failed (${mirror})`;
-    }
-  }
-
-  throw new Error(lastError);
-};
-
 const main = async () => {
   console.log("in-house scrape smoke (VidLink enabled)");
   console.log(
@@ -271,10 +185,6 @@ const main = async () => {
   rows.push(await runSmoke("vidlink-cipher", smokeVidlinkCipher));
   rows.push(await runSmoke("vidlink-api", smokeVidlinkApi));
   rows.push(await runSmoke("hexa-cap", smokeHexaEnc));
-
-  if (includeDisabled) {
-    rows.push(await runSmoke("animekai-db (disabled)", smokeAnimekaiDb));
-  }
 
   for (const row of rows) {
     console.log(
@@ -290,11 +200,6 @@ const main = async () => {
     const e2eRows: SmokeRow[] = [];
     e2eRows.push(await runSmoke("e2e-vidlink", e2eVidlinkMovie));
     e2eRows.push(await runSmoke("e2e-hexa", e2eHexaMovie550));
-    if (includeDisabled) {
-      e2eRows.push(
-        await runSmoke("e2e-animekai (disabled)", e2eAnimekaiMegaup),
-      );
-    }
     for (const row of e2eRows) {
       console.log(
         `${row.ok ? "OK" : "FAIL"} ${row.id.padEnd(26)} ${String(row.ms).padStart(6)}ms  ${row.detail}`,

@@ -228,7 +228,13 @@ export const firstScoredOkInBatches = async <T, R>(
     const launch = () => {
       if (settled) return;
       if (probeSignal.aborted) {
-        finish(options.settleOnQualifier ? bestQualifier() : null);
+        finish(
+          options.settleOnQualifier
+            ? bestQualifier()
+            : options.keepBestOnAbort
+              ? bestSuccess()
+              : null,
+        );
         return;
       }
       while (active < activeLimit && nextIndex < items.length) {
@@ -244,6 +250,11 @@ export const firstScoredOkInBatches = async <T, R>(
               if (options.settleOnQualifier && options.isGoodEnough?.(value)) {
                 successes.push({ item, value });
                 finish({ item, value });
+              } else if (
+                options.keepBestOnAbort &&
+                !options.settleOnQualifier
+              ) {
+                successes.push({ item, value });
               }
               return;
             }

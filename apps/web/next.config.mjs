@@ -31,6 +31,7 @@ const nextConfig = {
     "/api/scrape": ["./node_modules/undici/**/*"],
     "/api/scrape/anime": ["./node_modules/undici/**/*"],
     "/api/scrape/dolby/\\[asset\\]": ["./node_modules/@ffmpeg/core/dist/umd/*"],
+    "/hevc/[asset]": ["./node_modules/@hevcjs/core/dist/**/*"],
   },
   redirects: async () => {
     return [
@@ -100,10 +101,6 @@ const nextConfig = {
       },
       {
         source: "/vendor/player/:path*",
-        headers: [playerAssetCache],
-      },
-      {
-        source: "/vendor/movi-player/:path*",
         headers: [playerAssetCache],
       },
       {

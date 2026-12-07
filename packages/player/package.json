@@ -13,16 +13,6 @@
       "require": "./dist/index.cjs",
       "types": "./dist/index.d.ts"
     },
-    "./demuxer": {
-      "import": "./dist/demuxer.js",
-      "require": "./dist/demuxer.cjs",
-      "types": "./dist/demuxer.d.ts"
-    },
-    "./player": {
-      "import": "./dist/player.js",
-      "require": "./dist/player.cjs",
-      "types": "./dist/player.d.ts"
-    },
     "./element": {
       "import": "./dist/element.js",
       "require": "./dist/element.cjs",
@@ -41,15 +31,10 @@
     "build:wasm": "mkdir -p dist/wasm && docker compose run --rm build",
     "copy:vendor": "node scripts/copy-vendor.mjs",
     "build:wasm:force": "mkdir -p dist/wasm && docker compose run --rm -e FORCE_FFMPEG=true -e FORCE_DAV1D=true build",
-    "dev": "vite --open /dev/",
     "test": "vitest run src --passWithNoTests",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build && npm run typecheck",
-    "docs:dev": "vitepress dev docs",
-    "docs:build": "vitepress build docs",
-    "docs:preview": "vitepress preview docs",
-    "docs:deploy": "npm run docs:build && npx gh-pages -d docs/.vitepress/dist",
     "app:dev": "cd app && npx wrangler dev",
     "app:deploy": "cd app && cp worker.js worker.js.bak && sed -i '' \"s|\\\"__BUILD_VERSION__\\\"|\\\"$(date +%s)\\\"|\" worker.js && npx wrangler deploy; mv worker.js.bak worker.js",
     "app:harden": "node scripts/harden-element.js",

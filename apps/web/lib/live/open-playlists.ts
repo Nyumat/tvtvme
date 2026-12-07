@@ -16,6 +16,7 @@ import {
   fillProgramsByUniqueName,
 } from "@/lib/live/guide-utils";
 import { buildLivePlayUrl } from "@/lib/live/playback";
+import { buildSamsungLiveChannels } from "@/lib/live/samsung-streams";
 import { liveUpstreamDispatcherInit } from "@/lib/live/upstream-dispatcher";
 import type {
   LiveChannel,
@@ -133,7 +134,12 @@ const BOOTSTRAP_SOURCE_IDS = new Set([
 const BOOTSTRAP_LIMIT_PER_SOURCE = 120;
 
 const BOOTSTRAP_PRIORITY_QUERIES = [
+  "hunter x hunter",
+  "naruto",
   "anime x hidive",
+  "jojo",
+  "filmrise anime",
+  "retrocrush",
   "cartoon network",
   "cnn",
   "espn",
@@ -491,11 +497,12 @@ export const loadLiveChannelsFromOpenPlaylists = async (options?: {
   );
 
   const channels = fillProgramsByUniqueName(
-    dedupeLiveChannels(
-      playlistResults.flatMap((result) =>
+    dedupeLiveChannels([
+      ...buildSamsungLiveChannels(),
+      ...playlistResults.flatMap((result) =>
         result.status === "fulfilled" ? result.value : [],
       ),
-    ),
+    ]),
   );
 
   return buildLiveChannelsResponse(channels, {

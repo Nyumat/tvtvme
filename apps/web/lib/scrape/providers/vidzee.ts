@@ -96,6 +96,7 @@ export const parseVidzeeStream = (
   if (
     host === "vercetti.org" ||
     host.endsWith(".vercetti.org") ||
+    host.includes("bigtits") ||
     /bigtits/i.test(url.pathname)
   ) {
     return { error: "Vidzee returned a decoy playlist" };

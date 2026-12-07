@@ -49,7 +49,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("serves the validated master and child through the signed play route once", async () => {
+it("serves the validated master and child through the signed play route until the entry expires", async () => {
   upstream
     .mockResolvedValueOnce(playlist(master))
     .mockResolvedValueOnce(playlist(media))
@@ -75,9 +75,10 @@ it("serves the validated master and child through the signed play route once", a
     root.referer,
     expect.objectContaining({ rangeHeader: "bytes=0-1023" }),
   );
-  upstream.mockResolvedValueOnce(playlist(master));
-  expect((await play(root)).headers.get("Server-Timing")).toBeNull();
-  expect(upstream).toHaveBeenCalledTimes(4);
+  expect((await play(root)).headers.get("Server-Timing")).toBe(
+    "hls-probe;desc=hit",
+  );
+  expect(upstream).toHaveBeenCalledTimes(3);
 });
 
 it("serves a long media playlist the probe already downloaded", async () => {

@@ -287,6 +287,17 @@ export function useHeroScrapePlayback({
   const animePlaybackScrapeRef = useRef(animePlaybackScrape);
   animePlaybackScrapeRef.current = animePlaybackScrape;
 
+  const retainMediaDiscovery = mediaScrape.retainDiscovery;
+  const retainAnimeDiscovery = animePlaybackScrape.retainDiscovery;
+  useEffect(() => {
+    const releaseMedia = retainMediaDiscovery();
+    const releaseAnime = retainAnimeDiscovery();
+    return () => {
+      releaseMedia();
+      releaseAnime();
+    };
+  }, [retainAnimeDiscovery, retainMediaDiscovery]);
+
   const lastScrapeMediaKeyRef = useRef<string | null>(null);
   const [storedMovieScrapeOverride, setMovieScrapeOverride] =
     useState<ScrapeProviderId | null>(null);
@@ -1005,7 +1016,7 @@ export function useHeroScrapePlayback({
       return;
     const episode =
       providerEpisodeNumber ?? selectedEpisode?.episode_number ?? 0;
-    const cancel = prefetchDirectStreamDiscovery(
+    return prefetchDirectStreamDiscovery(
       resolvedMediaType === "tv"
         ? {
             mediaType: "tv",
@@ -1015,11 +1026,6 @@ export function useHeroScrapePlayback({
           }
         : { mediaType: "movie", tmdbId: directTmdbId },
     );
-    const timeoutId = setTimeout(cancel, 15_000);
-    return () => {
-      clearTimeout(timeoutId);
-      cancel();
-    };
   }, [
     directTmdbId,
     isDirectMode,

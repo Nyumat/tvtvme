@@ -17,7 +17,7 @@ export declare const looksLikeHeavyMoviRemux: (stream: StreamNameFields) => bool
  * is the English dub. An unlabeled name stays unknown.
  */
 export declare const releaseSpokenLanguageCode: (value: string) => string | null;
-/** Remux, or UHD plus HDR/HEVC. Size is often 0, so the name is enough. */
+/** Remux, or UHD plus HDR/HEVC/AV1. Size is often 0, so the name is enough. */
 export declare const looksLikeHeavyBrowserFile: (stream: StreamNameFields) => boolean;
 export declare const pickEnglishMoviLang: (tracks: ReadonlyArray<{
     lang: string;
@@ -43,7 +43,12 @@ type RankedDirectScrapeStream = StreamNameFields & {
     playback?: "hls" | "direct" | "extended";
     browserPlayable?: boolean;
     size?: number;
+    resolution?: string;
 };
+/** A release name or resolution label that names 720p or taller. */
+export declare const hasDirectPlaybackHeight: (stream: StreamNameFields & {
+    resolution?: string;
+}) => boolean;
 export declare const orderDirectStreamsForScrape: <T extends RankedDirectScrapeStream>(ranked: readonly T[], preferMultiTrack: boolean, preferEnglish?: boolean) => T[];
 export declare function looksLikeMultiTrackStream(stream: StreamNameFields): boolean;
 export declare function shouldRetainMoviEngine(stream: StreamNameFields & {

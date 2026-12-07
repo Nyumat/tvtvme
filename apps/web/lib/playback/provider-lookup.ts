@@ -84,12 +84,7 @@ export function scrapeAudioMatch(
     ...(payload.audioVersions ?? []).map((version) => version.lang),
   ].map(spokenLanguageCode);
   if (known.includes(preferredLanguage)) return "matched";
-  if (
-    !known.some(Boolean) ||
-    (payload.defaultAudioLang && !spokenLanguageCode(payload.defaultAudioLang))
-  ) {
-    return "unknown";
-  }
+  if (!known.some(Boolean)) return "unknown";
   return "different";
 }
 
@@ -620,10 +615,16 @@ export const createProviderLookupRunner = ({
             },
           },
         );
-        return parentSignal.aborted ? null : (winner?.value ?? null);
+        return winner?.value ?? null;
       };
 
       const raceWithDirectFallback = async (order: readonly string[]) => {
+        if (
+          order.length > 0 &&
+          requestedTmdbAudioLanguage(buildBody(order[0]!)) === "en"
+        ) {
+          return race(order);
+        }
         const proxies = order.filter((providerId) => providerId !== "direct");
         if (!order.includes("direct") || proxies.length === 0) {
           return race(order);

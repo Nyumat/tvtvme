@@ -1,29 +1,45 @@
+import {
+  SAMSUNG_ANIME_STREAMS,
+  samsungFeaturedRank,
+} from "@/lib/live/samsung-streams";
 import type { LiveChannel } from "@/lib/live/types";
 
-const DEFAULT_CHANNEL_QUERY = "anime x hidive";
+export const FEATURED_CHANNEL_QUERIES = SAMSUNG_ANIME_STREAMS.map((stream) =>
+  stream.name.toLowerCase(),
+);
 
-export const FEATURED_CHANNEL_QUERIES = [DEFAULT_CHANNEL_QUERY] as const;
+export const isFeaturedLiveChannel = (channel: Pick<LiveChannel, "id">) =>
+  samsungFeaturedRank(channel) >= 0;
 
-export const isFeaturedLiveChannel = (channel: LiveChannel) =>
-  FEATURED_CHANNEL_QUERIES.some((query) =>
-    channel.name.toLowerCase().includes(query),
-  );
+const featuredRankOrLast = (channel: Pick<LiveChannel, "id">) => {
+  const rank = samsungFeaturedRank(channel);
+  return rank < 0 ? Number.MAX_SAFE_INTEGER : rank;
+};
 
 export const sortFeaturedLiveChannelsFirst = (channels: LiveChannel[]) => {
-  const featured = channels.filter(isFeaturedLiveChannel);
-  const rest = channels.filter((channel) => !isFeaturedLiveChannel(channel));
+  const featured = SAMSUNG_ANIME_STREAMS.map(() => [] as LiveChannel[]);
+  const rest: LiveChannel[] = [];
 
-  return [...featured, ...rest];
+  for (const channel of channels) {
+    const rank = samsungFeaturedRank(channel);
+
+    if (rank < 0) {
+      rest.push(channel);
+      continue;
+    }
+
+    featured[rank]?.push(channel);
+  }
+
+  return [...featured.flat(), ...rest];
 };
 
 export const pickDefaultLiveChannel = (
   channels: LiveChannel[],
 ): LiveChannel | null => {
-  const preferred = channels.find(
-    (channel) =>
-      channel.playUrl &&
-      channel.name.toLowerCase().includes(DEFAULT_CHANNEL_QUERY),
+  const ranked = [...channels].sort(
+    (left, right) => featuredRankOrLast(left) - featuredRankOrLast(right),
   );
 
-  return preferred ?? channels.find((channel) => channel.playUrl) ?? null;
+  return ranked.find((channel) => channel.playUrl) ?? null;
 };

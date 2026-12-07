@@ -65,6 +65,12 @@ describe("vidzee", () => {
     ).toEqual({ error: "Vidzee returned a decoy playlist" });
     expect(
       parseVidzeeStream({
+        language: "English",
+        url: "https://bigtits.example/720/index.m3u8",
+      }),
+    ).toEqual({ error: "Vidzee returned a decoy playlist" });
+    expect(
+      parseVidzeeStream({
         language: "Hindi",
         url: "https://img1.hscow.com/hls/1/720/index.m3u8",
       }),

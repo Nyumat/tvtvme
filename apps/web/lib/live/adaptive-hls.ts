@@ -1,5 +1,7 @@
 import type { ErrorData } from "hls.js";
 
+import { classicMediaSourceConfig } from "@/lib/live/hevc-fallback";
+
 import {
   HLS_FAST_START,
   hlsFragLoadPolicy,
@@ -56,6 +58,7 @@ export const buildLiveHlsConfig = (lowLatencyMode: boolean) =>
   lowLatencyMode
     ? {
         ...LIVE_HLS_BASE_CONFIG,
+        ...classicMediaSourceConfig(),
         lowLatencyMode: true,
         // Two segments behind the edge, then play slightly fast to catch it.
         // Farther than seven segments, jump forward instead of staying late.
@@ -67,6 +70,7 @@ export const buildLiveHlsConfig = (lowLatencyMode: boolean) =>
       }
     : {
         ...LIVE_HLS_BASE_CONFIG,
+        ...classicMediaSourceConfig(),
         lowLatencyMode: false,
         liveSyncDurationCount: 3,
         liveMaxLatencyDurationCount: 10,
