@@ -14,7 +14,6 @@ import { buildVidlinkApiUrl } from "@/lib/scrape/providers/vidlink";
 import { encryptVidlinkMediaId } from "@/lib/scrape/vidlink-cipher";
 import { buildHexaApiUrl } from "@/lib/scrape/providers/hexa";
 import { megaupMediaUrlFromEmbed } from "@/lib/scrape/megaup-cipher-core";
-import { pickKaiSourcePath } from "@/lib/scrape/anime/animekai-helpers";
 
 describe("stream extract", () => {
   it("collects nested HLS sources and prefers higher quality", () => {
@@ -208,27 +207,5 @@ describe("megaplay helpers", () => {
         sources: { file: "https://cdn.example/max.m3u8" },
       }),
     ).toBe("https://cdn.example/max.m3u8");
-  });
-});
-
-describe("animekai db helpers", () => {
-  it("picks softsub paths from enc-dec kai db entries", () => {
-    const path = pickKaiSourcePath(
-      {
-        episodes: {
-          "1": {
-            "3": {
-              sources: {
-                softsub: { server1: "/media/abc" },
-                dub: { server1: "/media/dub" },
-              },
-            },
-          },
-        },
-      },
-      { anilistId: 1, episodeNumber: 3, translationType: "sub" },
-    );
-
-    expect(path).toBe("/media/abc");
   });
 });

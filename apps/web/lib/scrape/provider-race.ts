@@ -26,7 +26,6 @@ const PROVIDER_ATTEMPT_TIMEOUT_MS: Partial<Record<string, number>> = {
   // Livewire search + episode crawl routinely exceeds the default budget.
   anizone: 45_000,
   kickassanime: 35_000,
-  animekai: 35_000,
   animeonsen: 15_000,
   anipm: 20_000,
   anikino: 40_000,

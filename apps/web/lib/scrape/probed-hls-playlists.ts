@@ -49,6 +49,10 @@ export function takeProbedHlsPlaylist(
 ): string | undefined {
   const key = playlistKey(url, referer, cookies);
   const entry = playlists.get(key);
-  playlists.delete(key);
-  if (entry && entry.expiresAt > Date.now()) return entry.body;
+  if (!entry) return;
+  if (entry.expiresAt <= Date.now()) {
+    playlists.delete(key);
+    return;
+  }
+  return entry.body;
 }

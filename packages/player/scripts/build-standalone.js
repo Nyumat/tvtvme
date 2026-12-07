@@ -15,8 +15,6 @@ const __dirname = dirname(__filename);
 const rootDir = resolve(__dirname, "..");
 
 const entries = [
-  { name: "demuxer", path: "src/demuxer.ts" },
-  { name: "player", path: "src/player.ts" },
   { name: "element", path: "src/element.ts" },
   { name: "compat", path: "src/compat.ts" },
   { name: "index", path: "src/index.ts" },

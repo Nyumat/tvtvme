@@ -1,14 +1,14 @@
 import { slugifyChannelName } from "@/lib/live/channel-slugs";
 import { sortFeaturedLiveChannelsFirst } from "@/lib/live/defaults";
+import { SAMSUNG_ANIME_STREAMS } from "@/lib/live/samsung-streams";
 import type { LiveChannel, LiveChannelsResponse } from "@/lib/live/types";
 
-const ANIMEX_HIDIVE_SLUG = "animexhidive";
-
-const isAnimeXHidiveChannel = (channel: LiveChannel) =>
-  slugifyChannelName(channel.name) === ANIMEX_HIDIVE_SLUG;
-
-const isPlutoChannel = (channel: LiveChannel) =>
-  channel.id.startsWith("open-pluto-");
+const SAMSUNG_SLUG_IDS = new Map(
+  SAMSUNG_ANIME_STREAMS.map((stream) => [
+    slugifyChannelName(stream.name),
+    stream.id,
+  ]),
+);
 
 const buildCategoryOptions = (channels: LiveChannel[]) => {
   const counts = new Map<string, { name: string; count: number }>();
@@ -72,23 +72,53 @@ export const dedupeLiveChannels = (channels: LiveChannel[]) => {
     byId.set(channel.id, channel);
   }
 
-  const hidiveChannels = [...byId.values()].filter(isAnimeXHidiveChannel);
-  const preferredHidive =
-    hidiveChannels.find((channel) => channel.programs?.length) ??
-    hidiveChannels.find(isPlutoChannel) ??
-    hidiveChannels[0];
+  return sortFeaturedLiveChannelsFirst(
+    collapseSamsungChannels([...byId.values()]).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    ),
+  );
+};
 
-  const dedupedChannels = [...byId.values()].filter((channel) => {
-    if (!isAnimeXHidiveChannel(channel)) {
-      return true;
+const collapseSamsungChannels = (channels: LiveChannel[]) => {
+  const rest: LiveChannel[] = [];
+  const grouped = new Map<string, LiveChannel[]>();
+
+  for (const channel of channels) {
+    const slug = slugifyChannelName(channel.name);
+
+    if (!SAMSUNG_SLUG_IDS.has(slug)) {
+      rest.push(channel);
+      continue;
     }
 
-    return preferredHidive ? channel.id === preferredHidive.id : true;
-  });
+    const list = grouped.get(slug) ?? [];
+    list.push(channel);
+    grouped.set(slug, list);
+  }
 
-  return sortFeaturedLiveChannelsFirst(
-    dedupedChannels.sort((a, b) => a.name.localeCompare(b.name)),
-  );
+  const collapsed: LiveChannel[] = [];
+
+  for (const [slug, list] of grouped) {
+    const preferred =
+      list.find((channel) => channel.id === SAMSUNG_SLUG_IDS.get(slug)) ??
+      list[0];
+
+    if (!preferred) {
+      continue;
+    }
+
+    const programs = preferred.programs?.length
+      ? preferred.programs
+      : list.find((channel) => channel.programs?.length)?.programs;
+
+    collapsed.push(
+      programs && programs !== preferred.programs
+        ? { ...preferred, programs }
+        : preferred,
+    );
+  }
+
+  return [...rest, ...collapsed];
 };
 
 export const buildLiveChannelsResponse = (

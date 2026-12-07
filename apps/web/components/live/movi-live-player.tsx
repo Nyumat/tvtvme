@@ -13,6 +13,7 @@ import type { LivePlaybackHandle } from "@/components/live/live-tv-player";
 import { LiveTvShell } from "@/components/live/live-tv-shell";
 import { useAdaptiveLiveHls } from "@/hooks/use-adaptive-live-hls";
 import { buildLiveHlsConfig } from "@/lib/live/adaptive-hls";
+import { ensureHevcFallback } from "@/lib/live/hevc-fallback";
 import { buildLiveChannelShareUrl } from "@/lib/live/channel-slugs";
 import type { LiveChannel, LiveChannelsResponse } from "@/lib/live/types";
 import { loadMoviCompat } from "@/lib/player/load-player";
@@ -75,7 +76,8 @@ function MoviLiveStream({
 
     let cancelled = false;
 
-    void loadMoviCompat()
+    void ensureHevcFallback()
+      .then(() => loadMoviCompat())
       .then(() => {
         if (cancelled) {
           return;

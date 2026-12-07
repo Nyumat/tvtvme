@@ -18,6 +18,7 @@ type CacheEntry = {
   ranked: DirectStream[];
   message?: string;
   listeners: Set<DiscoveryListener>;
+  mounts: number;
   closeUpstream?: () => void;
   cancelWarm?: () => void;
   releaseTimer?: ReturnType<typeof setTimeout>;
@@ -86,6 +87,7 @@ function release(
   entry.listeners.delete(listener);
   if (
     entry.listeners.size > 0 ||
+    entry.mounts > 0 ||
     cache.get(mediaKey) !== entry ||
     entry.releaseTimer
   )
@@ -96,7 +98,9 @@ function release(
     () => dispose(mediaKey, entry),
     HANDOFF_TTL_MS,
   );
-  const idle = [...cache].filter(([, value]) => value.listeners.size === 0);
+  const idle = [...cache].filter(
+    ([, value]) => value.listeners.size === 0 && value.mounts === 0,
+  );
   for (const [key, value] of idle.slice(
     0,
     Math.max(0, idle.length - MAX_IDLE_ENTRIES),
@@ -120,6 +124,7 @@ export function subscribeDirectStreamDiscovery(
     entry = {
       ranked: [],
       listeners: new Set([callbacks]),
+      mounts: 0,
     };
     cache.set(mediaKey, entry);
     const current = entry;
@@ -197,8 +202,18 @@ export function prefetchDirectStreamDiscovery(
       return () => undefined;
     }
   }
-  return subscribeDirectStreamDiscovery(request, {
+  const mediaKey = buildDirectMediaKey(request);
+  const stop = subscribeDirectStreamDiscovery(request, {
     onDone: () => undefined,
     onError: () => undefined,
   });
+  const mounted = cache.get(mediaKey);
+  if (mounted) mounted.mounts += 1;
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    if (mounted && mounted.mounts > 0) mounted.mounts -= 1;
+    stop();
+  };
 }

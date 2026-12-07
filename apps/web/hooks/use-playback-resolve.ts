@@ -152,6 +152,11 @@ export function usePlaybackResolve<
   const manifestRef = useRef(manifest);
   const episodeKeyRef = useRef<string | null>(null);
   const resultSourceRef = useRef<ResultSource<TInput> | null>(null);
+  const discoveryHeldRef = useRef(false);
+  const heldLookupRef = useRef<{
+    key: string;
+    release: () => void;
+  } | null>(null);
   const playbackRecoveryRef = useRef({
     failed: new Set<string>(),
     refreshed: new Set<string>(),
@@ -197,6 +202,16 @@ export function usePlaybackResolve<
       );
     },
     [],
+  );
+
+  const holdLookup = useCallback(
+    (key: string) => {
+      if (!discoveryHeldRef.current) return;
+      if (heldLookupRef.current?.key === key) return;
+      heldLookupRef.current?.release();
+      heldLookupRef.current = { key, release: lookupCache.retain(key) };
+    },
+    [lookupCache],
   );
 
   const createRunner = useCallback(
@@ -311,6 +326,7 @@ export function usePlaybackResolve<
         providerOrder: stableOrder,
         pinnedProviderId,
       });
+      holdLookup(lookupKey);
 
       const reportItem = (patch: SourceLookupItemPatch) => {
         if (runId !== runIdRef.current) {
@@ -378,6 +394,7 @@ export function usePlaybackResolve<
           resolvedAt: Date.now(),
           pinnedProviderId: pinned,
         };
+        holdLookup(key);
 
         setItems((current) =>
           current.map((item) => {
@@ -570,6 +587,7 @@ export function usePlaybackResolve<
       createRunner,
       loadDeferredSubtitles,
       lookupCache,
+      holdLookup,
       lookupFallbackFor,
       lookupKeyFor,
       mapResult,
@@ -621,10 +639,20 @@ export function usePlaybackResolve<
 
   const isDiscoveryStale = useCallback(() => {
     const source = resultSourceRef.current;
-    return Boolean(
-      source && Date.now() - source.resolvedAt > SOURCE_LOOKUP_CACHE_TTL_MS,
-    );
+    if (!source || discoveryHeldRef.current) return false;
+    return Date.now() - source.resolvedAt > SOURCE_LOOKUP_CACHE_TTL_MS;
   }, []);
+
+  const retainDiscovery = useCallback(() => {
+    discoveryHeldRef.current = true;
+    const key = resultSourceRef.current?.lookupKey;
+    if (key) holdLookup(key);
+    return () => {
+      discoveryHeldRef.current = false;
+      heldLookupRef.current?.release();
+      heldLookupRef.current = null;
+    };
+  }, [holdLookup]);
 
   const prefetch = useCallback(
     (input: TInput): PlaybackPrefetchHandle => {
@@ -640,10 +668,13 @@ export function usePlaybackResolve<
         .lookup(lookupKey, createRunner(input, providerOrder), {
           signal: controller.signal,
         })
-        .then((outcome) => outcome.winner?.payload ?? null);
+        .then((outcome) => {
+          if (outcome.winner) holdLookup(lookupKey);
+          return outcome.winner?.payload ?? null;
+        });
       return { done, cancel: () => controller.abort() };
     },
-    [createRunner, lookupCache, lookupKeyFor, providerOrderFor],
+    [createRunner, holdLookup, lookupCache, lookupKeyFor, providerOrderFor],
   );
 
   const evictCurrentResult = useCallback(() => {
@@ -753,6 +784,7 @@ export function usePlaybackResolve<
     switchToProvider,
     retryAllScraping,
     isDiscoveryStale,
+    retainDiscovery,
     stopScraping,
     prefetch,
     evictCurrentResult,

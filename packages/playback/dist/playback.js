@@ -73,9 +73,9 @@ export const releaseSpokenLanguageCode = (value) => {
 const boundedReleaseToken = (body) => new RegExp(`(?:^|[^a-z0-9])(?:${body})(?:[^a-z0-9]|$)`, "i");
 const UHD_RELEASE_TOKEN = boundedReleaseToken("2160p|4k|uhd");
 const HDR_BROWSER_TOKEN = boundedReleaseToken("hdr(?:10\\+?|10plus)?|dv|dovi|dolby[\\s._-]*vision");
-const HEVC_BROWSER_TOKEN = boundedReleaseToken("hevc|x265|h\\.?265");
+const HEVC_BROWSER_TOKEN = boundedReleaseToken("hevc|x265|h\\.?265|av1");
 const HEAVY_SIZE_TOKEN = boundedReleaseToken("2160p|4k|uhd|hevc|x265|h\\.?265|av1|truehd|dts|atmos");
-/** Remux, or UHD plus HDR/HEVC. Size is often 0, so the name is enough. */
+/** Remux, or UHD plus HDR/HEVC/AV1. Size is often 0, so the name is enough. */
 export const looksLikeHeavyBrowserFile = (stream) => {
     if (looksLikeHeavyMoviRemux(stream)) {
         return true;
@@ -105,6 +105,9 @@ const isHeavyBrowserDecode = (stream) => {
     });
 };
 function canUseMoviEngine(stream) {
+    if (looksLikeHeavyBrowserFile(stream)) {
+        return false;
+    }
     if (!isHeavyBrowserDecode(stream)) {
         return true;
     }
@@ -180,6 +183,13 @@ export const pickMoviTrackPrefs = (audioTracks, subtitleTracks, preferredAudioLa
         subtitleLang: pickEnglishMoviLang(subtitleTracks),
     };
 };
+const DIRECT_HEIGHT_TOKEN = boundedReleaseToken("2160p|1080p|720p|4k|uhd");
+/** A release name or resolution label that names 720p or taller. */
+export const hasDirectPlaybackHeight = (stream) => {
+    const resolution = (stream.resolution ?? "").toLowerCase();
+    return (DIRECT_HEIGHT_TOKEN.test(resolution) ||
+        DIRECT_HEIGHT_TOKEN.test(streamNameBlob(stream)));
+};
 const isBrowserDirectMp4 = (stream) => stream.playback === "direct" && stream.browserPlayable === true;
 const orderDirectScrapeGroup = (ranked) => {
     const directMp4 = ranked.filter(isBrowserDirectMp4);
@@ -229,9 +239,11 @@ export const orderDirectStreamsForScrape = (ranked, preferMultiTrack, preferEngl
             const foreign = [];
             for (const stream of streams) {
                 const code = releaseSpokenLanguageCode(streamNameBlob(stream));
-                if (code === "en")
+                // "Original Eng" with no 720p/1080p label is not a file we can start.
+                // Call Us Pirates ranks that below a 1080p H.264 encode.
+                if (code === "en" && hasDirectPlaybackHeight(stream))
                     english.push(stream);
-                else if (code)
+                else if (code && code !== "en")
                     foreign.push(stream);
                 else
                     untagged.push(stream);
@@ -274,6 +286,11 @@ function looksLikeMkvStream(stream) {
     return /\.mkv(?:[?#]|$)/i.test(streamNameBlob(stream));
 }
 export function shouldRetainMoviEngine(stream) {
+    // Call Us Pirates stays on Movi for an MKV. Falling through to the
+    // MediaFlow playlist leaves the player on Direct with no video src.
+    if (looksLikeMkvStream(stream)) {
+        return true;
+    }
     if (isHeavyBrowserDecode(stream)) {
         return false;
     }
